@@ -378,7 +378,7 @@ static func universal_on(declared: Dictionary) -> bool:
 # Haupt-Parameter des Typs (PARAM_TYPES, nicht die Zeilen der Datei) in fester Reihenfolge, ohne Standardwerte; skip(key) ->
 # true lässt einen Parameter aus. Werte: die der Datei (wie bisher parent_node.get), fehlende setzt finish_universal.
 static func declare_main_universal(parent_node: Node, parsed_data: Dictionary, param_types: Dictionary, declared: Dictionary,
-		uniform_assignments: Dictionary, skip: Callable) -> String:
+		uniform_assignments: Dictionary, skip: Callable, renames: Dictionary = {}) -> String:
 	declared[UNIVERSAL_KEY] = {}
 	var keys = param_types.keys()
 	keys.sort()
@@ -389,10 +389,11 @@ static func declare_main_universal(parent_node: Node, parsed_data: Dictionary, p
 		var glsl_type = godot_type_to_glsl(param_types[key])
 		if glsl_type == "":
 			continue
-		c += declare(declared, glsl_type, key)
-		declared[key] = glsl_type
+		var n = renames.get(key, key) # GLSL-Namen dürfen nicht mit einer Ziffer beginnen (3DParticle)
+		c += declare(declared, glsl_type, n)
+		declared[n] = glsl_type
 		if parsed_data.has(key):
-			uniform_assignments[key] = parent_node.get(key)
+			uniform_assignments[n] = parent_node.get(key)
 	return c
 
 # Nach dem Erzeugen: Parameter, die die Datei nicht hat, bekommen den Ersatzwert, den der Code für sie nennt (u())
@@ -407,12 +408,27 @@ static func finish_universal(parsed_data: Dictionary, declared: Dictionary, unif
 
 static func _literal(lit: String, glsl_type: String):
 	lit = lit.strip_edges()
+	if lit.begins_with("vec3(") or lit.begins_with("vec4("):
+		# vec3(1.0) / vec4(0.0, 0.0, 0.0, 1.0): ein Wert für alle oder je Komponente
+		var parts = lit.substr(5).trim_suffix(")").split(",")
+		var f = []
+		for x in parts:
+			if not x.strip_edges().is_valid_float():
+				return null
+			f.append(float(x))
+		var n = 3 if glsl_type == "vec3" else 4
+		if f.size() == 1:
+			f.resize(n)
+			f.fill(f[0] if f[0] != null else 0.0)
+		if f.size() != n:
+			return null
+		return Vector3(f[0], f[1], f[2]) if n == 3 else Vector4(f[0], f[1], f[2], f[3])
 	if "(" in lit:
 		return null
 	match glsl_type:
 		"bool": return lit == "true" or lit == "1"
-		"int": return int(float(lit))
-		"float": return float(lit)
+		"int": return int(float(lit)) if lit.is_valid_float() else null
+		"float": return float(lit) if lit.is_valid_float() else null
 	return null
 
 # Datentextur eines Elements (Aufbau oben). Werte wie im alten Weg: Keypoint-Werte per parent_node.get("KeyPoint k/..."),
@@ -468,7 +484,10 @@ static func pack_data(parent_node: Node, parsed_data: Dictionary, ctrl_methods: 
 	texels.append_array(paths)
 	texels[0].z = texels.size()
 	texels.append_array(extra)
+	return texture_from_texels(texels)
 
+# Datentextur aus Texeln (Vector4), DATA_W je Zeile, RGBA32F
+static func texture_from_texels(texels: Array) -> ImageTexture:
 	var h = maxi(1, ceili(texels.size() / float(DATA_W)))
 	var data = PackedFloat32Array()
 	data.resize(DATA_W * h * 4)
