@@ -1,6 +1,9 @@
 @tool
 extends Object
 
+# Universal-Modus (Performance-Fahrplan P1-e, U3): was der Aufbau unten aus den Daten entscheidet, für gfx_universal_decal.gd
+var _uinfo = {}
+
 func execute(root_node: Node):
 	var target_nodes = _find_id_110_nodes(root_node)
 	
@@ -157,6 +160,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 		parent_node.add_child(mesh_instance)
 	
 	var mat = ShaderMaterial.new()
+	_uinfo = {"ctrls": [], "orbits": []}
 	var shader: Shader = null # aus dem gemeinsamen Vorrat (gfx_parser.gd shared_shader), unten
 	
 	# ====================================================
@@ -402,6 +406,10 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 		if kp0.has("Color"): has_kp0_color = true
 		if kp0.has("Position"): has_kp0_position = true
 		if kp0.has("Scale"): has_kp0_scale = true
+	_uinfo["kp0_color"] = has_kp0_color
+	_uinfo["kp0_dir"] = has_kp0_direction
+	_uinfo["kp0_pos"] = has_kp0_position
+	_uinfo["kp0_scale"] = has_kp0_scale
 
 	shader_code += "varying vec4 v_base_color;\n\n"
 	
@@ -491,6 +499,8 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 			var kp_dur = ctrl_to_kp_duration.get(i, -1.0)
 			var prefix = "CtrlMethod_" + str(i) + "_"
 			
+			_uinfo["ctrls"].append({"i": i, "t": ctrl_type, "base": kp_base, "dur": kp_dur, "tr": false,
+				"blocked": kp_base in kp_bases_with_path})
 			shader_code += "\t{\n"
 			shader_code += "\t\tfloat kp_time = max(0.0, t_elem_local - " + str(kp_base) + ");\n"
 			shader_code += "\t\tfloat start = " + prefix + "StartTime;\n"
@@ -536,6 +546,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 				shader_code += "\t\tc_base_color.a = clamp(c_base_color.a, 0.0, 1.0);\n"
 			elif ctrl_type == "106":
 				var scale_key = "ScaleChage" if child.get("ScaleChage") != null else "ScaleChange"
+				_uinfo["ctrls"][-1]["scale_key"] = scale_key
 				shader_code += "\t\tvec3 sc = " + prefix + scale_key + ";\n"
 				shader_code += "\t\tfloat ds = clamp(sc.x * t_run, sc.y - 1.0, sc.z - 1.0);\n"
 				shader_code += "\t\tctrl_scale_offset.x += ds;\n"
@@ -563,6 +574,9 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 				var count = int(child.get("Count")) if "Count" in child else 0
 				var has_calc_dir = ("CalcDir" in child) or (child.get("CalcDir") != null)
 				var calc_dir_is_bool = has_calc_dir and typeof(child.get("CalcDir")) == TYPE_BOOL
+				_uinfo["ctrls"][-1]["count"] = count
+				var calc_val = child.get("CalcDir")
+				_uinfo["ctrls"][-1]["calc"] = has_calc_dir and (calc_val == true if calc_dir_is_bool else (float(str(calc_val)) > 0.0 if str(calc_val).is_valid_float() else false))
 				
 				if count > 1:
 					shader_code += "\t\tfloat progress = duration > 0.001 ? clamp(t_run / duration, 0.0, 1.0) : 0.0;\n"
@@ -612,6 +626,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 				var kp_dur = ctrl_to_kp_duration.get(i, -1.0)
 				var prefix = "CtrlMethod_" + str(i) + "_"
 				
+				_uinfo["orbits"].append({"i": i, "t": ct, "base": kp_base, "dur": kp_dur})
 				shader_code += "\t{\n"
 				shader_code += "\t\tfloat kp_time = max(0.0, t_elem_local - " + str(kp_base) + ");\n"
 				shader_code += "\t\tfloat start = " + prefix + "StartTime;\n"
@@ -793,6 +808,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 	shader_code += "\tvec2 final_uv = vec2(UV.y, mapped_u);\n\n"
 	
 	var p_main = parsed_data.get("MainParameters", {}) if typeof(parsed_data.get("MainParameters")) == TYPE_DICTIONARY else {}
+	_uinfo["has_interval"] = parsed_data.has("TexInterval") or p_main.has("TexInterval")
 	
 	if parsed_data.has("UReverse") or p_main.has("UReverse"): shader_code += "\tif (UReverse) final_uv.x = 1.0 - final_uv.x;\n"
 	if parsed_data.has("VReverse") or p_main.has("VReverse"): shader_code += "\tif (VReverse) final_uv.y = 1.0 - final_uv.y;\n"
@@ -848,11 +864,19 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 		
 	shader_code += "}\n"
 		
+	var mat_assignments = uniform_assignments
+	if preload("gfx_keypoint_shader.gd").universal:
+		# Universal-Modus (Performance-Fahrplan P1-e): Text nur nach Variante, Werte ins Material / die Datentextur
+		var r = preload("gfx_universal_decal.gd").build_trail(parent_node, parsed_data, param_types, _uinfo, uniform_assignments,
+			render_blend_mode, preload("gfx_parser.gd").gfx_2d_render(parent_node), warp_active, trail_world,
+			[max_group_time, start_time, local_total_time, is_endless])
+		shader_code = r[0]
+		mat_assignments = r[1]
 	shader = preload("gfx_parser.gd").shared_shader(preload("gfx_parser.gd").add_gfx_alpha(shader_code))
 	mat.shader = shader
 	
-	for uniform_name in uniform_assignments.keys():
-		var val = uniform_assignments[uniform_name]
+	for uniform_name in mat_assignments.keys():
+		var val = mat_assignments[uniform_name]
 		if val != null:
 			if val is Color: mat.set_shader_parameter(uniform_name, Vector4(val.r, val.g, val.b, val.a))
 			elif typeof(val) == TYPE_STRING:
