@@ -129,6 +129,19 @@ extends RefCounted
 #   task_npc.data des Clients ist neuer, z.B. Werwolf-NPCs in s43 statt s31); quest_abandon zieht wie im Original die
 #   Gegenstände der Quest ein (mitgegebene, mit clear gesammelte / erbeutete) und löscht Quests mit giveup_clear ganz
 #   (kein quest_event "failed")
+# Version 25 (B31b Teleportstein): transmit {npc, target} -> {target, pos, fee, bind, gold} Teleport-Dienst des NPCs
+#   (Objekt-ID, Vorlage mit services.transmit) zum Ziel target (ID eines NPC_TRANSMIT_SERVICE aus dessen Zielliste): höchstens
+#   10 m entfernt, Stufe >= required_level, Gebühr fee (Kupfer, zuerst Seelenmünzen, Rest Goldmünzen) -> pos_correct an den
+#   Zielort; TRANSMIT_INVALID (kein solcher NPC / Dienst / Ziel), TRANSMIT_TOO_FAR, TRANSMIT_LEVEL, NOT_ENOUGH_MONEY {cost},
+#   TRANSMIT_WORLD (Ziel in einer Welt, deren Map der Server nicht hat), YOU_ARE_DEAD; Ziel in einer anderen Welt (B31c):
+#   Antwort mit change = true, map, world und enter (Figur wie die Antwort von char_enter) - die Figur ist aus der Welt, der
+#   Client lädt die Map und meldet world_ready (ohne neue Anmeldung);
+#   npc_services {npc} -> {npc, transmit, self, targets} Dienste des NPCs nach den Server-Daten (das NPC-Fenster fragt beim
+#   Öffnen; die elements.data des Clients ist neuer und weicht ab, z.B. hat Teleporter Gordon in s9 dort keinen Teleport-
+#   Dienst, viele Teleportsteine stehen dort auf 0); self / targets je {id, name (englisch), world, map ("" = Server hat die
+#   Map nicht), pos, screen, fee, level, loc, uc, trade}; TARGET_INVALID, wenn es den NPC in der Map nicht gibt;
+#   transmit_graph {} -> {services: {ID: Dienst wie oben + targets [IDs]}, stones: [{map, tid, sid, pos}]} Teleport-Netz aller
+#   Teleporter der geladenen Maps (Autoroute über Teleporter, B31d)
 #   debug_state {state, target, time, values} -> {ok}   Effekt anlegen (Tests; nur mit Server-Einstellung
 #                                       debug_commands, sonst NOT_ALLOWED); target 0 = die eigene Figur
 # Welt (nach world_ready):
@@ -157,7 +170,7 @@ extends RefCounted
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 24
+const VERSION = 25
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach
@@ -272,6 +285,11 @@ enum Code {
 	SKILL_PREREQ = 86,
 	NOT_ENOUGH_MONEY = 87,
 	NOT_ENOUGH_BIND_MONEY = 88,
+	# Teleport
+	TRANSMIT_INVALID = 90,
+	TRANSMIT_TOO_FAR = 91,
+	TRANSMIT_LEVEL = 92,
+	TRANSMIT_WORLD = 93,
 }
 
 const TEXTS = {
@@ -347,6 +365,10 @@ const TEXTS = {
 	Code.SKILL_PREREQ: "Dafür fehlt Euch noch eine andere Fertigkeit.",
 	Code.NOT_ENOUGH_MONEY: "Ihr habt nicht genug Seelen- und Goldmünzen.",
 	Code.NOT_ENOUGH_BIND_MONEY: "Ihr habt nicht genug Seelenmünzen.",
+	Code.TRANSMIT_INVALID: "Dorthin kann Euch dieser Teleporter nicht bringen.",
+	Code.TRANSMIT_TOO_FAR: "Ihr seid zu weit vom Teleporter entfernt.",
+	Code.TRANSMIT_LEVEL: "Euer Level ist zu niedrig, um teleportiert zu werden.",
+	Code.TRANSMIT_WORLD: "Dieses Gebiet gibt es auf dem Server noch nicht.",
 }
 
 # Texte in den anderen Sprachordnern der Spieldaten (fehlt einer, gilt der deutsche)
@@ -424,6 +446,10 @@ const TEXTS_BY_LANGUAGE = {
 		Code.SKILL_PREREQ: "You still need another skill for that.",
 		Code.NOT_ENOUGH_MONEY: "You do not have enough Soul Coins and Gold Coins.",
 		Code.NOT_ENOUGH_BIND_MONEY: "You do not have enough Soul Coins.",
+		Code.TRANSMIT_INVALID: "This teleporter cannot take you there.",
+		Code.TRANSMIT_TOO_FAR: "You are too far away from the teleporter.",
+		Code.TRANSMIT_LEVEL: "Your level is too low to be teleported.",
+		Code.TRANSMIT_WORLD: "This region does not exist on the server yet.",
 	},
 	"Franz": {
 		Code.OK: "OK",
@@ -498,6 +524,10 @@ const TEXTS_BY_LANGUAGE = {
 		Code.SKILL_PREREQ: "Il vous manque encore une autre compétence.",
 		Code.NOT_ENOUGH_MONEY: "Vous n'avez pas assez d'écus psy et d'écus d'or.",
 		Code.NOT_ENOUGH_BIND_MONEY: "Vous n'avez pas assez d'écus psy.",
+		Code.TRANSMIT_INVALID: "Ce téléporteur ne peut pas vous y emmener.",
+		Code.TRANSMIT_TOO_FAR: "Vous êtes trop loin du téléporteur.",
+		Code.TRANSMIT_LEVEL: "Votre niveau est trop bas pour être téléporté.",
+		Code.TRANSMIT_WORLD: "Cette région n'existe pas encore sur le serveur.",
 	},
 }
 

@@ -27,6 +27,13 @@ extends RefCounted
 # höchstens Proto.CHAT_BURST Nachrichten in Proto.CHAT_WINDOW s.
 # Quests: quests.gd (setzt der Server); Zustand je Figur beim Betreten geladen, Warten / Zeitlimits
 # jeden Takt; npc_info() liefert Vorlage und Ort eines NPCs für Annehmen / Abschließen.
+# Teleportstein (transmit, Bug-Fahrplan B31b): Teleport-Dienst des NPCs (Vorlage services.transmit, Daten npcs.gd
+# transmit_service), Ziel aus seiner Liste; höchstens TRANSMIT_RANGE m vom NPC, Stufe >= Mindeststufe des Ziels, Gebühr
+# des Ziels (zuerst Seelenmünzen, Rest Goldmünzen), nicht tot; Handel gibt es noch nicht (Bedingung "nur im
+# Karawanenhandel" -> nie). Ziel in derselben Welt (Welt-Nummer der Map, maps.json tag) -> Figur dorthin (pos_correct wie
+# das Stadtportal); in einer anderen Welt (B31c Weltwechsel), deren Map der Server geladen hat: Map, Welt und Ort umsetzen,
+# leave (speichert; die anderen sehen player_leave) - der Server lädt die Figur neu (char_enter-Daten), der Client lädt die
+# Map und meldet world_ready; Welt ohne geladene Map -> TRANSMIT_WORLD.
 # Inventar, Ausrüstung, Sammeln: inventory.gd (setzt der Server); beim Betreten geladen (Werte mit
 # Ausrüstung), Sammeln jeden Takt geprüft und abgebrochen, wenn die Figur sich bewegt; player_enter
 # enthält die Ausrüstung (equip [[Platz, ID]]), Änderungen gehen als player_equip an alle, die die
@@ -51,6 +58,8 @@ const SAVE_SECONDS = 60.0
 const NPC_BATCH = 48 # Einträge je npc_enter
 const STATE_REFRESH = 1000 # ms
 const VIEW_TICKS = 5
+const TRANSMIT_RANGE = 10.0 # m, MAX_SERVICE_DISTANCE des gs (wie Quests am NPC)
+const TRADE_ONLY = 1 # trade_type: Ziel nur während des Karawanenhandels
 const VIEW_MOVE = 3.0 # m
 
 var db
@@ -343,6 +352,142 @@ func npc_info(p: Dictionary, npc_id: int) -> Dictionary:
 	if o == null:
 		return {}
 	return {"tid": o["tid"], "pos": o["pos"]}
+
+# Dienste eines NPCs nach den Server-Daten (bisher der Teleport-Dienst; 0 = keiner) - mit dem Dienst selbst und seinen Zielen
+# (Welt, Ort, Kartenpunkt, Gebühr, Stufe, Ortsart, Unterstadt), damit der Client die Teleportsteine der Welt vor der
+# Sturmlegion zeigt (in seinen Daten sind viele auf 0 gesetzt)
+func npc_services(peer: int, npc_id: int) -> Array:
+	var p = players.get(peer)
+	if p == null:
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	var nm = npc_maps.get(p["map"])
+	var o = nm.objects.get(npc_id) if nm != null else null
+	if o == null or not o.get("npc", false):
+		return [Proto.Code.TARGET_INVALID, {}]
+	var svc: Dictionary = nm.npc_template(int(o["tid"])).get("services", {})
+	var sid = int(svc.get("transmit", 0))
+	var out = {"npc": npc_id, "transmit": sid}
+	var own: Dictionary = nm.transmit_service(sid) if sid != 0 else {}
+	if not own.is_empty():
+		out["self"] = _transmit_entry(sid, own)
+		var targets = []
+		for t in own.get("targets", []):
+			var d: Dictionary = nm.transmit_service(int(t))
+			if not d.is_empty() and int(d.get("world", 0)) > 0:
+				targets.append(_transmit_entry(int(t), d))
+		out["targets"] = targets
+	return [Proto.Code.OK, out]
+
+func _transmit_entry(id: int, d: Dictionary) -> Dictionary:
+	return {"id": id, "name": str(d.get("name", "")), "world": int(d.get("world", 0)), "pos": d.get("pos", [0, 0, 0]),
+		"map": map_of_world(int(d.get("world", 0))),
+		"screen": d.get("screen", [0, 0]), "fee": int(d.get("fee", 0)), "level": int(d.get("level", 0)), "loc": int(d.get("loc", 0)),
+		"uc": int(d.get("uc", 0)), "trade": int(d.get("trade", 0))}
+
+# Teleport-Dienst des NPCs npc_id zum Ziel target (ID eines NPC_TRANSMIT_SERVICE)
+func transmit(peer: int, npc_id: int, target: int) -> Array:
+	var p = players.get(peer)
+	if p == null:
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	if p.get("dead", false):
+		return [Proto.Code.YOU_ARE_DEAD, {}]
+	var nm = npc_maps.get(p["map"])
+	var o = nm.objects.get(npc_id) if nm != null else null
+	if o == null:
+		return [Proto.Code.TRANSMIT_INVALID, {}]
+	var own: Dictionary = nm.transmit_service(int(nm.npc_template(int(o["tid"])).get("services", {}).get("transmit", 0)))
+	var dest: Dictionary = nm.transmit_service(target)
+	var targets: Array = own.get("targets", []).map(func(t): return int(t)) # JSON: Zahlen kommen als float
+	if own.is_empty() or dest.is_empty() or not target in targets or int(dest.get("world", 0)) <= 0:
+		return [Proto.Code.TRANSMIT_INVALID, {}]
+	if (p["pos"] as Vector3).distance_to(o["pos"]) > TRANSMIT_RANGE:
+		return [Proto.Code.TRANSMIT_TOO_FAR, {}]
+	if int(p.get("level", 1)) < int(dest.get("level", 0)):
+		return [Proto.Code.TRANSMIT_LEVEL, {"need": int(dest["level"])}]
+	if int(own.get("trade", 0)) == TRADE_ONLY:
+		return [Proto.Code.TRANSMIT_INVALID, {}]
+	var fee = int(dest.get("fee", 0))
+	var bind = int(p.get("bind_money", 0))
+	var gold = int(p.get("money", 0))
+	if bind + gold < fee:
+		return [Proto.Code.NOT_ENOUGH_MONEY, {"cost": fee}]
+	var dest_world = int(dest["world"])
+	var change = dest_world != int(nm.tag)
+	var dest_map = map_of_world(dest_world) if change else str(p["map"])
+	if dest_map == "":
+		return [Proto.Code.TRANSMIT_WORLD, {"world": dest_world}]
+	var from_bind = mini(bind, fee)
+	if fee > 0:
+		p["bind_money"] = bind - from_bind
+		p["money"] = gold - (fee - from_bind)
+		if not db.run("UPDATE characters SET money = ?, bind_money = ? WHERE id = ?", [p["money"], p["bind_money"], p["id"]]):
+			log_line.call("FEHLER Datenbank: " + db.last_error)
+		if quests != null:
+			net.push(peer, "stats", quests.stats_of(p))
+	var at: Array = dest["pos"]
+	var pos = Vector3(float(at[0]), float(at[1]), float(at[2]))
+	if combat != null:
+		combat.stop(p)
+	var out = {"target": target, "pos": [pos.x, pos.y, pos.z], "fee": fee, "bind": from_bind, "gold": fee - from_bind}
+	if change:
+		if inventory != null:
+			inventory.cancel_gather(peer, p, nm, false)
+			inventory.cancel_use(peer, p, false)
+		var old_map = str(p["map"])
+		p["map"] = dest_map
+		p["world"] = dest_world
+		p["pos"] = pos
+		leave(peer)
+		log_line.call("Teleport: %s mit %d von %s nach %s (Welt %d) %s für %d Kupfer" % [p["name"], int(o["tid"]), old_map,
+			dest_map, dest_world, _fmt(pos), fee])
+		out.merge({"change": true, "map": dest_map, "world": dest_world})
+		return [Proto.Code.OK, out]
+	p["pos"] = pos
+	p["t"] = Time.get_ticks_msec()
+	net.push(peer, "pos_correct", {"pos": [pos.x, pos.y, pos.z], "dir": p["dir"]})
+	log_line.call("Teleport: %s mit %d nach %s %s für %d Kupfer (%d Seelen-, %d Goldmünzen)" % [p["name"], int(o["tid"]),
+		str(dest.get("name", target)), _fmt(pos), fee, from_bind, fee - from_bind])
+	return [Proto.Code.OK, out]
+
+# Teleport-Netz für die Autoroute über Teleporter (B31d): alle Teleport-Dienste, die NPCs der geladenen Maps anbieten, samt
+# ihrer Ziele (services: ID -> Dienst wie npc_services, mit targets), und diese NPCs (stones: Map, Vorlage, Dienst, Ort);
+# einmal gebaut (die Spawns ändern sich nicht)
+var _graph = {}
+func transmit_graph() -> Dictionary:
+	if not _graph.is_empty():
+		return _graph
+	var services = {}
+	var stones = []
+	for m in npc_maps:
+		var nm = npc_maps[m]
+		var seen = {}
+		for id in nm.objects:
+			var o: Dictionary = nm.objects[id]
+			if not o.get("npc", false):
+				continue
+			var sid = int(nm.npc_template(int(o["tid"])).get("services", {}).get("transmit", 0))
+			if sid == 0 or seen.has([sid, int(o["tid"])]):
+				continue
+			seen[[sid, int(o["tid"])]] = true
+			var p: Vector3 = o["pos"]
+			stones.append({"map": str(m), "tid": int(o["tid"]), "sid": sid, "pos": [p.x, p.y, p.z]})
+			for s in [sid] + nm.transmit_service(sid).get("targets", []).map(func(t): return int(t)):
+				if not services.has(s):
+					var d: Dictionary = nm.transmit_service(s)
+					if not d.is_empty():
+						var e = _transmit_entry(s, d)
+						e["targets"] = d.get("targets", []).map(func(t): return int(t))
+						services[s] = e
+	_graph = {"services": services, "stones": stones}
+	log_line.call("Teleport-Netz: %d Teleporter, %d Dienste" % [stones.size(), services.size()])
+	return _graph
+
+# Map der Welt-Nummer (maps.json tag einer geladenen Map, npcs.gd tag), "" wenn der Server sie nicht hat
+func map_of_world(tag: int) -> String:
+	for m in npc_maps:
+		if int(npc_maps[m].tag) == tag:
+			return str(m)
+	return ""
 
 func say(peer: int, channel, text) -> Array:
 	var p = players.get(peer)

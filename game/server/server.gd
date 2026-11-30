@@ -115,7 +115,7 @@ func _ready() -> void:
 		"attack": _attack, "attack_stop": _attack_stop, "revive": _revive, "skill_seen": _skill_seen, "shortcut": _shortcut,
 		"skill_cast": _skill_cast, "skill_cancel": _skill_cancel, "debug_state": _debug_state,
 		"debug_skill": _debug_skill, "skill_learn": _skill_learn, "debug_char": _debug_char, "quest_where": _quest_where,
-		"debug_item": _debug_item}
+		"debug_item": _debug_item, "transmit": _transmit, "npc_services": _npc_services, "transmit_graph": _transmit_graph}
 	log_line("%s startet (Port %d, Protokoll %d, Prozess %d)" % [SERVER_NAME, port, Proto.VERSION, OS.get_process_id()])
 	var err = _open_database()
 	if err == "":
@@ -584,6 +584,13 @@ func _char_delete(id: int, p: Dictionary, args: Dictionary) -> Array:
 
 func _char_enter(id: int, p: Dictionary, args: Dictionary) -> Array:
 	game_world.leave(id)
+	var r = _load_char(id, p, args)
+	if r[0] == Proto.Code.OK:
+		log_line("Figur gewählt: %s (Konto %s, Map %s, Peer %d)" % [r[1]["char"]["name"], p["account"], r[1]["map"], id])
+	return r
+
+# Figur aus der Datenbank (characters.enter) mit Höchstwerten und Ausrüstung -> p["char_info"] (für world_ready)
+func _load_char(id: int, p: Dictionary, args: Dictionary) -> Array:
 	var r = _db_result(characters.enter(p["account_id"], args))
 	if r[0] == Proto.Code.OK:
 		# Höchstwerte nach Klasse und Stufe (stats.gd); ohne Klassenwerte gilt der gespeicherte Wert
@@ -598,7 +605,6 @@ func _char_enter(id: int, p: Dictionary, args: Dictionary) -> Array:
 		r[1]["exp_next"] = stats.exp_next(c["level"])
 		p["char_id"] = r[1]["char"]["id"]
 		p["char_info"] = r[1]
-		log_line("Figur gewählt: %s (Konto %s, Map %s, Peer %d)" % [r[1]["char"]["name"], p["account"], r[1]["map"], id])
 	return r
 
 # Map geladen: die mit char_enter gewählte Figur kommt in die Welt
@@ -661,6 +667,38 @@ func _quest_at_npc(id: int, args: Dictionary, accept: bool) -> Array:
 	var pl: Dictionary = game_world.players[id]
 	var info = game_world.npc_info(pl, npc)
 	return game_world.quests.accept(id, pl, info, task) if accept else game_world.quests.complete(id, pl, info, task)
+
+# Teleport-Netz für die Autoroute über Teleporter (B31d)
+func _transmit_graph(id: int, _p: Dictionary, _args: Dictionary) -> Array:
+	if not game_world.has(id):
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	return [Proto.Code.OK, game_world.transmit_graph()]
+
+# Dienste eines NPCs nach den Server-Daten ({npc: Objekt-ID}, B31b)
+func _npc_services(id: int, _p: Dictionary, args: Dictionary) -> Array:
+	var npc = args.get("npc")
+	if not npc is int:
+		return [Proto.Code.BAD_REQUEST, {}]
+	if not game_world.has(id):
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	return game_world.npc_services(id, npc)
+
+# Teleportstein ({npc: Objekt-ID, target: ID des Ziel-Dienstes}, B31b)
+func _transmit(id: int, _p: Dictionary, args: Dictionary) -> Array:
+	var npc = args.get("npc")
+	var target = args.get("target")
+	if not npc is int or not target is int:
+		return [Proto.Code.BAD_REQUEST, {}]
+	if not game_world.has(id):
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	var r = game_world.transmit(id, npc, target)
+	if r[0] == Proto.Code.OK and r[1].get("change", false):
+		# Weltwechsel (B31c): die Figur ist aus der Welt (gespeichert) - neu laden wie char_enter, der Client lädt die Map
+		var e = _load_char(id, _p, {"id": int(_p["char_id"])})
+		if e[0] != Proto.Code.OK:
+			return e
+		r[1]["enter"] = e[1]
+	return r
 
 func _quest_abandon(id: int, _p: Dictionary, args: Dictionary) -> Array:
 	var task = args.get("id")

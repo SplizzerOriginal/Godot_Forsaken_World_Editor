@@ -134,6 +134,10 @@ func monster_template(tid: int) -> Dictionary:
 func npc_template(tid: int) -> Dictionary:
 	return _templates["npcs"].get(str(tid), {})
 
+# Teleport-Dienst (NPC_TRANSMIT_SERVICE, npc_templates.json "transmit"): {name, world, pos, fee, level, trade, targets}
+func transmit_service(sid: int) -> Dictionary:
+	return _templates.get("transmit", {}).get(str(sid), {})
+
 # Werte für Stufe, Größe, Tempo: das Monster selbst bzw. das Quell-Monster eines NPCs
 func _base_template(tid: int, npc: bool) -> Dictionary:
 	if npc:
