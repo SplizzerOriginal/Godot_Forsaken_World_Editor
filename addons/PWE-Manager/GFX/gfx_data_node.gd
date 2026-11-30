@@ -92,6 +92,10 @@ var player_paused = false
 # Welcher Header welches Material steuert (Material-ID -> Header-ID). Nur zur Laufzeit:
 # Instanz-IDs gelten nur in einer Sitzung und dürfen nicht mit der Szene gespeichert werden.
 static var _material_owners: Dictionary = {}
+
+# Zuordnung vergessen (Weltwechsel, P5-A: die Köpfe der alten Map sind weg)
+static func release_material_owners() -> void:
+	_material_owners.clear()
 # Ein einziger Empfänger für node_added / node_removed des Baums (B30): vorher hing jeder Kopf selbst daran, und jeder irgendwo
 # eingehängte Knoten rief alle Köpfe der Welt auf (s31: 258 Köpfe, 751 Knoten ein- bzw. aushängen je 19,7 ms nur dafür - der
 # Frost des Eispfeils hing im Spiel deshalb doppelt so lange). Der Empfänger geht vom Knoten die Eltern hinauf und markiert nur

@@ -127,7 +127,8 @@ static func share_scene(packed: PackedScene) -> int:
 					n += 1 if share_material((v as Mesh).surface_get_material(k)) else 0
 	return n
 
-# Vorrat leeren (nach einem Import im Editor; zur Laufzeit bleibt er für die ganze Sitzung)
+# Vorrat leeren (nach einem Import im Editor; zur Laufzeit beim Weltwechsel, Performance-Fahrplan P5-A: ein Shader im Vorrat
+# hält seine übersetzten Grafik-Pipelines - mit Vulkan wuchs der Client über s9 -> s31 -> s1 -> s9 von 2,4 auf 5,9 GB)
 static func release_shader_pool() -> void:
 	_shader_pool.clear()
 

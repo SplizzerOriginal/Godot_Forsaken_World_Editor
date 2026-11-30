@@ -231,6 +231,16 @@ func _release_slots() -> void:
 	_slots.clear()
 	_hold = Hold.new() # gemerkte Schalter der alten Slots verwerfen
 
+# Vorrat freigeben (Weltwechsel, Performance-Fahrplan P5-A): die Kopien gehören zu den Effekten der alten Map und hielten
+# sonst deren Knoten, Netze, Materialien und Texturen fest
+static func release_pool() -> void:
+	for list in _copies.values():
+		for slot in list:
+			if is_instance_valid(slot):
+				slot.queue_free()
+	_copies.clear()
+	_sprite_meshes.clear()
+
 # Knoten für den Vorrat: unsichtbar und angehalten an der Wurzel der Szene (wird mit ihr frei)
 static func _pool_holder() -> Node3D:
 	if is_instance_valid(_holder):

@@ -100,6 +100,9 @@ const PRECINCT = "res://addons/PWE-Manager/Data/angelica_precinct.gd"
 const Renderer = preload("renderer.gd")
 const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GFX-Codes, Neubau veralteter GFX (B10)
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
+const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "release_pool",
+	"res://addons/PWE-Manager/GFX/gfx_model_160.gd": "release_kept_materials",
+	"res://addons/PWE-Manager/GFX/gfx_data_node.gd": "release_material_owners"}
 const LOADING = "LoadingGame.xml"
 const LOADING_IMAGE = "login\\%d.dds"
 const SEND_IDLE = 1.0 # Sekunden: ohne Änderung trotzdem senden
@@ -475,6 +478,7 @@ func _load() -> String:
 	_progress(0.05)
 	await get_tree().process_frame # Ladebildschirm zeigen
 	await get_tree().process_frame
+	_release_world_caches() # die alte Welt ist jetzt frei (queue_free im Bild des Wechsels)
 	# Laden auf dem Hauptthread (s31: mehrere Sekunden ohne Netz; das Zeitlimit von Server und Client ist darum 30 s, B16).
 	# ResourceLoader.load_threaded_request blieb in Tests manchmal für immer IN_PROGRESS (erstes bzw. zweites Betreten).
 	_lt("Ladebildschirm")
@@ -1205,6 +1209,17 @@ func _build_model(ecm: String) -> PackedScene:
 # Geladene Szene vor dem ersten Instanzieren auf den gemeinsamen Shader-Vorrat umstellen (gfx_parser.gd share_scene,
 # Performance-Fahrplan P1): jedes eigene Shader-Objekt kostet beim Einhängen eigene Arbeit (Vulkan ~12 ms, GL ~7 ms), auch
 # wenn derselbe Text schon übersetzt ist
+# Statische GFX-Vorräte der vorigen Welt freigeben (Performance-Fahrplan P5-A): Shader nach Text, gemerkte Materialien der
+# Modell-GFX, Kopien der Dummy-Partikel. Sie hielten Shader, Materialien, Texturen und übersetzte Grafik-Pipelines jeder
+# besuchten Map fest (Vulkan: s9 -> s31 -> s1 -> s9 von 2,4 auf 5,9 GB). Die Shader der vorigen Welt zu behalten (gemeinsame
+# GFX) brachte keine Zeit und mehr Speicher (7,8 GB). Beim ersten Betreten ohne Wirkung.
+func _release_world_caches() -> void:
+	if _gfx_parser != null:
+		_gfx_parser.release_shader_pool()
+	for path in GFX_CACHES:
+		if ResourceLoader.exists(path):
+			load(path).call(GFX_CACHES[path])
+
 func _share_shaders(scene: PackedScene) -> void:
 	if _gfx_parser != null and scene != null:
 		shaders_shared += _gfx_parser.share_scene(scene)

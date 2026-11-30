@@ -84,6 +84,10 @@ var _materials: Array = [] # {mat, albedo, emission, srgb: Alpha unter Forward+ 
 # sobald kein Material derselben Art mehr lebt - endete die letzte GFX mit diesem Modell, übersetzte die nächste ihn neu
 # (~7 ms je Material; Eingefroren 冰冻.gfx des Eispfeils: 16 - 21 ms bei jedem Treffer, so 1,5 ms)
 static var _shader_keep = {}
+
+# Gemerkte Materialien freigeben (Weltwechsel, P5-A): sie hielten die Texturen und Shader der Modell-GFX jeder besuchten Map
+static func release_kept_materials() -> void:
+	_shader_keep.clear()
 var _needs_alpha = false
 var _last_color = null
 var _last_span = -1.0

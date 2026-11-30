@@ -12,7 +12,8 @@ extends SceneTree
 # und GL (Fenster) sowie auf Englisch und Französisch - die ganze Test-Routine, gut 1 h.
 # --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, bot, login, figuren, welt, lauf, neustart,
 # wiederverbinden, last, klassen: Startfertigkeiten aller Klassen und Stadtportal mit eigenem Server). lauf: Lauf-Test über s9 (B12,
-# ohne Fenster) mit WALK_FRAME_LIMIT als Grenze für das längste Bild - fängt Hänger des Hauptthreads (z.B. Wegsuchen am Stück).
+# ohne Fenster) mit WALK_FRAME_LIMIT als Grenze für das längste Bild - fängt Hänger des Hauptthreads (z.B. Wegsuchen am Stück);
+# danach Weltwechsel nach s31 und zurück (P5-A: die alte Welt muss frei werden).
 # Jede Ausgabe (auch die der Server) wird nach "SCRIPT ERROR", "SHADER ERROR" und "ERROR:"
 # durchsucht; ein Fund zählt als Fehler, auch wenn der Test selbst OK meldet. Welt- und
 # Wiederverbinden-Test brauchen die importierte s9 (sonst übersprungen).
@@ -144,7 +145,7 @@ func _run() -> void:
 				for lang in langs.slice(1):
 					await _test(name, "ohne Fenster", ["--language=" + lang])
 			if has_s9:
-				await _test("lauf", "ohne Fenster", ["--frame-limit=%d" % WALK_FRAME_LIMIT])
+				await _test("lauf", "ohne Fenster", ["--frame-limit=%d" % WALK_FRAME_LIMIT, "--wechsel=s31,s9"])
 			else:
 				_skip("lauf", "s9 nicht importiert")
 			await _stop_server("Server (Tests)")
