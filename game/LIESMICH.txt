@@ -123,6 +123,9 @@ Aufbau
   tests/load_test.gd      Lasttest (16 Prüfungen) mit eigenem Server: 25 Bots (--bots=N) melden sich
                           gleichzeitig an und spielen 60 s (--seconds=N): laufen, kämpfen, Chat
   tests/walk_test.gd      Lauf-Test (B12): Runde über s9 per Autoroute, misst Bildzeiten, Knoten, Speicher, Nachladen;
+                          --wechsel=s31,s1,s9 (P5-A): danach Weltwechsel (Server-Befehl debug_world), je Wechsel Dauer,
+                          Ladezeiten, RSS / statischer Speicher / Grafik, Wiederbesuch höchstens +200 MB statisch und
+                          +10 % Ressourcen gegenüber dem ersten Besuch; --ohne-runde nur Betreten und Wechsel
                           --frame-limit=<ms> prüft das längste Bild (run_all: 150 ms ohne Fenster)
   tests/run_all.gd        alle Tests nacheinander mit Bericht (siehe "Alle Tests")
   tests/smoke.gd          Rauchtest des exportierten Programms (Rolle --smoke von main.gd: Konto, Figur, Welt s9, NPCs
@@ -186,6 +189,14 @@ In der Welt
   Renderer als der laufende, startet sich der Client beim Start einmal neu (nicht ohne Fenster und nicht, wenn die
   Kommandozeile --rendering-method / --rendering-driver nennt). Musik: Login-Musik bis zur Welt, dort die Musik und
   der Umgebungsklang des Gebiets am Ort der Figur (precinct.clt, alle 0,5 s nachgeführt, Musik der Map vorab geladen).
+  Regler "Sichtweite" (Performance-Fahrplan P5-B, Stufe 0 - 4 wie das Original, Vorgabe 3, Einstellung sight; wirkt
+  sofort): Gebäude, Effekte und Modelle bis 60 / 80 / 100 / 120 / 160 m (+ 64 m, das Original lädt ganze 64-m-Blöcke),
+  Nebel mal 0,5 / 0,6 / 0,7 / 0,8 / 1,0; Kamera bis 1.000 m.
+  Nebel (P5-B) wie das Original: der Box-Bereich der Map am Ort der Figur (.ecbsd: Standardbereich, darin Bereiche wie
+  Höhlen) gibt Beginn, Ende und Farbe vor (Tag / Nacht), beim Bereichswechsel gleiten die Werte über die Übergangszeit
+  des Bereichs; Hintergrund = Nebelfarbe. Noch offen: additive Effekte nimmt das Original in schwarzen Nebel (sie
+  verblassen), hier mischt Godot sie wie alles zur Nebelfarbe. Beim Weltwechsel gibt der Client die GFX-Vorräte der
+  vorigen Welt frei (Shader nach Text, gemerkte Materialien, Kopien der Dummy-Partikel).
   Die übrigen Menü-Knöpfe (Figur, Inventar, Fähigkeiten ...) melden im Chat "Noch nicht verfügbar".
   Quests: ein zweiter Klick auf den gewählten NPC spricht ihn an (die Figur läuft per Autoroute bis
   4 m heran). Das NPC-Fenster zeigt seinen Gruß und
