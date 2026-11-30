@@ -254,6 +254,23 @@ func enter_world(info: Dictionary) -> void:
 	world.left_world.connect(_on_left_world)
 	world.start(self, info)
 
+var travel = {} # laufende Autoroute über Teleporter (B31d, world_screen.gd travel_to) - übersteht den Weltwechsel
+var transmit_graph = {} # Teleport-Netz des Servers (transmit_graph), einmal je Sitzung geholt
+
+# Weltwechsel (Teleport in eine andere Welt, Bug-Fahrplan B31c): der Server hat die Figur schon aus der alten Welt genommen;
+# alte Welt weg, neue Map mit Ladebildschirm laden und world_ready melden - ohne neue Anmeldung
+func change_world(info: Dictionary) -> void:
+	if world != null:
+		if world.left_world.is_connected(_on_left_world):
+			world.left_world.disconnect(_on_left_world)
+		world.stop_sounds()
+		world.queue_free()
+		world = null
+	world = WorldScreen.new()
+	add_child(world)
+	world.left_world.connect(_on_left_world)
+	world.start(self, info)
+
 func _on_left_world() -> void:
 	if state == State.IN_WORLD:
 		set_state(State.SELECT_CHAR)

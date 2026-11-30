@@ -72,14 +72,20 @@ extends SceneTree
 # niedrig); C (Z6): Rdo_Reputation zeigt Win_CharacterDetail an derselben Stelle (Win_Character aus) mit den Grundwerten
 # der Klasse (Meisterschaft / Widerstand je Element wie der Server, Platz 07 PvE = 0), Rdo_Title wieder zurück;
 # Fertigkeiten (F2): Taste 2 ohne Ziel -> Meldung, Hieb auf ein Wildschwein (hinlaufen, Aktion, Zauberbalken,
-# Treffer, Mana, Abklingzeit-Uhr, gleich wieder -> "noch nicht bereit", nach 3 s bereit); Magier-Feuerball
-# an einer gebauten Figur (Aktion nachgebaut, Feuer in der Hand, Feuerball fliegt mit elapsed sofort);
+# Treffer, Mana, Abklingzeit-Uhr, gleich wieder -> "noch nicht bereit", nach 3 s bereit, der Angriff startet mit der Aktion
+# und der Treffer wird an ihn gebunden); Magier-Feuerball an einer gebauten Figur (Aktion nachgebaut, Feuer in der Hand,
+# Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr);
 # ohne Ausrüstung bei den Giftjagdhunden sterben (Win_Message4), "Wiederbeleben"
 # bringt die Figur zum Wiederbelebungspunkt.
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
 # mit Namen in NPC-Farbe, alle stehen auf dem Boden des Clients, der zweite Spieler kennt sie an
 # derselben Stelle, ein umherlaufendes Monster kommt genau am Ziel des Servers an.
 # Einstellungen und Musik (B28): Login-Musik in der Figurenauswahl, Gebietsmusik und Umgebungsklang am Start (precinct.clt)
+# auf ihren Bussen, Klangpunkte der Map auf "Umgebung", kein Klang mehr auf "Master"; Systemmenü -> Einstellung öffnet
+# Win_SettingSystem mit den gespeicherten Werten, "Spielsounds" aus macht die Musik stumm und sperrt ihren Regler, der
+# Umgebungs-Regler wirkt sofort, Verwerfen stellt zurück, "Effekte" aus + Bestätigen speichert; andere Grafik-Schnittstelle
+# + Übernehmen fragt nach dem Neustart (Nein: kein Neustart); Neustart-Argumente (renderer.gd). Die Einstellungen werden
+# danach wiederhergestellt.
 # Ende: "WELT-TEST OK" (Exit 0) oder "WELT-TEST FEHLER" (Exit 1), nach 420 s Abbruch (Exit 2).
 # ====================================================
 
@@ -183,6 +189,7 @@ func _run(game: Node) -> void:
 	_gfx_refresh(w)
 	_shader_pool(w)
 	await _settings_and_music(w)
+	await _midmap(w)
 	_check("Gebäude-Kollision vorab beim Map-Import gespeichert und geladen (P2b): %s" % str(w.collision_info),
 		str(w.collision_info.get("source", "")).ends_with("(vorab)") and int(w.collision_info.get("hulls", 0)) > 10000 and w._buildings != null)
 	await _skills(w) # schließt das Fenster "Neue Fertigkeiten" (es läge sonst über der Welt)
@@ -244,6 +251,15 @@ func _run(game: Node) -> void:
 	if ls.world != null and h2 != null:
 		await _prayer(ls.world) # erst hier: vorher würde der Testbefehl Gebet vor der Quest-Belohnung lehren
 		await _market(ls.world)
+		_transfer_done = false
+		await _transfer(ls.world) # zuletzt: hebt die Stufe (debug_char) und versetzt die Figur
+		_check("Teleport-Test lief bis zum Ende (kein Skriptfehler)", _transfer_done)
+		_world_done = false
+		await _world_change(ls)
+		_check("Weltwechsel-Test lief bis zum Ende (kein Skriptfehler)", _world_done)
+		_travel_done = false
+		await _travel(ls)
+		_check("Teleport-Autoroute-Test lief bis zum Ende (kein Skriptfehler)", _travel_done)
 	other.close()
 	_end(0 if failures == 0 else 1)
 
@@ -629,8 +645,12 @@ func _quests(w) -> void:
 	w.route_npc(far_tid)
 	var far_name = Hud_plain(str(w.npc_data.info(far_tid)["name"]))
 	await _until(func(): return h.chat_lines.size() > lines_far, 3.0)
-	_check("NPC-Link in ein anderes Gebiet: Meldung (%s)" % far_name, far_tid != 0 and not w.routing()
-		and h.chat_lines.back().contains(far_name))
+	# Meldung: "<Name> ist in einem anderen Gebiet" oder der Grund, an dem die Reise scheitert (B31f: Stufe, Geld, Map fehlt)
+	var far_said = Hud_plain(h.chat_lines.back()) if not h.chat_lines.is_empty() else ""
+	var why_starts = [h.texts()["level_low"].get_slice("%d", 0), h.texts()["map_not_here"].get_slice("%s", 0),
+		Hud_plain(h._transfer_text("NPC_TRANSMIT_ERR_MONEY"))]
+	_check("NPC-Link in ein anderes Gebiet: Meldung (%s: '%s')" % [far_name, far_said], far_tid != 0 and not w.routing()
+		and (far_said.contains(far_name) or why_starts.any(func(s): return far_said.begins_with(s))))
 	h.chat_lines.pop_back() # keine Fehlermeldung der Quests
 	if moved_tid != 0:
 		var moved_name = Hud_plain(str(w.npc_data.info(moved_tid)["name"]))
@@ -1289,6 +1309,128 @@ func _press(d, button: String) -> void:
 		b.pressed.emit()
 	else:
 		_check("Knopf %s fehlt" % button, false)
+
+# Gebietskarte (B31a): M öffnet Win_MidMap mit dem Bild des Gebiets am Ort (Lua Instance[9], 1024 x 1024), Pfeil an der eigenen
+# Lage (hin und zurück gerechnet), Koordinaten der Figur; NPC-Liste mit dem Teleportstein (Art 1), Symbolliste: "Teleporter" abhaken
+# nimmt seine Marke von der Karte;
+# Monster-Liste aus den Spawns der Map (Stufe, Name), Häkchen -> ihre Spawn-Orte als Marken; Klick auf die Karte -> Autoroute zum
+# Kartenpunkt; Doppelklick auf die NPC-Zeile -> Autoroute mit ihrem Namen; Esc schließt, M öffnet und schließt
+func _midmap(w) -> void:
+	var h = w.hud
+	w.cancel_route()
+	_key(KEY_M, true)
+	_key(KEY_M, false)
+	await _until(func(): return h.midmap_open(), 3.0)
+	await _frames(2)
+	var d = h.dlg(h.MIDMAP)
+	if d == null or not h.midmap_open():
+		_check("Gebietskarte mit M offen", false)
+		return
+	var img = d.item("Img_MidMap")
+	var tex: Texture2D = img.texture if img is TextureRect else null
+	var p: Vector3 = h._radar_pos
+	var at: Vector2 = h.world_to_midmap(Vector2(p.x, p.z))
+	var view = h._midmap_view
+	var back: Vector2 = h.midmap_to_world(at)
+	var coord = d.get_text("Lab_Coordinate")
+	_check("M: Gebietskarte offen, Gebiet %d (übergeordnet %d), Bild %s, Titel '%s', Pfeil %s (Figur %s, zurückgerechnet %s), Koordinaten '%s'" % [
+		h.midmap_zone, h._midmap_parent, str(tex.get_size()) if tex != null else "-", d.get_text("Title"), str(view.arrow_at.round()),
+		str(at.round()), str(back.round()), coord], tex != null and tex.get_size() == Vector2(1024, 1024) and d.get_text("Title") != ""
+		and view.arrow_at.distance_to(at) < 0.5 and Rect2(Vector2.ZERO, view.size).has_point(at)
+		and back.distance_to(Vector2(p.x, p.z)) < 0.5 and coord == "%d, %d" % [roundi(p.x), roundi(p.z)])
+	# eigene Figur als einfacher Cursor (Host.tga, 20 x 20, wie MAPMARK_HOST; nicht die Kompassrose der Minimap), die Spitze
+	# zeigt in Laufrichtung: W kurz halten, den Weg auf der Karte mit der Spitze vergleichen
+	var p0: Vector3 = w.player.global_position
+	_key(KEY_W, true)
+	await create_timer(0.6).timeout
+	_key(KEY_W, false)
+	await _physics(10)
+	var p1: Vector3 = w.player.global_position
+	h._update_midmap()
+	var walked: Vector2 = h.world_to_midmap(Vector2(p1.x, p1.z)) - h.world_to_midmap(Vector2(p0.x, p0.z))
+	var tip = Vector2(sin(view.arrow_rot), -cos(view.arrow_rot))
+	_check("Gebietskarte: eigene Figur als Cursor %s, Spitze %s zeigt in Laufrichtung %s (%.3f)" % [str(view.arrow.get_size())
+		if view.arrow != null else "-", str(tip.snappedf(0.01)), str(walked.normalized().snappedf(0.01)),
+		tip.dot(walked.normalized()) if walked.length() > 0.0 else 0.0], view.arrow != null and view.arrow.get_size() == Vector2(20, 20)
+		and walked.length() > 0.5 and tip.dot(walked.normalized()) > 0.95)
+	# Minimap ebenso (gespiegelt: +X nach links, +Z nach oben)
+	var mini = h._arrow
+	var mini_tip = Vector2(sin(mini.rotation), -cos(mini.rotation))
+	var mini_walk = Vector2(-(p1.x - p0.x), -(p1.z - p0.z)).normalized()
+	_check("Minimap: Cursor %s statt Kompassrose, Spitze %s zeigt in Laufrichtung %s (%.3f)" % [str(mini.size), str(mini_tip.snappedf(0.01)),
+		str(mini_walk.snappedf(0.01)), mini_tip.dot(mini_walk)], mini.texture != null and mini.texture.get_size() == Vector2(20, 20)
+		and mini_tip.dot(mini_walk) > 0.95)
+	var combo = h._midmap_sub_item("Sub_Npc_Name", "Combo_Npc")
+	var names = h._midmap_sub_item("Sub_Npc_Name", "List_Region")
+	var rows = h._midmap_npc_rows.map(func(m): return str(m["desc"]))
+	var listed = []
+	if names is ItemList:
+		for i in names.item_count:
+			listed.append(names.get_item_text(i))
+	# Teleportstein an seiner Art (markType 1 = Teleporter), nicht am Text: Eng hat hier einen chinesischen, Franz "Téléportation"
+	var tele = h._zones[h.midmap_zone]["marks"].filter(func(m): return (int(m["type"]) & 1) != 0)
+	var marks_now = func(): return view.marks.filter(func(m): return not tele.is_empty() and m[1] == h._midmap_tex(tele[0]["image"])).size()
+	var shown_before = marks_now.call()
+	# NPC-Symbolliste nach Funktion: die Arten mit Häkchen, "Teleporter" abhaken -> Marke weg, wieder an
+	h._on_midmap_command("Rdo_Map2")
+	var line1 = h._midmap_sub_item("Sub_Npc_Name", "Txt_Line1_2")
+	var type_line = line1.text if line1 is Label else "-"
+	var chk1 = h._midmap_sub_item("Sub_Npc_Name", "Chk_1")
+	var type_on = chk1 is BaseButton and chk1.button_pressed
+	h._on_midmap_check(false, "npc", 0)
+	h._update_midmap()
+	var shown_off = marks_now.call()
+	h._on_midmap_check(true, "npc", 0)
+	h._update_midmap()
+	var shown_on = marks_now.call()
+	h._on_midmap_command("Rdo_Map1")
+	_check("NPC-Liste: Namen %s; Symbolliste nach Funktion: Zeile 1 '%s' angehakt %s, abgehakt Marken %d -> %d -> %d; Auswahl %d Einträge (%s)" % [
+		str(listed), type_line, str(type_on), shown_before, shown_off, shown_on, combo.item_count if combo is OptionButton else -1,
+		combo.get_item_text(1) if combo is OptionButton and combo.item_count > 1 else "-"], not tele.is_empty() and str(tele[0]["desc"]) in listed
+		and listed == rows and type_line == str(h._npc_mark_types[0][1]) and type_on and shown_before == 1 and shown_off == 0 and shown_on == 1
+		and combo is OptionButton and combo.item_count == 2 and names.visible and not combo.visible)
+	var mons: Array = h.map_monsters
+	var lv1 = h._midmap_sub_item("Sub_Monster", "Txt_Line1_1")
+	var nm1 = h._midmap_sub_item("Sub_Monster", "Txt_Line1_2")
+	var count_marks = func(): return view.marks.filter(func(m): return m[1] == h._mark_tex.get("monster")).size()
+	var before = count_marks.call()
+	h._on_midmap_check(true, "monster", 0)
+	var shown = count_marks.call()
+	h._on_midmap_check(false, "monster", 0)
+	_check("Monster-Liste: %d Monster aus den Spawns, Zeile 1 '%s %s', Häkchen: %d -> %d Spawn-Marken" % [mons.size(),
+		lv1.text if lv1 is Label else "-", nm1.text if nm1 is Label else "-", before, shown], mons.size() > 3 and nm1 is Label
+		and nm1.text == str(mons[0]["name"]) and lv1.text == h.texts()["skill_level"] % int(mons[0]["level"]) and shown > before)
+	# Klick 12 m neben der Figur -> Autoroute dorthin
+	var px: Vector2 = h.world_to_midmap(Vector2(p.x + 12.0, p.z))
+	var want: Vector2 = h.midmap_to_world(px)
+	h._midmap_click(px)
+	await _frames(2)
+	var r: Dictionary = w._route_next if not w._route_next.is_empty() else w.route
+	var goal = r.get("goal")
+	_check("Klick auf die Karte bei %s -> Autoroute '%s' zu %s (Kartenpunkt %s)" % [str(px.round()), str(r.get("label", "")),
+		str(goal), str(want)], goal != null and Vector2(goal.x, goal.z).distance_to(want) < 0.5 and r.get("label", "") == h.texts()["map_point"])
+	w.cancel_route()
+	await _frames(2)
+	h.midmap_route_line("npc", 0)
+	await _frames(2)
+	r = w._route_next if not w._route_next.is_empty() else w.route
+	_check("Doppelklick auf die NPC-Zeile -> Autoroute '%s' zu %s" % [str(r.get("label", "")), str(r.get("goal"))],
+		r.get("label", "") == rows[0] if not rows.is_empty() else false)
+	w.cancel_route()
+	await _shot("21_midmap")
+	_key(KEY_ESCAPE, true)
+	_key(KEY_ESCAPE, false)
+	await _frames(2)
+	var esc_closed = not h.midmap_open()
+	_key(KEY_M, true)
+	_key(KEY_M, false)
+	await _frames(2)
+	var reopened = h.midmap_open()
+	_key(KEY_M, true)
+	_key(KEY_M, false)
+	await _frames(2)
+	_check("Esc schließt die Gebietskarte %s, M öffnet %s und schließt %s" % [str(esc_closed), str(reopened), str(not h.midmap_open())],
+		esc_closed and reopened and not h.midmap_open())
 
 # Das oberste Meldungsfenster des HUD (aui_manager.gd message_box) oder null
 func _message_box(h):
@@ -2295,6 +2437,18 @@ func _dual_daggers(w) -> void:
 		and r.bone_name == "HH_righthandweapon" and l.bone_name == "HH_lefthandweapon" and spin > 360.0)
 	fig.queue_free()
 
+static func _poly_max(poly: PackedVector2Array) -> Vector2:
+	var m = Vector2(-INF, -INF)
+	for p in poly:
+		m = m.max(p)
+	return m
+
+static func _poly_min(poly: PackedVector2Array) -> Vector2:
+	var m = Vector2(INF, INF)
+	for p in poly:
+		m = m.min(p)
+	return m
+
 func _key(code: Key, pressed: bool) -> void:
 	var ev = InputEventKey.new()
 	ev.keycode = code
@@ -2366,3 +2520,370 @@ func _end(code: int) -> void:
 	else:
 		print("WELT-TEST FEHLER: %d von %d Prüfungen" % [failures, checks])
 	quit(code)
+
+
+# Teleportstein (B31b): Teleporter Gordon (15958, Dienst 41153 "Morgenrotland") ansprechen -> NPC-Fenster mit dem Teleport-
+# Dienst (Symbol chuansong.tga, Name; Dienst und Ziele kommen vom Server) vor den Quests; Eintrag -> Teleportfenster
+# (Win_Map_Transfer) mit der Weltkarte ohne Zerstörung (Kartenpunkte der Server-Daten), Marke Glutminen (41154, Welt 9);
+# Maus darüber -> Ort (Client-Name), Stufe 1, Kosten 10 Kupfer; ohne Geld -> Marke grau, Meldung, Fenster bleibt offen;
+# debug_char -> Marke hell; Hinein- / Herauszoomen (Glutminen im eigenen Gebiet); Server: Ziel in anderer Welt ->
+# TRANSMIT_WORLD, Ziel nicht in der Liste -> TRANSMIT_INVALID; Klick auf Glutminen -> Figur dort, 10 Kupfer (zuerst Seelenmünzen);
+# jetzt zu weit von Gordon -> TRANSMIT_TOO_FAR; mit Teleporterin Helga (20475, Dienst 41154) zurück
+var _transfer_done = false
+const GORDON = 15958
+const HELGA = 20475
+const SVC_MORGENROT = 41153
+const SVC_GLUT = 41154
+const SVC_OSLOK = 41155 # Welt 10
+func _transfer(w) -> void:
+	var h = w.hud
+	var s = w.session
+	var corrections = _corrections
+	var gid = _npc_of(w, GORDON)
+	if gid == 0:
+		_check("Teleporter Gordon (%d) in Sicht" % GORDON, false)
+		return
+	w.talk_to(gid)
+	await _until(func(): return h.npc_open(), 40.0)
+	# der Dienst kommt mit der Antwort des Servers (npc_services): in den Client-Daten hat Gordon keinen Teleport-Dienst
+	await _until(func(): return not h.npc_entries.is_empty() and str(h.npc_entries[0].get("kind")) == "transmit", 3.0)
+	var entries: Array = h.npc_entries
+	var e0: Dictionary = entries[0] if not entries.is_empty() else {}
+	var list = h.dlg(h.NPC).item("Lst_Main") as ItemList
+	_check("Teleporter Gordon: NPC-Fenster, erster Eintrag Teleport-Dienst '%s' (%s, vom Server) mit Symbol %s, Zeile 1 '%s', danach %d Quest-Einträge" % [
+		str(e0.get("title", "")), str(e0.get("id", "-")), str(e0.get("icon") != null), list.get_item_text(0) if list != null and list.item_count > 0 else "-",
+		entries.size() - 1], h.npc_open() and str(e0.get("kind")) == "transmit" and int(e0.get("id", 0)) == SVC_MORGENROT and e0.get("icon") != null
+		and str(e0.get("title", "")) != "" and list != null and list.get_item_text(0) == str(e0["title"]) and list.get_item_icon(0) != null)
+	h._on_npc_list(0)
+	await _frames(2)
+	var v = h._transfer_view
+	var d = h.dlg(h.TRANSFER)
+	if not h.transfer_open() or v == null or d == null:
+		_check("Teleportfenster offen", false)
+		return
+	var level = int(h.stats.get("level", 1))
+	var glut = func(): return v.marks.filter(func(m): return int(m["id"]) == SVC_GLUT)
+	var g: Array = glut.call()
+	var img = d.item("Img_Map")
+	var world_tex: Texture2D = img.texture if img is TextureRect else null
+	var restored = h.TRANSFER_WORLD_RESTORED % h.language
+	# Gordons Dienst hat in den Server-Daten einen Punkt auf der Weltkarte (665 | 622): Fenster öffnet wie im Original mit der
+	# Weltkarte - der wiederhergestellten ohne die rote Zerstörung, wenn es sie gibt
+	_check("Teleportfenster offen, NPC-Fenster zu: Weltkarte %s (%s), eigener Teleporter bei %s, %d Ziele; Glutminen %s (Kartenpunkt der Server-Daten)" % [
+		str(world_tex.get_size()) if world_tex != null else "-", world_tex.resource_path if world_tex != null else "-", str(v.host_at.round()),
+		v.marks.size(), str(g[0]["at"].round()) if not g.is_empty() else "fehlt"], not h.npc_open() and w.transfer_npc == gid
+		and h.transfer_zone == -1 and world_tex != null and world_tex.get_size() == Vector2(960, 960)
+		and (world_tex.resource_path == restored or not ResourceLoader.exists(restored)) and v.host_at.x >= 0.0 and v.marks.size() > 10
+		and g.size() == 1 and g[0]["at"].distance_to(Vector2(721, 667) * v.size / world_tex.get_size()) < 1.0)
+	if g.is_empty():
+		h.close_transfer()
+		return
+	var gi = v.marks.find(g[0])
+	h._transfer_hover(gi)
+	_check("Maus über Glutminen: '%s' / '%s' / '%s' (Name aus den Client-Daten, Stufe und Kosten vom Server)" % [d.get_text("Txt_Place"),
+		d.get_text("Txt_Lv"), d.get_text("Txt_Money")], d.is_shown("Txt_Place") and d.is_shown("Img_Map_Back")
+		and d.get_text("Txt_Place") == str(g[0]["t"]["name"]) and str(g[0]["t"]["name"]) != "Hearth Village (Dwarf)"
+		and d.get_text("Txt_Lv").ends_with(" 1") and d.get_text("Txt_Money") != "" and not "%" in d.get_text("Txt_Money"))
+	# Punktlinie (B31e, CDlgMapTransfer::RenderHintEffect): von der Marke unter der Maus zum eigenen Teleporter alle 6 Pixel
+	var dots: PackedVector2Array = v.dot_points(g[0]["at"], v.host_at)
+	var span = maxf(absf(v.host_at.x - g[0]["at"].x), absf(v.host_at.y - g[0]["at"].y))
+	var with_hints = v.marks.filter(func(m): return not m.get("hints", []).is_empty()).size()
+	_check("Punktlinie Glutminen -> eigener Teleporter: Marke %d unter der Maus, %d Punkte über %d Pixel (dotline.tga %s), Ziele mit Weiterverbindungen %d" % [
+		v.hover, dots.size(), roundi(span), str(v.dot_self != null), with_hints], v.hover == gi and v.dot_self != null and v.dot != null
+		and dots.size() == int(floor((span - 1.0) / 6.0)) + 1 and dots[0] == g[0]["at"])
+	# ohne Geld: Marke grau, Vorprüfung meldet es, Fenster bleibt offen
+	var r = await s.debug_char(level, 0, 0)
+	await _until(func(): return int(h.stats.get("money", -1)) == 0 and int(h.stats.get("bind_money", -1)) == 0, 5.0)
+	g = glut.call()
+	var before = h.chat_lines.size()
+	h._transfer_click(v.marks.find(g[0]))
+	await _frames(2)
+	var said = h.chat_lines.slice(before)
+	_check("ohne Geld (debug_char %s): Glutminen grau %s, Klick -> Vorprüfung meldet %s, Fenster bleibt offen" % [str(r.get("code")),
+		str(g[0]["grey"]), str(said)], g[0]["grey"] and h.transfer_open() and said.size() == 1)
+	r = await s.debug_char(20, 1000, 4)
+	await _until(func(): return int(h.stats.get("level", 0)) == 20 and int(h.stats.get("bind_money", -1)) == 4, 5.0)
+	g = glut.call()
+	_check("Geld und Stufe 20 (debug_char %s): Glutminen-Marke hell" % str(r.get("code")), not g.is_empty() and not g[0]["grey"])
+	# Mindeststufe der Gebiete (B31e, aus den Monstern der Server-Spawns): Kalaires 10, Meer der Vergänglichkeit 20, Schlafender
+	# Dschungel 60 - mit Stufe 20 die ersten hell, Dschungel grau und rot
+	var lv_seen = []
+	var lv_ok = true
+	for want in [[7622, 10, false], [17707, 20, false], [27608, 60, true]]:
+		var mk: Array = v.marks.filter(func(m): return int(m["id"]) == want[0])
+		if mk.is_empty():
+			lv_ok = false
+			continue
+		h._transfer_hover(v.marks.find(mk[0]))
+		lv_seen.append("%s: '%s' grau %s" % [mk[0]["t"]["name"], d.get_text("Txt_Lv"), str(mk[0]["grey"])])
+		lv_ok = lv_ok and d.get_text("Txt_Lv").ends_with(" %d" % want[1]) and mk[0]["grey"] == want[2]
+	_check("Mindeststufen der Ziele (Stufe 20): %s" % ", ".join(lv_seen), lv_ok and lv_seen.size() == 3)
+	var chain: Array = h._transfer_chain()
+	h._on_transfer_command("Btn_Return")
+	var z1 = h.transfer_zone
+	var here = glut.call()
+	var zone_host: Vector2 = v.host_at
+	h._on_transfer_command("Btn_ReturnUp")
+	var z2 = h.transfer_zone
+	_check("Kristalltransport '%s'; Hineinzoomen -> Gebiet %d (Glutminen dort %s, eigener Teleporter %s), Herauszoomen -> %d (Zoomstufen %s)" % [
+		d.get_text("Btn_1"), z1, str(here[0]["at"].round()) if not here.is_empty() else "fehlt", str(zone_host.round()), z2, str(chain)],
+		chain.size() >= 2 and z1 == chain[1] and here.size() == 1 and zone_host.x >= 0.0 and z2 == -1
+		and d.get_text("Btn_1") != "MAP_TRANSFER_CRYSTAL")
+	# Ziel in einer Welt, deren Map dieser Client nicht umgewandelt hat (Dorf Oslok, s10; der Server hätte sie): Meldung, keine
+	# Anfrage, die Figur bleibt
+	var before_pos: Vector3 = w.player.global_position
+	var lines0 = h.chat_lines.size()
+	var bind_before = int(h.stats.get("bind_money", -1))
+	var oslok: Array = v.marks.filter(func(m): return int(m["id"]) == SVC_OSLOK)
+	if not oslok.is_empty():
+		h._transfer_click(v.marks.find(oslok[0]))
+	await _frames(5)
+	var said_map = h.chat_lines.slice(lines0)
+	var stayed = w.player.global_position.distance_to(before_pos) < 0.5 and w.ready_in_world and int(h.stats.get("bind_money", -1)) == bind_before \
+		and h.transfer_open() and w.transfer_npc == gid and not oslok.is_empty()
+	r = await s.transmit(gid, SVC_MORGENROT)
+	var code_invalid = int(r.get("code", -1))
+	_check("Dorf Oslok (s10, hier nicht umgewandelt): Meldung %s, keine Anfrage (Figur und Geld bleiben: %s); Server: eigener Dienst nicht in der Liste -> %d" % [
+		str(said_map), str(stayed), code_invalid], said_map.size() == 1 and "s10" not in str(said_map) and stayed
+		and code_invalid == Proto.Code.TRANSMIT_INVALID)
+	h._transfer_hover(v.marks.find(glut.call()[0]))
+	await _shot("22_transfer")
+	var gold0 = int(h.stats.get("money", 0))
+	var bind0 = int(h.stats.get("bind_money", 0))
+	h._transfer_click(v.marks.find(glut.call()[0]))
+	var dest = Vector2(210.37, -197.41) # Ort von 41154 in den Server-Daten
+	var flat = func(): return Vector2(w.player.global_position.x, w.player.global_position.z)
+	await _until(func(): return flat.call().distance_to(dest) < 2.0, 5.0)
+	await _until(func(): return int(h.stats.get("bind_money", -1)) != bind0, 3.0)
+	await _physics(10)
+	_check("Klick auf Glutminen: Fenster zu %s, Figur bei %s (Ziel %s), Seelenmünzen %d -> %d, Goldmünzen %d -> %d" % [
+		str(not h.transfer_open()), str(flat.call().round()), str(dest.round()), bind0, int(h.stats.get("bind_money", 0)), gold0,
+		int(h.stats.get("money", 0))], not h.transfer_open() and flat.call().distance_to(dest) < 2.0
+		and int(h.stats.get("bind_money", -1)) == 0 and int(h.stats.get("money", -1)) == gold0 - 6)
+	r = await s.transmit(gid, SVC_GLUT)
+	var code_far = int(r.get("code", -1))
+	await _until(func(): return _npc_of(w, HELGA) != 0, 5.0)
+	var hid = _npc_of(w, HELGA)
+	r = await s.transmit(hid, SVC_MORGENROT) if hid != 0 else {"code": -1}
+	var home = Vector2(-188.68, 64.7)
+	await _until(func(): return flat.call().distance_to(home) < 2.0, 5.0)
+	_check("jetzt zu weit von Gordon -> %d; mit Teleporterin Helga zurück nach Morgenrotland -> %s, Figur bei %s" % [code_far,
+		str(r.get("code")), str(flat.call().round())], code_far == Proto.Code.TRANSMIT_TOO_FAR and int(r.get("code", -1)) == Proto.Code.OK
+		and flat.call().distance_to(home) < 2.0)
+	_corrections = corrections # der Teleport versetzt per pos_correct (erwartet)
+	_transfer_done = true
+
+# Objekt-ID des ersten sichtbaren NPCs der Vorlage tid, 0 ohne
+func _npc_of(w, tid: int) -> int:
+	for id in w.npcs:
+		if int(w.npcs[id].tid) == tid:
+			return id
+	return 0
+
+# Weltwechsel (B31c): von Teleporter Gordon (s9) nach "Tal des Mondes" (44894, Server-Welt 31 = s31) über den Ablauf des
+# Clients (world_screen _on_transmit -> login_screen change_world): neue Map ohne neue Anmeldung, Figur am Ziel; mit dem
+# Werwolf-Teleporter (44893, Dienst 44894) zurück nach Morgenrotland (41153, s9)
+var _world_done = false
+const SVC_ECLIPSE = 44894
+const LYCAN = 44893
+func _world_change(ls) -> void:
+	var corrections = _corrections
+	var w = ls.world
+	await _until(func(): return _npc_of(w, GORDON) != 0, 10.0)
+	var gid = _npc_of(w, GORDON)
+	if gid == 0:
+		_check("Weltwechsel: Teleporter Gordon in Sicht", false)
+		return
+	var hops = [[w, gid, SVC_ECLIPSE, "s31", Vector2(-294.486, 244.987), "Tal des Mondes"],
+		[null, 0, SVC_MORGENROT, "s9", Vector2(-188.68, 64.7), "Morgenrotland"]]
+	for hop in hops:
+		var old = ls.world
+		var old_id = old.get_instance_id() # die alte Welt wird beim Wechsel freigegeben: nur ihre ID merken
+		var npc: int = hop[1]
+		if npc == 0:
+			await _until(func(): return _npc_of(ls.world, LYCAN) != 0, 10.0)
+			npc = _npc_of(ls.world, LYCAN)
+		var t0 = Time.get_ticks_msec()
+		old.transfer_npc = npc
+		old._transfer_shown = {}
+		await old._on_transmit(int(hop[2]))
+		old = null
+		await _until(func(): return ls.world != null and ls.world.get_instance_id() != old_id and ls.world.ready_in_world, 90.0)
+		await _physics(10)
+		var nw = ls.world
+		var changed = nw != null and nw.get_instance_id() != old_id
+		var at = Vector2(nw.player.global_position.x, nw.player.global_position.z) if nw != null and nw.player != null else Vector2(INF, INF)
+		_check("Weltwechsel nach %s: neue Welt %s, Map %s, angemeldet %s, Figur bei %s (Ziel %s), %d ms" % [hop[5],
+			str(changed), nw.map_name if nw != null else "-", str(ls.state == LoginScreen.State.IN_WORLD),
+			str(at.round()), str(hop[4].round()), Time.get_ticks_msec() - t0], changed and nw.ready_in_world
+			and nw.map_name == hop[3] and ls.state == LoginScreen.State.IN_WORLD and at.distance_to(hop[4]) < 3.0
+			and nw.hud != null and int(nw.hud.stats.get("level", 0)) == 20)
+		if not changed:
+			return
+		if hop[3] == "s31":
+			await _shot("23_world_change")
+	_corrections = corrections # der Weltwechsel setzt die Figur absichtlich um
+	_world_done = true
+
+# Autoroute über Teleporter (B31d, Weltkarte B31e): Gebietskarte "Heraus" vom obersten Gebiet -> Weltkarte ohne Teleportsteine
+# (die zeigt nur das Fenster am Teleport-NPC) mit den Gebieten aus data\domain.dat; Maus über "Tal des Mondes" -> weißer Umriss
+# und Name, Klick -> Karte von s31; Klick dort an den Stein -> Reise mit einem Sprung (Gordon -> s31); dann travel_to von s31 zu
+# einem Punkt beim Menschen-Start in s9 (Werwolf-Teleporter -> Gordon, dann zu Fuß); zuletzt Klick auf die eigene Karte bei
+# Glutminen (470 m) -> zu Gordon und Teleport in derselben Welt statt des langen Fußwegs, ein naher Punkt -> zu Fuß
+var _travel_done = false
+func _travel(ls) -> void:
+	var corrections = _corrections
+	var w = ls.world
+	var h = w.hud
+	await _until(func(): return not h.transmit_services.is_empty(), 10.0)
+	await _until(func(): return _npc_of(w, GORDON) != 0, 10.0)
+	h.open_midmap()
+	await _frames(2)
+	for _i in 4:
+		if h.midmap_world:
+			break
+		h._on_midmap_command("Btn_ReturnUp")
+	await _frames(2)
+	var d = h.dlg(h.MIDMAP)
+	var img = d.item("Img_MidMap") as TextureRect
+	var tex: Texture2D = img.texture if img != null else null
+	var moon: Array = h.world_regions.filter(func(r): return str(r["map"]) == "s31")
+	var none_s0 = h.world_regions.all(func(r): return not str(r["map"]) in ["s0", "s30"])
+	var lists_empty = h._midmap_npc_rows.is_empty() and h._midmap_monsters().is_empty()
+	_check("Gebietskarte -> Heraus -> Weltkarte %s (%s) ohne Teleportsteine (%d Marken), %d Gebiete %s (ohne Niemandsland / Frostwindtal: %s), Listen leer %s, Tal des Mondes %s" % [
+		str(h.midmap_world), tex.resource_path if tex != null else "-", h._midmap_view.marks.size(), h.world_regions.size(),
+		str(h.world_regions.map(func(r): return str(r["label"]))), str(none_s0), str(lists_empty),
+		str(moon[0]["label"]) if not moon.is_empty() else "fehlt"], h.midmap_world and tex != null and tex.get_size() == Vector2(1024, 1024)
+		and (tex.resource_path == h.MIDMAP_WORLD_RESTORED % h.language or not ResourceLoader.exists(h.MIDMAP_WORLD_RESTORED % h.language))
+		and h._midmap_view.marks.is_empty() and h.world_regions.size() == 17 and none_s0 and lists_empty and not moon.is_empty())
+	# Umrisse (domain.dat) im Rahmen der Weltkarte worldmap.dds: Polar-Grenzland und Sanktuarium ragen nicht mehr hinaus
+	var outside = h.world_regions.filter(func(r): return not Rect2(Vector2(-2, -2), tex.get_size() + Vector2(4, 4)).encloses(
+		Rect2((r["poly"] as PackedVector2Array)[0], Vector2.ZERO).expand(_poly_max(r["poly"])).expand(_poly_min(r["poly"]))))
+	_check("Umrisse aller Gebiete im Bild der Weltkarte %s (draußen: %s)" % [str(tex.get_size()), str(outside.map(func(r): return r["label"]))],
+		outside.is_empty())
+	if moon.is_empty():
+		return
+	var k: Vector2 = h._midmap_view.size / tex.get_size()
+	var mid = Vector2.ZERO
+	for p in moon[0]["poly"]:
+		mid += p
+	mid = mid / (moon[0]["poly"] as PackedVector2Array).size() * k
+	h._midmap_hover(mid)
+	var hover = d.get_text("Lab_Coordinate")
+	var outline = h._midmap_view.region.size()
+	h._midmap_hover(Vector2(2, 2)) # Meer oben links: kein Gebiet
+	var off_text = d.get_text("Lab_Coordinate")
+	var off_line = h._midmap_view.region.size()
+	h._midmap_hover(mid)
+	await _shot("24_world_regions")
+	# Gebiet zu hoher Stufe (Schlafender Dschungel, s4): Klick in seine Karte -> "Erreiche Level %d, um diese Karte zu
+	# betreten." statt "anderes Gebiet" (Wunsch des Spielers; die Stufe zuerst, auch wenn der Client die Map nicht hat); Stufe =
+	# die kleinste der Teleportziele in s4
+	var jungle = h.world_regions.filter(func(r): return str(r["map"]) == "s4")
+	var need = 1 << 30
+	for s in h.transmit_services.values():
+		if str(s.get("map", "")) == "s4" and int(s.get("uc", 0)) == 0 and int(s.get("trade", 0)) != h.TRADE_ONLY:
+			need = mini(need, int(s.get("level", 0)))
+	var lines_jungle = h.chat_lines.size()
+	if not jungle.is_empty():
+		h.show_midmap_region(h.world_regions.find(jungle[0]))
+		await _frames(2)
+		h._midmap_click(h._midmap_view.size / 2.0)
+		await _until(func(): return h.chat_lines.size() > lines_jungle, 5.0)
+	var said = h.chat_lines.slice(lines_jungle).map(func(l): return Hud_plain(l))
+	var want = h.texts()["level_low"] % need
+	_check("Klick in die Karte von %s (Stufe %d, Figur %d): Meldung '%s' (%s), keine Reise" % [str(jungle[0]["label"]) if not jungle.is_empty()
+		else "s4 fehlt", need, int(h.stats.get("level", 1)), want, str(said)], not jungle.is_empty() and need > int(h.stats.get("level", 1))
+		and need < (1 << 30) and said.any(func(l): return l.contains(want)) and ls.travel.is_empty() and not w.routing())
+	h.open_midmap()
+	await _frames(2)
+	for _i in 4:
+		if h.midmap_world:
+			break
+		h._on_midmap_command("Btn_ReturnUp")
+	await _frames(2)
+	h._midmap_click(mid)
+	await _frames(2)
+	var shown_img = (d.item("Img_MidMap") as TextureRect).texture
+	_check("Maus über Tal des Mondes: Name '%s', Umriss %d Punkte (daneben '%s' / %d); Klick -> Karte der Welt %d Gebiet %d, Titel '%s', 'Heraus' %s" % [
+		hover, outline, off_text, off_line, h.midmap_world_id, h.midmap_zone, d.get_text("Title"), str(not (d.item("Btn_ReturnUp") as BaseButton).disabled)],
+		hover == str(moon[0]["label"]) and hover != "" and outline >= 3 and off_text == "" and off_line == 0 and not h.midmap_world
+		and h.midmap_world_id == int(moon[0]["world"]) and h.midmap_world_id != h.map_world_id and h.midmap_zone == int(moon[0]["zone"])
+		and shown_img != null and shown_img != tex and not (d.item("Btn_ReturnUp") as BaseButton).disabled)
+	# Klick auf die Karte von s31 beim Stein Tal des Mondes (Ort aus den Server-Daten)
+	var stone: Dictionary = h.transmit_services.get(SVC_ECLIPSE, {})
+	var spos: Array = stone.get("pos", [0, 0, 0])
+	var px: Vector2 = h.world_to_midmap(Vector2(float(spos[0]), float(spos[2])))
+	var goal = h.midmap_to_world(px)
+	var old_id = w.get_instance_id()
+	var t0 = Time.get_ticks_msec()
+	h._midmap_click(px)
+	# Plan sofort ablesen (das Netz ist schon geholt): der kurze Weg zu Gordon verbraucht den Sprung gleich
+	var planned: Array = ls.travel.get("hops", []).duplicate()
+	var started = not ls.travel.is_empty() and not h.midmap_open()
+	w = null
+	h = null
+	await _until(func(): return ls.world != null and ls.world.get_instance_id() != old_id and ls.world.ready_in_world, 90.0)
+	await _until(func(): return ls.world != null and ls.world.ready_in_world and ls.travel.is_empty() and not ls.world.routing(), 20.0)
+	await _physics(10)
+	var nw = ls.world
+	var at = Vector2(nw.player.global_position.x, nw.player.global_position.z) if nw != null and nw.player != null else Vector2(INF, INF)
+	_check("Klick auf die Karte von s31 beim Stein (%s): Reise geplant %s (%d Sprung über %s), jetzt Map %s, Figur bei %s, %d ms" % [
+		str(goal.round()), str(started), planned.size(), str(planned.map(func(hp): return "%s %d -> %s" % [hp["map"], hp["tid"], hp["to"]])),
+		nw.map_name if nw != null else "-", str(at.round()), Time.get_ticks_msec() - t0], started and planned.size() == 1
+		and int(planned[0]["tid"]) == GORDON and nw != null and nw.map_name == "s31" and at.distance_to(goal) < 4.0)
+	if nw == null or nw.map_name != "s31":
+		return
+	# zurück: travel_to zu einem Punkt 40 m vom Teleporter Gordon (s9) - Werwolf-Teleporter, Weltwechsel, zu Fuß weiter
+	await _until(func(): return _npc_of(nw, LYCAN) != 0, 10.0)
+	var target = Vector3(-150.0, 102.0, 40.0)
+	old_id = nw.get_instance_id()
+	t0 = Time.get_ticks_msec()
+	nw.travel_to("s9", target, "Menschen-Start")
+	planned = ls.travel.get("hops", []).duplicate()
+	nw = null
+	await _until(func(): return ls.world != null and ls.world.get_instance_id() != old_id and ls.world.ready_in_world, 90.0)
+	await _until(func(): return ls.world != null and ls.world.ready_in_world and ls.travel.is_empty() and not ls.world.routing(), 40.0)
+	await _physics(10)
+	nw = ls.world
+	at = Vector2(nw.player.global_position.x, nw.player.global_position.z) if nw != null and nw.player != null else Vector2(INF, INF)
+	_check("travel_to s9 (%d Sprung über %s): jetzt Map %s, Figur bei %s (Ziel %s), %d ms" % [planned.size(),
+		str(planned.map(func(hp): return "%s %d -> %s" % [hp["map"], hp["tid"], hp["to"]])), nw.map_name if nw != null else "-",
+		str(at.round()), str(Vector2(target.x, target.z).round()), Time.get_ticks_msec() - t0], planned.size() == 1
+		and int(planned[0]["tid"]) == LYCAN and nw != null and nw.map_name == "s9" and at.distance_to(Vector2(target.x, target.z)) < 3.0)
+	if nw == null or nw.map_name != "s9":
+		return
+	# Klick auf die eigene Karte (B31e): bei Glutminen -> zu Gordon (40 m) und Teleport in derselben Welt statt 470 m zu Fuß
+	var h9 = nw.hud
+	await _until(func(): return _npc_of(nw, GORDON) != 0, 10.0)
+	h9.open_midmap()
+	await _frames(2)
+	var glut = Vector2(215.0, -190.0)
+	var gpx = h9.world_to_midmap(glut)
+	var map_goal = h9.midmap_to_world(gpx)
+	old_id = nw.get_instance_id()
+	t0 = Time.get_ticks_msec()
+	var lines_glut = h9.chat_lines.size()
+	h9._midmap_click(gpx)
+	await _frames(1)
+	planned = ls.travel.get("hops", []).duplicate()
+	await _until(func(): return ls.travel.is_empty() and not nw.routing(), 40.0)
+	await _physics(10)
+	at = Vector2(nw.player.global_position.x, nw.player.global_position.z)
+	_check("Klick auf die eigene Karte bei Glutminen %s: %d Sprung über %s (gleiche Welt), Figur bei %s, noch dieselbe Welt %s, %d ms; Chat %s" % [
+		str(map_goal.round()), planned.size(), str(planned.map(func(hp): return "%s %d -> %s %d" % [hp["map"], hp["tid"], hp["to"], hp["target"]])),
+		str(at.round()), str(ls.world != null and ls.world.get_instance_id() == old_id), Time.get_ticks_msec() - t0,
+		str(h9.chat_lines.slice(lines_glut).map(func(l): return Hud_plain(l)))], planned.size() == 1
+		and int(planned[0]["tid"]) == GORDON and int(planned[0]["target"]) == SVC_GLUT and str(planned[0]["to"]) == "s9"
+		and ls.world != null and ls.world.get_instance_id() == old_id and at.distance_to(map_goal) < 3.0)
+	# ein naher Punkt (Ankunft von Glutminen, rund 9 m): zu Fuß, ohne Reise
+	h9.close_midmap()
+	var near = Vector2(210.37, -197.41)
+	nw.travel_to("s9", Vector3(near.x, NAN, near.y), "nah")
+	var walking = nw.routing() and ls.travel.is_empty()
+	await _until(func(): return not nw.routing(), 20.0)
+	at = Vector2(nw.player.global_position.x, nw.player.global_position.z)
+	_check("naher Punkt: zu Fuß ohne Teleporter (Route %s, Reise leer), angekommen %s" % [str(walking), str(at.round())],
+		walking and at.distance_to(near) < 2.0)
+	_corrections = corrections
+	_travel_done = true

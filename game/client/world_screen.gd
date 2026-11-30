@@ -109,12 +109,23 @@ const RADAR_RANGE = 140.0 # m: Figuren für die Minimap
 const RADAR_RATE = 10.0 # Minimap-Bilder je Sekunde
 const TALK_RANGE = 4.0 # m: so nah läuft die Figur an einen NPC heran, bevor sein Fenster aufgeht
 const TALK_CLOSE = 10.0 # m: weiter weg schließt das NPC-Fenster (MAX_SERVICE_DISTANCE des gs)
+const SERVICE_ICONS = "iconlist_npc" # Symbole der NPC-Dienste (surfaces\iconset)
+const TRANSMIT_ICON = "chuansong.tga" # Teleport-Dienst (script\NPCServiceIcon.lua, DT_NPC_TRANSMIT_SERVICE)
 const ROUTE_REPLANS = 3 # neue Suchen, wenn die Figur auf der Autoroute feststeckt (je mit gesperrten Feldern davor)
 const STUCK_BLOCK_NEAR = 0.5 # m: gesperrter Streifen vor der festgesteckten Figur (Bug-Fahrplan B2) ...
 const STUCK_BLOCK_FAR = 2.0 # ... bis so weit
 const STUCK_BLOCK_HALF = 0.8 # ... halbe Breite
 const STUCK_BLOCK_PROGRESS = 1.0 # m: erst sperren, wenn die Figur auf dieser Route so weit gekommen ist
 const ROUTE_TARGET_STOP = 3.0 # m: so weit vor einem Monster / Sammelpunkt aus einem Quest-Ziel-Link anhalten (Z3)
+const TRAVEL_WALK = 1.25 # Reiseplanung (B31e): Fußweg = Luftlinie mal diesem Umweg-Faktor
+const TRAVEL_HOP = 20.0 # m Fußweg, die ein Teleport in derselben Welt kostet (kein Laden; "vorzugsweise Teleporter")
+const TRAVEL_WORLD = 60.0 # m Fußweg, die ein Teleport mit Weltwechsel kostet (Laden der Map)
+const TRAVEL_PLACED = 15.0 # m: so nah an der Ankunft gilt ein Teleport in derselben Welt als vollzogen (pos_correct)
+const TRAVEL_PLACE_FRAMES = 120 # Physikbilder, die die Reise darauf wartet
+# nach dem Teleport kann der Server die Ankunft noch einmal melden (er antwortet auf ein MOVE, das der Client kurz vor dem
+# Versetzen vom alten Ort schickte): so lange und so nah an der Ankunft bricht das die Route zum Ziel nicht ab
+const TRAVEL_SETTLE_MS = 2000
+const TRAVEL_SETTLE_DIST = 4.0 # m
 const GATHER_MOVE = 0.3 # m: weiter bewegt = Sammeln abgebrochen
 # Quest-Würfel mit Ort (B22, CECHostPlayer::UseItemInPack): außerhalb der Box eine Richtung (DEST_* aus global_string.lua),
 # in DICE_HINT_NEAR m Nähe das Hinweis-Modell (file_hint_model) an der Mitte, DICE_HINT_TIME s lang, sichtbar bis
@@ -152,11 +163,14 @@ const ATTACK_HOLD = 0.6 # s nach einem eigenen Treffer stehen bleiben
 const RING_COLORS = {"monster": Color(1.0, 0.3, 0.2), "npc": Color(0.55, 0.95, 0.25), "player": Color(1.0, 0.95, 0.7)}
 const TEXTS = {
 	"Deu": {"map_missing": "Die Map %s ist nicht importiert.\nIm Editor über die Leiste ECM-GFX-MAP importieren (%s).",
-		"model": "Die Figur konnte nicht gebaut werden: %s"},
+		"model": "Die Figur konnte nicht gebaut werden: %s",
+		"map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT)."},
 	"Eng": {"map_missing": "Map %s has not been imported.\nImport it in the editor with the ECM-GFX-MAP dock (%s).",
-		"model": "The character could not be built: %s"},
+		"model": "The character could not be built: %s",
+		"map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock)."},
 	"Franz": {"map_missing": "La carte %s n'est pas importée.\nL'importer dans l'éditeur avec le panneau ECM-GFX-MAP (%s).",
-		"model": "Le personnage n'a pas pu être construit : %s"},
+		"model": "Le personnage n'a pas pu être construit : %s",
+		"map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT)."},
 }
 
 signal left_world # zurück zur Figurenauswahl (auch nach Fehler)
@@ -184,6 +198,9 @@ var attacking = 0 # Monster des laufenden Normalangriffs
 var attack_range = 4.0
 var _attack_hold = 0 # ms: bis dahin nicht nachlaufen
 var talk_npc = 0 # NPC des offenen NPC-Fensters
+var transfer_npc = 0 # NPC des offenen Teleportfensters (B31b; das NPC-Fenster ist dann zu)
+var _service_data = {} # NPC-Objekt -> Antwort von npc_services (Teleport-Dienst mit Zielen nach den Server-Daten)
+var _transfer_shown = {} # Daten des offenen Teleportfensters (Ziele mit Map)
 var missing_models = {} # Szene -> true (nicht importiert)
 var built_models = 0 # zur Laufzeit gebaute Modelle
 var refreshed_models = 0 # importierte Modelle, deren CoGfx mit dem aktuellen GFX-Code neu gebaut wurden (alter Import, B10)
@@ -244,6 +261,7 @@ var _pending_talk = 0 # NPC, zu dem die Figur zum Ansprechen läuft
 var _icons = {} # Name des Quest-Symbols -> AtlasTexture
 var movemap # angelica_movemap.gd, null = Map ohne Wegekarte (Autoroute geradeaus)
 var route = {} # laufende Autoroute: goal, label, tid, npc, stop, exact, replans
+var _travel_settle = {} # Teleport der Reise in derselben Welt vollzogen: {until (ms), at (Ankunft)}
 var blocked_cells = 0 # Felder der Wegekarte, die festgesteckte Routen gesperrt haben (_block_ahead)
 var _route_next = {} # Anfrage, die auf das Ende der laufenden Suche wartet
 var _route_thread: Thread
@@ -300,6 +318,8 @@ func start(p_login, p_info: Dictionary) -> void:
 		var perr = precinct.read(skill_data.files, map_name)
 		if perr != "":
 			warnings.append(perr)
+		if hud != null:
+			hud.precinct = precinct # Gebiete am Ort für die Gebietskarte (B31a)
 		_update_town()
 		_preload_music()
 		_update_music()
@@ -329,6 +349,9 @@ func start(p_login, p_info: Dictionary) -> void:
 	ready_in_world = true
 	if hud != null:
 		hud.aui.visible = true
+	_load_transmit()
+	if not login.travel.is_empty(): # Autoroute über Teleporter läuft (B31d): nach dem Weltwechsel weiter
+		_travel_next.call_deferred()
 	if built_models > 0:
 		print("Welt: %d NPC-Modelle aus den Spieldaten gebaut (%s); für die importierten Modelle die Map %s im Editor neu importieren (Leiste ECM-GFX-MAP)" % [
 			built_models, ", ".join(missing_models.keys().slice(0, 10).map(func(p): return str(p).get_file())), map_name])
@@ -651,6 +674,9 @@ func _make_hud() -> void:
 	hud.award_task_requested.connect(_award_task)
 	hud.quest_entries = func(): return quest_data.log_entries(func(tid): return npc_data.info(tid)["name"], hud.texts()) if quest_data != null and quest_data.tasks != null else []
 	hud.npc_closed.connect(func(): talk_npc = 0)
+	hud.npc_service_requested.connect(_on_npc_service)
+	hud.transmit_requested.connect(_on_transmit)
+	hud.travel_requested.connect(travel_to)
 	hud.items = item_data
 	hud.me = {"name": c["name"], "level": int(c.get("level", 1)), "race": int(c["race"]), "class": int(c["class"]),
 		"gender": int(c["gender"]), "appearance": c.get("appearance", {})}
@@ -677,7 +703,10 @@ func _make_hud() -> void:
 	if not _skills_state.is_empty():
 		hud.set_skills(_skills_state)
 	hud.route_npc_requested.connect(route_npc)
-	hud.map_route_requested.connect(func(xz: Vector2): route_to(Vector3(xz.x, player.global_position.y, xz.y), hud.texts()["map_point"]))
+	# Klick auf Gebietskarte / Minimap: über Teleporter, wenn das kürzer ist (B31e), sonst zu Fuß wie bisher
+	hud.map_route_requested.connect(func(xz: Vector2): travel_to(map_name, Vector3(xz.x, NAN, xz.y), hud.texts()["map_point"]))
+	hud.precinct = precinct
+	hud.map_monsters = _map_monsters()
 	hud.set_route_target(route.get("goal"))
 	if quest_data != null:
 		quest_data.set_ui(hud.aui)
@@ -944,7 +973,9 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 		"pos_correct":
 			var pos: Array = data.get("pos", [])
 			if pos.size() == 3 and player != null:
-				player.place(Vector3(pos[0], pos[1], pos[2]), float(data.get("dir", 0.0)))
+				var to = Vector3(pos[0], pos[1], pos[2])
+				if not _travel_echo(to):
+					player.place(to, float(data.get("dir", 0.0)))
 
 func _on_state(entries: Array) -> void:
 	for e in entries:
@@ -1310,6 +1341,29 @@ func _update_ring() -> void:
 	_ring.global_position = node.global_position + Vector3(0, 0.06, 0)
 	_ring.visible = true
 
+# Monster der Map für die Gebietskarte (B31a): Spawn-Orte der importierten Map (Spawns/Monster, wie der Server sie hat), je
+# Vorlage Name und erste Stufe in der Sprache des Clients; ohne Namen (Deko-Tiere) nicht. Sortiert nach Stufe und Name
+func _map_monsters() -> Array:
+	var spawns = map_root.get_node_or_null("Spawns/Monster") if map_root != null else null
+	if spawns == null or npc_data == null:
+		return []
+	var by = {}
+	for m in spawns.get_children():
+		if not m is Node3D:
+			continue
+		for g in m.get_meta("spawn", {}).get("gens", []):
+			var tid = int(g.get("id", 0))
+			var i: Dictionary = npc_data.info(tid)
+			if i.get("npc", false) or i.get("mine", false) or str(i.get("name", "")) == "":
+				continue
+			if not by.has(tid):
+				var levels: Array = i.get("levels", [])
+				by[tid] = {"tid": tid, "name": str(i["name"]), "level": int(levels[0]) if not levels.is_empty() else 0, "positions": []}
+			by[tid]["positions"].append(m.global_position if m.is_inside_tree() else m.position)
+	var out = by.values()
+	out.sort_custom(func(a, b): return a["level"] < b["level"] or (a["level"] == b["level"] and a["name"] < b["name"]))
+	return out
+
 func _update_radar() -> void:
 	var p = player.global_position
 	var others = []
@@ -1352,6 +1406,123 @@ func _open_npc(id: int) -> void:
 		e["icon"] = _icon(quest_data.icons.get([e["kind"], e["topic"]], ""))
 	var r: Dictionary = npc_data.elements.get_record(n.tid) if npc_data.elements != null else {}
 	hud.open_npc(npc_data.info(n.tid)["name"], quest_data.format_text(str(r.get("hello_msg", ""))), entries)
+	_add_services(id, int(r.get("id_transmit_service", 0)))
+
+# Dienste des NPCs vor den Quests (Reihenfolge wie CDlgNPC::PopupNPCDialog; bisher nur der Teleport-Dienst, B31b). Welcher
+# Dienst, sagt der Server (npc_services, seine Daten passen zu seinen Spawns - die elements.data des Clients ist neuer, dort hat
+# z.B. Teleporter Gordon in s9 keinen Teleport); ohne Antwort gilt der Client (client_sid). Name, Ziele und Kartenpunkte kommen
+# aus den Client-Daten; Symbol aus iconlist_npc (NPCServiceIcon.lua: DT_NPC_TRANSMIT_SERVICE -> chuansong.tga).
+func _add_services(id: int, client_sid: int) -> void:
+	var r = await session.npc_services(id)
+	var ok = r.get("code", -1) == Proto.Code.OK
+	var sid = int(r["data"].get("transmit", 0)) if ok else client_sid
+	if ok:
+		_service_data[id] = r["data"]
+	else:
+		_service_data.erase(id)
+	if hud == null or talk_npc != id or not hud.npc_open() or sid == 0:
+		return
+	var title = _transfer_name(sid, str(r["data"].get("self", {}).get("name", "")) if ok else "")
+	if title != "":
+		hud.add_npc_entry({"id": sid, "kind": "transmit", "title": title, "talk": {},
+			"icon": item_data.set_icon(SERVICE_ICONS, TRANSMIT_ICON) if item_data != null else null})
+
+# Name eines Teleport-Dienstes in der Sprache des Clients (seine elements.data), sonst fallback (Server-Daten, englisch)
+func _transfer_name(sid: int, fallback: String) -> String:
+	var rec: Dictionary = npc_data.elements.get_record(sid) if npc_data != null and npc_data.elements != null else {}
+	var n = str(rec.get("name", "")) if rec.get("_type", "") == "NPC_TRANSMIT_SERVICE" else ""
+	return n if n != "" else fallback
+
+# Dienst im NPC-Fenster angeklickt: Teleport-Dienst -> Teleportfenster
+func _on_npc_service(kind: String, id: int) -> void:
+	if kind != "transmit" or hud == null:
+		return
+	var npc = talk_npc
+	var data = _transfer_data(id, npc)
+	_transfer_shown = data
+	hud.open_transfer(data)
+	if hud.transfer_open():
+		transfer_npc = npc
+
+# Teleport-Dienst sid und seine Ziele aus der elements.data des Clients (Namen in der Sprache, Kartenpunkte, Stufe, Kosten);
+# here = Ziel liegt auf dieser Map (Welt-Nummer -> Map-Ordner über InstanceWorld.lua; die Nummern der Client-Daten passen
+# nicht immer zu denen des Servers, z.B. "Tal des Mondes" Welt 20 im Client, 31 im Server). Entscheiden tut der Server.
+func _transfer_data(sid: int, npc: int = 0) -> Dictionary:
+	# vom Server (npc_services): Ort, Kartenpunkt, Stufe, Gebühr der Teleportsteine vor der Sturmlegion; here = gleiche Welt
+	# in der Zählung des Servers
+	var srv: Dictionary = _service_data.get(npc, {})
+	if srv.has("self") and int(srv.get("transmit", 0)) == sid:
+		var list = []
+		for t in srv.get("targets", []):
+			var e = _server_transfer_entry(t)
+			e["here"] = int(t.get("world", 0)) == int(info.get("world", 0))
+			e["missing"] = e["map"] != "" and e["map"] != map_name and not map_available(e["map"]) # B31c: Map fehlt im Client
+			list.append(e)
+		return {"self": _server_transfer_entry(srv["self"]), "targets": list}
+	var el = npc_data.elements if npc_data != null else null
+	var own: Dictionary = el.get_record(sid) if el != null else {}
+	if own.get("_type", "") != "NPC_TRANSMIT_SERVICE":
+		return {}
+	var targets = []
+	for t in own.get("targets", []):
+		var q: Dictionary = el.get_record(int(t)) if int(t) > 0 else {}
+		if q.get("_type", "") != "NPC_TRANSMIT_SERVICE" or int(q.get("id_world", 0)) <= 0:
+			continue # wie LoadTransInfo: nur Ziele mit Welt
+		var e = _transfer_entry(q)
+		e["here"] = str(hud.instance_paths.get(int(q["id_world"]), "")) == map_name.to_lower()
+		e["level"] = int(q.get("required_level", 0))
+		e["fee"] = int(q.get("fee", 0))
+		targets.append(e)
+	var me = _transfer_entry(own)
+	me["trade"] = int(own.get("trade_type", 0))
+	return {"self": me, "targets": targets}
+
+func _server_transfer_entry(t: Dictionary) -> Dictionary:
+	var p: Array = t.get("pos", [0, 0, 0])
+	var sc: Array = t.get("screen", [0, 0])
+	return {"id": int(t["id"]), "name": _transfer_name(int(t["id"]), str(t.get("name", ""))), "pos": Vector3(float(p[0]),
+		float(p[1]), float(p[2])), "screen": Vector2(float(sc[0]), float(sc[1])), "loc": int(t.get("loc", 0)),
+		"uc": int(t.get("uc", 0)) != 0, "level": int(t.get("level", 0)), "fee": int(t.get("fee", 0)), "trade": int(t.get("trade", 0)),
+		"map": str(t.get("map", ""))}
+
+func _transfer_entry(r: Dictionary) -> Dictionary:
+	return {"id": int(r["id"]), "name": str(r.get("name", "")), "pos": Vector3(float(r.get("x", 0)), float(r.get("y", 0)),
+		float(r.get("z", 0))), "screen": Vector2(float(r.get("screen_x", 0)), float(r.get("screen_y", 0))),
+		"loc": int(r.get("npc_transmit_location", 0)), "uc": int(r.get("is_undercity", 0)) != 0}
+
+# Ziel im Teleportfenster angeklickt: der Server prüft und versetzt (pos_correct); Ziel in einer anderen Welt (B31c): nur
+# wenn der Client die Map hat (sonst Meldung, keine Anfrage), dann lädt login_screen.change_world die neue Map
+func _on_transmit(target: int) -> bool:
+	for t in _transfer_shown.get("targets", []):
+		var m = str(t.get("map", ""))
+		if int(t["id"]) == target and m != "" and m != map_name and not map_available(m):
+			hud.add_system(_texts()["map_not_here"] % str(t.get("name", m)))
+			return false
+	var npc = transfer_npc
+	transfer_npc = 0
+	var r = await session.transmit(npc, target)
+	if r.get("code", Proto.Code.OK) != Proto.Code.OK:
+		if hud != null:
+			hud.add_system(Proto.text(r["code"], login.language))
+		return false
+	if r["data"].get("change", false) and r["data"].get("enter") is Dictionary:
+		ready_in_world = false
+		if player != null:
+			player.input_enabled = false
+		login.change_world(r["data"]["enter"])
+	return true
+
+# Hat dieser Client die Map (umgewandelte Szene unter maps_root)?
+func map_available(name_of_map: String) -> bool:
+	return ResourceLoader.exists(map_scene_path(str(login.settings.value("maps_root")), name_of_map))
+
+# Szene einer Map: <map>.scn (seit P4-C binär), sonst eine ältere <map>.tscn; fehlt beides, der Pfad der .scn
+static func map_scene_path(root_dir: String, name_of_map: String) -> String:
+	var bin = root_dir.path_join(name_of_map).path_join(name_of_map + ".scn")
+	if ResourceLoader.exists(bin):
+		return bin
+	var text = root_dir.path_join(name_of_map).path_join(name_of_map + ".tscn")
+	return text if ResourceLoader.exists(text) else bin
 
 # Jedes Physikbild: angekommen beim NPC? zu weit weg vom offenen Fenster?
 func _check_talk() -> void:
@@ -1365,6 +1536,13 @@ func _check_talk() -> void:
 		var t = npcs.get(talk_npc)
 		if t == null or player.global_position.distance_to(t.global_position) > TALK_CLOSE:
 			hud.close_npc()
+	if transfer_npc != 0 and hud != null:
+		var t = npcs.get(transfer_npc)
+		if not hud.transfer_open():
+			transfer_npc = 0
+		elif t == null or player.global_position.distance_to(t.global_position) > TALK_CLOSE:
+			hud.close_transfer()
+			transfer_npc = 0
 
 # ====================================================
 # AUTOROUTE
@@ -1419,6 +1597,8 @@ func _on_path(points: PackedVector3Array, state: String) -> void:
 	if points.is_empty():
 		if hud != null:
 			hud.add_system(tx["route_failed"] % state)
+		if route.get("travel", false):
+			login.travel = {}
 		_end_route()
 		return
 	var length = 0.0
@@ -1454,6 +1634,12 @@ func _end_route() -> void:
 func _on_route_finished(arrived: bool) -> void:
 	var r = route
 	_end_route()
+	if r.get("travel", false): # Weg zum Teleporter einer Autoroute über Teleporter (B31d)
+		if arrived:
+			_travel_arrived()
+		else:
+			login.travel = {}
+		return
 	if arrived and int(r.get("gather", 0)) != 0:
 		_start_gather(int(r["gather"]))
 		return
@@ -1483,6 +1669,7 @@ func _on_route_stuck() -> void:
 		return
 	if int(route["replans"]) < ROUTE_REPLANS and _try_escape():
 		return
+
 	_block_ahead()
 	if int(route["replans"]) >= ROUTE_REPLANS:
 		if hud != null:
@@ -1569,8 +1756,8 @@ func route_npc(tid: int) -> void:
 		return
 	if r["code"] == Proto.Code.OK:
 		var at: Array = r["data"].get("pos", [])
-		if int(r["data"].get("world", 0)) != int(info.get("world", 0)):
-			hud.add_system(hud.texts()["route_far"] % Hud._plain(label))
+		if int(r["data"].get("world", 0)) != int(info.get("world", 0)) and at.size() >= 3:
+			travel_to(str(r["data"].get("map", "")), Vector3(at[0], at[1], at[2]), label, tid)
 		elif at.size() >= 3:
 			route_to(Vector3(at[0], at[1], at[2]), label, tid, TALK_RANGE - 0.5, 0, true)
 		return
@@ -1578,7 +1765,7 @@ func route_npc(tid: int) -> void:
 	if where.is_empty():
 		hud.add_system(hud.texts()["route_unknown"] % Hud._plain(label))
 	elif int(where[0]) != int(info.get("world", 0)):
-		hud.add_system(hud.texts()["route_far"] % Hud._plain(label))
+		travel_to(str(hud.instance_paths.get(int(where[0]), "")), where[1], label, tid)
 	else:
 		route_to(where[1], label, tid, TALK_RANGE - 0.5, 0, true)
 
@@ -1614,15 +1801,244 @@ func _route_target(kind: String, id: int, quest: int) -> void:
 	if p.size() < 3:
 		return
 	if int(r["data"].get("world", 0)) != int(info.get("world", 0)):
-		hud.add_system(hud.texts()["route_far"] % label)
+		travel_to(str(r["data"].get("map", "")), Vector3(p[0], p[1], p[2]), label)
 		return
 	route_to(Vector3(p[0], p[1], p[2]), label, 0, ROUTE_TARGET_STOP, 0, true)
 
+# world_id zählt wie die Client-Daten (Quest-Texte): Map über InstanceWorld.lua
 func _route_pos(goal: Vector3, world_id: int, label: String) -> void:
 	if world_id != 0 and world_id != int(info.get("world", 0)):
-		hud.add_system(hud.texts()["route_far"] % label)
-		return
+		var m = str(hud.instance_paths.get(world_id, ""))
+		if m != map_name:
+			travel_to(m, goal, label)
+			return
 	route_to(goal, label if label != "" else hud.texts()["map_point"], 0, 1.0, 0, true)
+
+
+# ====================================================
+# AUTOROUTE ÜBER TELEPORTER (Bug-Fahrplan B31d, Planung B31e)
+# ====================================================
+# travel_to(Map, Ziel, Name): kürzester Weg im Teleport-Netz des Servers (transmit_graph) - Dijkstra über die Orte, an denen
+# die Figur steht (Start, Ankunft eines Teleports): zu Fuß zu einem Teleporter derselben Map (Luftlinie mal TRAVEL_WALK), von
+# dort zu einem seiner Ziele (TRAVEL_HOP in derselben Welt, TRAVEL_WORLD mit Weltwechsel), am Ende zu Fuß zum Ziel. Nur Ziele,
+# die die Figur nehmen kann (Stufe, Geld, nicht nur im Karawanenhandel, keine Unterstadt) und deren Map der Client hat.
+# Auch in derselben Map (Klick auf die Gebietskarte): ein Teleporter wird genommen, sobald er den Weg abkürzt (Wunsch des
+# Spielers: vorzugsweise Teleporter), sonst wie bisher zu Fuß. Dann Autoroute zum Teleporter, teleportieren (pos_correct bzw.
+# Weltwechsel), weiter bis zum Ziel. Die Reise merkt sich login_screen (travel), damit sie den Weltwechsel übersteht; Abbruch
+# der Autoroute (Taste, Klick) beendet sie. Ziel-Höhe NAN (Kartenpunkt): unterster begehbarer Boden.
+func _graph() -> Dictionary:
+	if login.transmit_graph.is_empty():
+		var r = await session.transmit_graph()
+		if r.get("code", -1) == Proto.Code.OK:
+			login.transmit_graph = r["data"]
+	return login.transmit_graph
+
+static func _svc(services: Dictionary, id) -> Dictionary:
+	return services.get(int(id), services.get(str(id), {}))
+
+static func _v3(a) -> Vector3:
+	return Vector3(float(a[0]), float(a[1]), float(a[2])) if a is Array and a.size() >= 3 else Vector3.ZERO
+
+static func _flat(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+func travel_to(goal_map: String, goal: Vector3, label: String, tid: int = 0) -> void:
+	if player == null or hud == null:
+		return
+	if goal_map == "":
+		goal_map = map_name
+	var g = await _graph()
+	if player == null or hud == null:
+		return
+	var hops = _travel_plan(g, goal_map, goal)
+	if hops.is_empty():
+		if goal_map == map_name:
+			_route_final(goal, label, tid)
+		else:
+			var why = _travel_refusal(g, goal_map, goal)
+			hud.add_system(why if why != "" else hud.texts()["route_far"] % Hud._plain(label))
+		return
+	cancel_route()
+	login.travel = {"map": goal_map, "goal": goal, "label": label, "tid": tid, "hops": hops}
+	hud.add_info(hud.texts()["travel_start"] % [Hud._plain(label), hops.size()])
+	_travel_next()
+
+# letztes Stück zu Fuß (Höhe NAN: Kartenpunkt ohne Höhe, wie der Klick auf die Gebietskarte bisher)
+func _route_final(goal: Vector3, label: String, tid: int) -> void:
+	if is_nan(goal.y):
+		route_to(Vector3(goal.x, player.global_position.y, goal.z), label, tid, TALK_RANGE - 0.5 if tid != 0 else 0.0)
+	else:
+		route_to(goal, label, tid, TALK_RANGE - 0.5 if tid != 0 else 1.0, 0, true)
+
+# Kein Weg in eine andere Map - warum (Wunsch des Spielers: die Stufe nennen)? Der Reihe nach wie CECAutoMove: Stufe (kleinste,
+# mit der es einen Weg gäbe: "Erreiche Level %d, um diese Karte zu betreten."), Geld (NPC_TRANSMIT_ERR_MONEY), dann eine Map
+# auf dem Weg, die dieser Client nicht hat (map_not_here); sonst "" (kein Teleporter dorthin)
+func _travel_refusal(g: Dictionary, goal_map: String, goal: Vector3) -> String:
+	var level = int(hud.stats.get("level", 1))
+	var levels = []
+	for s in (g.get("services", {}) as Dictionary).values():
+		var l = int(s.get("level", 0))
+		if l > level and not l in levels:
+			levels.append(l)
+	levels.sort()
+	for l in levels:
+		if not _travel_plan(g, goal_map, goal, l, false, false).is_empty():
+			return hud.texts()["level_low"] % l
+	if not _travel_plan(g, goal_map, goal, level, false, false).is_empty():
+		var hops = _travel_plan(g, goal_map, goal, level, true, false)
+		if hops.is_empty():
+			return hud._transfer_text("NPC_TRANSMIT_ERR_MONEY")
+		for m in hops.map(func(hp): return str(hp["to"])) + [goal_map]:
+			if m != map_name and not map_available(m):
+				return hud.texts()["map_not_here"] % hud.map_display_name(m)
+	return ""
+
+# Sprünge [{map, tid, sid, pos, target, to, arrive}] von hier zum Ziel, [] = zu Fuß bzw. kein Weg; max_level / check_money /
+# check_maps: Grenzen statt Stufe, Geld und vorhandener Maps der Figur (für _travel_refusal)
+func _travel_plan(g: Dictionary, goal_map: String, goal: Vector3, max_level: int = -1, check_money: bool = true,
+		check_maps: bool = true) -> Array:
+	var services: Dictionary = g.get("services", {})
+	var level = max_level if max_level >= 0 else (int(hud.stats.get("level", 1)) if hud != null else 1)
+	var money = (hud._money_total() if hud != null else 0) if check_money else 1 << 62
+	var stones = []
+	var by_map = {} # Map -> ihre Teleporter
+	for st in g.get("stones", []):
+		var own = _svc(services, st["sid"])
+		if not own.is_empty() and int(own.get("trade", 0)) != Hud.TRADE_ONLY and (str(st["map"]) == map_name or not check_maps
+				or map_available(str(st["map"]))):
+			stones.append(st)
+			if not by_map.has(str(st["map"])):
+				by_map[str(st["map"])] = []
+			by_map[str(st["map"])].append(st)
+	# Orte: 0 = Start, dann je erreichbares Ziel seine Ankunft
+	var places = [{"map": map_name, "pos": player.global_position}]
+	var arrive_of = {}
+	for st in stones:
+		for t in _svc(services, st["sid"]).get("targets", []):
+			var d = _svc(services, t)
+			var tm = str(d.get("map", ""))
+			if arrive_of.has(int(t)) or d.is_empty() or tm == "" or int(d.get("uc", 0)) != 0 or int(d.get("trade", 0)) == Hud.TRADE_ONLY:
+				continue
+			if (tm != map_name and check_maps and not map_available(tm)) or int(d.get("level", 0)) > level or int(d.get("fee", 0)) > money:
+				continue
+			arrive_of[int(t)] = places.size()
+			places.append({"map": tm, "pos": _v3(d.get("pos"))})
+	var n = places.size()
+	var cost = []
+	cost.resize(n)
+	cost.fill(INF)
+	cost[0] = 0.0
+	var prev = []
+	prev.resize(n)
+	var done = []
+	done.resize(n)
+	done.fill(false)
+	var best = INF
+	var last = -1
+	while true:
+		var u = -1
+		for i in n:
+			if not done[i] and cost[i] < INF and (u < 0 or cost[i] < cost[u]):
+				u = i
+		if u < 0 or cost[u] >= best:
+			break
+		done[u] = true
+		var here: Dictionary = places[u]
+		if str(here["map"]) == goal_map:
+			var c = cost[u] + _flat(here["pos"], goal) * TRAVEL_WALK
+			if c < best:
+				best = c
+				last = u
+		for st in by_map.get(str(here["map"]), []):
+			var walk = cost[u] + _flat(here["pos"], _v3(st["pos"])) * TRAVEL_WALK
+			for t in _svc(services, st["sid"]).get("targets", []):
+				var v = int(arrive_of.get(int(t), -1))
+				if v < 0 or done[v]:
+					continue
+				var c = walk + (TRAVEL_HOP if str(places[v]["map"]) == str(st["map"]) else TRAVEL_WORLD)
+				if c < cost[v]:
+					cost[v] = c
+					prev[v] = [u, st, int(t)]
+	if last < 0:
+		return []
+	var hops = []
+	var i = last
+	while i != 0:
+		var pr: Array = prev[i]
+		var st: Dictionary = pr[1]
+		hops.push_front({"map": str(st["map"]), "tid": int(st["tid"]), "sid": int(st["sid"]), "pos": _v3(st["pos"]),
+			"target": int(pr[2]), "to": str(places[i]["map"]), "arrive": places[i]["pos"]})
+		i = int(pr[0])
+	return hops
+
+# nächster Schritt der Reise: alle Sprünge gemacht -> Autoroute zum Ziel, sonst zum Teleporter des nächsten Sprungs
+func _travel_next() -> void:
+	var t: Dictionary = login.travel
+	if t.is_empty() or player == null or hud == null:
+		return
+	var hops: Array = t["hops"]
+	if hops.is_empty() and str(t["map"]) == map_name:
+		login.travel = {}
+		_route_final(t["goal"], str(t["label"]), int(t.get("tid", 0)))
+		return
+	if hops.is_empty() or str(hops[0]["map"]) != map_name:
+		login.travel = {}
+		hud.add_system(hud.texts()["route_far"] % Hud._plain(str(t["label"])))
+		return
+	var hop: Dictionary = hops[0]
+	route_to(hop["pos"], _transfer_name(int(hop["sid"]), str(t["label"])), int(hop["tid"]), TALK_RANGE - 0.5, 0, true)
+	var req = _route_next if not _route_next.is_empty() else route
+	req["travel"] = true
+
+# am Teleporter angekommen: teleportieren (wie ein Klick im Teleportfenster); ein Weltwechsel setzt die Reise in der neuen Map
+# fort, ein Teleport in derselben Welt (pos_correct) gleich hier
+func _travel_arrived() -> void:
+	var t: Dictionary = login.travel
+	if t.is_empty() or (t["hops"] as Array).is_empty():
+		return
+	var hop: Dictionary = t["hops"][0]
+	var id = _nearest_npc(int(hop["tid"]))
+	var n = npcs.get(id)
+	if n == null or player.global_position.distance_to(n.global_position) > TALK_CLOSE:
+		login.travel = {}
+		hud.add_system(hud.texts()["route_stuck"])
+		return
+	(t["hops"] as Array).pop_front()
+	transfer_npc = id
+	_transfer_shown = {}
+	var ok = await _on_transmit(int(hop["target"]))
+	if not ready_in_world: # Weltwechsel: weiter in der neuen Map (start)
+		return
+	if not ok or not is_same(login.travel, t):
+		if is_same(login.travel, t):
+			login.travel = {}
+		return
+	# auf pos_correct warten (setzt die Figur an die Ankunft; eine Route davor würde place() abbrechen)
+	var arrive: Vector3 = hop["arrive"]
+	for k in TRAVEL_PLACE_FRAMES:
+		if player == null or not is_same(login.travel, t) or _flat(player.global_position, arrive) <= TRAVEL_PLACED:
+			break
+		await get_tree().physics_frame
+	if player != null and is_same(login.travel, t):
+		_travel_settle = {"until": Time.get_ticks_msec() + TRAVEL_SETTLE_MS, "at": arrive}
+		_travel_next()
+
+# pos_correct kurz nach einem Teleport der Reise, wieder auf die Ankunft und die Figur noch in der Nähe: nur die Wiederholung
+# (Antwort auf ein MOVE von vor dem Versetzen) - die Route zum Ziel läuft weiter (sonst blieb die Figur an der Ankunft stehen)
+func _travel_echo(to: Vector3) -> bool:
+	if _travel_settle.is_empty() or Time.get_ticks_msec() > int(_travel_settle["until"]):
+		return false
+	return _flat(to, _travel_settle["at"]) <= 1.0 and _flat(to, player.global_position) <= TRAVEL_SETTLE_DIST
+
+# Teleport-Netz des Servers für die Punktlinien im Teleportfenster (hud.transmit_services)
+func _load_transmit() -> void:
+	var g = await _graph()
+	if hud == null:
+		return
+	var services: Dictionary = g.get("services", {})
+	hud.transmit_services = {}
+	for k in services:
+		hud.transmit_services[int(k)] = services[k]
 
 
 # ====================================================

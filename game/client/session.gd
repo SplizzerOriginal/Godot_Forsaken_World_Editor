@@ -139,6 +139,18 @@ func quest_accept(npc: int, id: int) -> Dictionary:
 func quest_complete(npc: int, id: int) -> Dictionary:
 	return await net.request("quest_complete", {"npc": npc, "id": id})
 
+# Teleport-Netz (B31d): {services, stones}
+func transmit_graph() -> Dictionary:
+	return await net.request("transmit_graph", {})
+
+# Dienste des NPCs nach den Server-Daten (B31b): {npc, transmit}
+func npc_services(npc: int) -> Dictionary:
+	return await net.request("npc_services", {"npc": npc})
+
+# Teleportstein (B31b): Dienst des NPCs (Objekt-ID) zum Ziel (ID des Ziel-Dienstes)
+func transmit(npc: int, target: int) -> Dictionary:
+	return await net.request("transmit", {"npc": npc, "target": target})
+
 func quest_abandon(id: int) -> Dictionary:
 	return await net.request("quest_abandon", {"id": id})
 

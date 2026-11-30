@@ -393,6 +393,40 @@ In der Welt
   script\InstanceWorld.lua) waagrecht gespiegelt, weil die Maps in Godot die Angelica-Koordinaten
   behalten und die Welt dadurch gespiegelt erscheint; so passt sie zur sichtbaren Welt (die
   Buchstaben O / W am Rahmen gehören zum Original-Bild).
+  Gebietskarte (M, Win_MidMap, Bug-Fahrplan B31a): Bild des Gebiets am Ort (surfaces\midmaps, Bereich und
+  Markierungen aus script\InstanceWorld.lua; Detailkarte mit "Höher" zur ganzen Map, "Zurück" zum eigenen
+  Gebiet) wie im Original und lesbar - also nicht gespiegelt, Cursor (Host.tga, Spitze in Blickrichtung) und
+  Marken nach den Angelica-Koordinaten.
+  Maus = Koordinaten, Klick = Autoroute zum Kartenpunkt; "NPC-Liste" = Namen der Markierungen des Gebiets
+  (Doppelklick läuft hin), "NPC-Symbolliste" = Häkchen nach Name bzw. nach Funktion (Teleporter, Lehrer,
+  Laden ...), sie bestimmen die Marken auf der Karte; Monster-Liste aus den Spawns der Map mit Stufe, Häkchen
+  zeigt ihre Spawn-Orte, Doppelklick läuft zum nächsten. "Heraus" vom obersten Gebiet zeigt die Weltkarte (ohne
+  die rote Zerstörung, ohne Teleportsteine - die zeigt nur das Fenster am Teleport-NPC): Maus über einem Gebiet
+  umrandet es weiß und nennt es, Klick zeigt seine Karte (auch anderer Welten), ein Klick dort reist hin (B31e).
+  Die Weltkarte hier ist die ganze worldmap.dds (1024, worldmap_<Sprache>_1024.res; dazu gehören die Umrisse aus
+  data\domain.dat), das Teleportfenster zeigt ihre Mitte (960). Reicht die Stufe für das Ziel nicht, sagt der Chat
+  "Erreiche Level XX, um diese Karte zu betreten." (B31f); fehlt die Map im Client, sagt er das.
+  Ein Klick auf die eigene Karte (oder die Minimap) nimmt einen Teleporter, wenn er den Weg abkürzt (z.B. in
+  Kalaires von Port Kalaires in die Ebene), sonst geht die Figur zu Fuß. Eigene Markierungen kommen noch.
+  Esc oder M schließt.
+  Teleportstein (Bug-Fahrplan B31b): Teleporter-NPCs bieten im NPC-Fenster ihren Teleport-Dienst an (Symbol und
+  Name aus den Spieldaten, vor den Quests). Der Eintrag öffnet das Teleportfenster (Win_Map_Transfer): Weltkarte
+  ("Kristalltransport") bzw. die Gebiete der eigenen Map ("Hineinzoomen" / "Herauszoomen") mit dem eigenen
+  Teleporter und seinen Zielen (Dorf / Lager / Stadt, grau = Stufe oder Geld reichen nicht); Maus über einem
+  Ziel zeigt Ort, benötigte Stufe und Kosten und eine Punktlinie zum eigenen Teleporter (auf der Weltkarte
+  dazu Punktlinien zu den Zielen dieses Ziels), Klick teleportiert. Die benötigte Stufe richtet sich nach den
+  Monstern des Gebiets (Startgebiete 1, Kalaires 10, Meer der Vergänglichkeit 20, Oeste 40 - 50, Schlafender
+  Dschungel und Triumphsteppe 60; B31e). Der Server prüft Abstand zum NPC, Stufe und
+  Gebühr (zuerst Seelenmünzen, Rest Goldmünzen) nach seinen Daten (Server/npc_templates.json "transmit") und
+  versetzt die Figur. Welche Teleportsteine es gibt und wo sie auf der Weltkarte liegen, sagt der Server (seine
+  Daten kennen die Welt vor der Sturmlegion; die Namen kommen übersetzt aus den Client-Daten). Die Weltkarte des
+  Fensters ist die ohne die rote Zerstörung (PWE-Manager Export/client_worldmap.gd: Leiste EXPORT oder
+  tools/worldmap/worldmap_restore.gd, Ergebnis res://ECM_Import/ui/worldmap/worldmap_<Sprache>.res und
+  worldmap_<Sprache>_1024.res für die Gebietskarte; fehlen sie, gilt die Weltkarte der Spieldaten). Ziele in einer anderen Welt wechseln die Map ohne neue Anmeldung (B31c), wenn
+  Server und Client die Map haben (z.B. s9 Morgenrotland -> s31 Tal des Mondes und zurück); sonst eine Meldung.
+  Autoroute über Teleporter (B31d / B31e): Quest- und Koordinaten-Links in andere Welten und Klicks auf die Karte
+  laufen über die Teleportsteine (kürzester Weg aus Fußweg und Teleports, nur Ziele mit passender Stufe und
+  genug Geld). Laufen, teleportieren und der Weltwechsel gehen von selbst, eine Taste oder ein Klick bricht ab.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
   s10 Elfen / Steinmenschen, s11 Kindred, s31 Werwölfe. Der Map-Import holt seit Schritt 7 auch
   die Modelle der NPCs und Monster der Map (res://ECM_Import/models/...). Bei einer früher

@@ -47,8 +47,7 @@ var _atlas_index = {} # Dateiname klein -> [Atlas, Symbol]
 var _atlases: Array = [] # [{tex, w, h, cols}]
 var _atlas_loaded = false
 var desc = null # Plugin Data/angelica_itemdesc.gd (geöffnet), sonst die einfache Beschreibung
-var _hint = {} # Dateiname klein -> AtlasTexture (iconlist_hint)
-var _hint_loaded = false
+var _sets = {} # Symbolsatz (iconlist_hint, iconlist_npc ...) -> {Dateiname klein -> AtlasTexture}
 var _paths = {} # Textur -> Pfad unter RUNTIME
 
 
@@ -131,11 +130,17 @@ func destroyable(id: int) -> bool:
 
 # Symbol aus iconlist_hint (z.B. "金币.tga"), null wenn es fehlt
 func hint_icon(file_name: String) -> Texture2D:
-	if not _hint_loaded and files != null:
-		_hint_loaded = true
+	return set_icon(HINT_SET, file_name)
+
+# Symbol aus einem Symbolsatz surfaces\iconset\<set>.txt / .dds (Zeilen: Breite, Höhe, Zeilen, Spalten, dann die
+# Dateinamen), z.B. iconlist_npc "chuansong.tga" (Teleport-Dienst im NPC-Fenster); null wenn es fehlt
+func set_icon(set_name: String, file_name: String) -> Texture2D:
+	if not _sets.has(set_name) and files != null:
+		var icons = {}
+		_sets[set_name] = icons
 		var txt = ""
 		for base in [language + "/surfaces/iconset", "resources/" + language + "/surfaces/iconset", "resources/surfaces/iconset"]:
-			txt = files.resolve("%s/%s.txt" % [base, HINT_SET])
+			txt = files.resolve("%s/%s.txt" % [base, set_name])
 			if txt != "":
 				break
 		var lines: PackedStringArray = files.read_lines(txt) if txt != "" else PackedStringArray()
@@ -147,12 +152,12 @@ func hint_icon(file_name: String) -> Texture2D:
 			var cols = maxi(1, lines[3].to_int())
 			for i in range(4, lines.size()):
 				var key = lines[i].strip_edges().to_lower()
-				if key != "" and not _hint.has(key):
+				if key != "" and not icons.has(key):
 					var at = AtlasTexture.new()
 					at.atlas = atlas
 					at.region = Rect2(((i - 4) % cols) * w, ((i - 4) / cols) * h, w, h)
-					_hint[key] = at
-	return _hint.get(file_name.to_lower())
+					icons[key] = at
+	return _sets.get(set_name, {}).get(file_name.to_lower())
 
 # Pfad, unter dem [img] die Textur findet ("" ohne Textur)
 func image_path(tex: Texture2D) -> String:

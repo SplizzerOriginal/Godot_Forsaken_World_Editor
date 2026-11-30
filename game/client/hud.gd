@@ -28,9 +28,10 @@ extends Node
 #   Win_ChatInfo     Verlauf (Name: Text; Meldungen des Systems rot), höchstens CHAT_LINES Zeilen
 #   Win_MiniMap      Kartenbild um die eigene Figur (Lua InstanceWorld.lua: Instance[Welt][0] MiniMap /
 #                    rectMap; 512 m * MapZoom 0,5 Durchmesser wie DEFAULT_RADAR_DIAMETER), rund maskiert
-#                    (InGame\MiniMapMask.tga), Pfeil der Figur (InGame\MiniMapDir.tga), NPCs, Monster
+#                    (InGame\MiniMapMask.tga), Cursor der Figur (InGame\MiniMapMark\Host.tga), NPCs, Monster
 #                    und Spieler als Marken (InGame\MiniMapMark\*.tga), Ziel der Autoroute (AutoMove.tga);
-#                    Linksklick auf die Karte = Autoroute dorthin (Signal map_route_requested); Name der
+#                    Linksklick auf die Karte = Autoroute dorthin (Signal map_route_requested; world_screen nimmt
+#                    einen Teleporter, wenn er den Weg abkürzt, B31e); Name der
 #                    Map aus InstanceStr.lua.
 #                    Die Maps behalten die Angelica-Koordinaten, in Godot ist die Welt dadurch gespiegelt
 #                    (Blick nach +Z: +X links): Bild und Marken sind deshalb waagrecht gespiegelt, damit
@@ -75,7 +76,14 @@ extends Node
 #   Win_Main1 - 4    Leisten oben; Knopf "System" öffnet das Systemmenü, die übrigen melden im Chat,
 #                    dass es sie noch nicht gibt
 #   Win_Quit         Systemmenü (Esc): Wechseln = zurück zur Figurenauswahl, Verlassen = Spiel beenden,
-#                    Zurück / Schließen, Fenster wechseln = anderer Skin, Einstellung (noch nicht da)
+#                    Zurück / Schließen, Fenster wechseln = anderer Skin, Einstellung = Win_SettingSystem
+#   Win_SettingSystem Einstellungen (CDlgSettingSystem, Bug-Fahrplan B28), Reiter "Grafik und Audio": "Spielsounds" (Musik) /
+#                    "Effekte" an / aus, Regler Musik- / Effekt- / Umgebungslautstärke (0 - 99, wirken sofort wie
+#                    MakeChangeNow; ein Häkchen gibt seine Regler frei wie OnTick), dazu Grafik-Schnittstelle Vulkan / OpenGL
+#                    (eigenes Auswahlfeld, gilt ab dem nächsten Start; nach dem Übernehmen Frage "Jetzt neu starten?" ->
+#                    Signal restart_requested). Übernehmen / Bestätigen speichern (user://settings.cfg, settings),
+#                    Verwerfen / Schließen / Esc stellen die gespeicherten Werte wieder her, Standard setzt die Vorgaben.
+#                    Die übrigen Grafik-Einstellungen gibt es noch nicht (ausgegraut); die anderen Reiter melden das.
 # Lage: wie in der Liste, dazu CECGameUIMan::RearrangeWindows: Ziel-Fenster rechts neben dem Kopf,
 # Chatverlauf über der Eingabe; die Schnellleiste mit dem EXP-Balken unten in der Mitte (die
 # v260-Quellen ordnen nur Skin 1, in Skin 2 steht sie in der Liste mittig).
@@ -93,6 +101,7 @@ const Renderer = preload("renderer.gd")
 const Proto = preload("../common/protocol.gd")
 const LUA = "res://addons/PWE-Manager/Data/angelica_lua.gd"
 const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
+const DOMAIN = "res://addons/PWE-Manager/Data/angelica_domain.gd" # Gebiete der Weltkarte (data\domain.dat)
 const SHOWN = ["CharHead", "Chat", "ChatInfo", "MiniMap", "QuickBar0", "QuickBar1", "WinMain1", "WinMain3",
 	"WinMain4", "QuestMinion", "Buff"]
 const TARGETS = {"monster": "TargetMonster", "npc": "TargetNPC", "player": "TargetPlayer"}
@@ -108,6 +117,41 @@ const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider
 	"Rdo_1", "Rdo_2"]
 const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol"}
 const RENDERERS = ["vulkan", "opengl"] # Einträge im Auswahlfeld der Grafik-Schnittstelle
+const MIDMAP = "midmap" # Win_MidMap (M, Datei <Skin>midmap.xml): Gebietskarte (Bug-Fahrplan B31a)
+# noch nicht umgesetzt: eigene Markierungen (ausgegraut; DEFAULT_Txt_Name nähme sonst beim Öffnen den Tastaturfokus)
+const MIDMAP_OFF = ["Btn_Edit", "Btn_Delete", "Btn_DeleteAll", "Btn_AutoMove", "List_Choose", "Lab_Mark"]
+const MIDMAP_HIDE = ["Btn_KingdomBattle", "Edt_HelpButton", "Txt_HelpButton", "Img_ArrowButton", "Img_Help_1", "Img_Help_2", "Gfx_A",
+	"Lab_Help", "Chk_FindMapMark", "Btn_Mark", "DEFAULT_Txt_Name", "Lab_Explain"]
+const MIDMAP_NPC_LINES = 10 # Zeilen in Win_MidMap_Npc_Content
+const MIDMAP_REGION_SKIP = ["s0", "s30"] # Weltkarten-Gebiete ohne Klick: Niemandsland (PvP, Realm 2; Wunsch des Spielers: erst
+# später) und Frostwindtal (Schlachtfeld, kein Teleporter dorthin)
+const MIDMAP_REGION_LINE = Color(1, 1, 1, 1) # Umriss des Gebiets unter der Maus (weiß, wie RenderArea im Original)
+const MIDMAP_REGION_GLOW = Color(1, 1, 1, 0.3)
+const MIDMAP_HOST = "InGame\\MiniMapMark\\Host.tga" # eigene Figur auf der Gebietskarte (MAPMARK_HOST, gedreht nach dem Blick)
+const TRANSFER = "map_transfer" # Win_Map_Transfer (<Skin>map_transfer.xml): Teleportstein (Bug-Fahrplan B31b)
+const TRANSFER_WORLD = "worldmaps\\worldmap_t.dds" # Weltkarte; screen_x / screen_y der Ziele sind Pixel dieses Bildes
+# dieselbe Weltkarte ohne die rote Zerstörung der Sturmlegion (PWE-Manager Export/client_worldmap.gd, je Sprache); fehlt sie,
+# gilt die Weltkarte der Spieldaten
+const TRANSFER_WORLD_RESTORED = "res://ECM_Import/ui/worldmap/worldmap_%s.res"
+# Weltkarte der Gebietskarte wie CDlgMidMap: worldmaps\worldmap.dds (1024, 32 Pixel Rand mehr als worldmap_t; dazu gehören
+# die Umrisse aus data\domain.dat), ohne Zerstörung aus client_worldmap.gd (fehlt sie, gilt worldmap.dds)
+const MIDMAP_WORLD = "worldmaps\\worldmap.dds"
+const MIDMAP_WORLD_RESTORED = "res://ECM_Import/ui/worldmap/worldmap_%s_1024.res"
+# Marken nach npc_transmit_location 0 / 1 / 2 wie im Original (grün / blau / rot; die Legende des Fensters nennt Grün "Lager",
+# Blau "Dorf", Rot "Stadt"); dazu der eigene Teleporter
+const TRANSFER_MARKS = ["InGame\\MiniMapMark\\transfer_normal.tga", "InGame\\MiniMapMark\\transfer_camp.tga",
+	"InGame\\MiniMapMark\\transfer_city.tga"]
+const TRANSFER_HOST = "InGame\\MiniMapMark\\transfer_host.tga"
+const TRANSFER_HIT = 7.0 # Pixel um die Marke, die Maus und Klick treffen
+const TRANSFER_GREY = Color8(128, 128, 128) # Ziel, das die Figur (noch) nicht nehmen kann
+const TRANSFER_RED = Color8(255, 0, 0) # Stufe / Geld reichen nicht (Ortsinfo unten)
+const TRANSFER_BUTTONS = 19 # Btn_1 .. Btn_19: Kristalltransport, dann die Unterstadt-Ziele (gibt es noch nicht)
+const TRANSFER_DOT_SELF = "dotline.tga" # Punktlinie Ziel unter der Maus -> eigener Teleporter (SELF_DOT_SPRITE_PATH)
+const TRANSFER_DOT = "InGame\\MiniMapMark\\AutoMove.tga" # Punktlinie zu den Zielen des Ziels (DOT_SPRITE_PATH)
+const TRANSFER_DOT_STEP = 6.0 # Abstand der Punkte (DOT_INTERVAL, entlang der längeren Achse)
+const TRANSFER_HINT = Color(1, 1, 1, 0.5) # Ziele des Ziels (CDlgMapTransfer::RenderHintEffect: Alpha 128)
+const TRADE_ONLY = 1 # trade_type: nur während des Karawanenhandels (den gibt es noch nicht)
+const MIDMAP_MONSTER_LINES = 7 # Zeilen in Win_MidMap_Monster_Content
 const QUEST_OPTION = "QuestOption" # Win_QuestOption: Rechtsklick auf eine Quest im Quest-Fenster (CDlgQuestOption)
 const QUEST_MINION_OPTION = "QuestMinionOption" # Win_QuestMinionOption: Rechtsklick in der Verfolgung (CDlgQuestMinionOption)
 const STF_ABANDON_ASK = 236 # gameui.stf "Wollt Ihr den ausgewählten Quest wirklich aufgeben?" (Game_AbortTask)
@@ -260,13 +304,13 @@ const TEXTS = {
 		"basic_attack": "Normaler Angriff", "basic_walk": "Gehen / Laufen", "basic_assist": "Unterstützen",
 		"basic_pickup": "Aufheben", "basic_invite": "Einladen", "basic_leave": "Gruppe verlassen", "basic_trade": "Handeln",
 		"basic_stall": "Verkaufsstand", "basic_interrupt": "Zaubern abbrechen",
-		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
+		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
 		"quest_new": "Neue Quest: %s", "quest_done": "Quest erfüllt: %s", "quest_failed": "Quest gescheitert: %s", "abandon_ask": "Wollt Ihr den ausgewählten Quest wirklich aufgeben?",
 		"gain_exp": "Ihr erhaltet %d EXP.", "gain_item": "Ihr erhaltet: %s x%d", "gain_gold": "Goldmünzen erhalten: %s.", "gain_bind": "Seelenmünzen erhalten: %s.",
 		"level_up": "Ihr habt Stufe %d erreicht!", "done_mark": "(erfüllt)", "quests_title": "Quests",
 		"desc": "Beschreibung:", "goal": "Ziel: %s", "award": "Belohnung: %s", "money": "Goldmünzen: %s", "bind": "Seelenmünzen: %s",
 		"route_start": "Autoroute zu %s (%d m).", "route_failed": "Kein Weg gefunden (%s).",
-		"route_stuck": "Autoroute abgebrochen: hier geht es nicht weiter.", "route_far": "%s ist in einem anderen Gebiet.",
+		"route_stuck": "Autoroute abgebrochen: hier geht es nicht weiter.", "route_far": "%s ist in einem anderen Gebiet.", "level_low": "Erreiche Level %d, um diese Karte zu betreten.", "travel_start": "Autoroute nach %s über %d Teleport(e).",
 		"route_unknown": "Der Ort von %s ist unbekannt.", "map_point": "Kartenpunkt",
 		"slots": ["Waffe", "Handgelenk", "Schultern", "Körper", "Taille", "Beine", "Kopf", "Füße", "Hals", "Hilfswaffe",
 			"Ring", "Ring"], "item_dmg": "Angriff: %d - %d", "item_def": "Verteidigung: %d", "item_hp": "Leben: +%d",
@@ -275,7 +319,7 @@ const TEXTS = {
 		"item_race": "Eure Rasse kann das nicht tragen", "item_pile": "Anzahl: %d / %d", "item_price": "Verkaufswert: %d",
 		"gather": "Sammeln", "use": "Benutzen", "dest_dist": " (ca. %d m)", "gather_none": "Nichts gefunden.", "prof_level": "%s  Stufe %d", "bag_full_quest": "Euer Inventar ist voll.",
 		"races": ["", "Mensch", "Elf", "Zwerg", "Steinmensch", "Kindred", "Werwolf"], "miss": "Verfehlt",
-		"skill_stopped": "Fertigkeit unterbrochen.", "immune": "Immun", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Restzeit: %s",
+		"skill_stopped": "Fertigkeit unterbrochen.", "immune": "Immun", "absorb": "Absorbiert", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Restzeit: %s",
 		"cant_destroy": "Dieser Gegenstand kann nicht zerstört werden."},
 	"Eng": {"skill_learned": "Learned: %s level %d", "skills_title": "Skills", "tab_basic": "Basic", "tab_class": "Class", "tab_race": "Race",
 		"tab_jobs": "Jobs", "tab_talent": "Talent", "tab_soul": "Soul", "skill_lv": "Lv%d", "skill_from": "Lv%d", "skill_quest": "Quest",
@@ -287,13 +331,13 @@ const TEXTS = {
 		"basic_attack": "Normal attack", "basic_walk": "Walk / Run", "basic_assist": "Assist",
 		"basic_pickup": "Pick up", "basic_invite": "Invite", "basic_leave": "Leave group", "basic_trade": "Trade",
 		"basic_stall": "Stall", "basic_interrupt": "Interrupt casting",
-		"skill_level": "Level %d", "not_yet": "Not available yet.", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
+		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
 		"quest_new": "New quest: %s", "quest_done": "Quest completed: %s", "quest_failed": "Quest failed: %s", "abandon_ask": "Do you really want to abandon the selected quest?",
 		"gain_exp": "You receive %d EXP.", "gain_item": "You receive: %s x%d", "gain_gold": "Gold Coins received: %s.", "gain_bind": "Soul Coins received: %s.",
 		"level_up": "You have reached level %d!", "done_mark": "(done)", "quests_title": "Quests",
 		"desc": "Description:", "goal": "Goal: %s", "award": "Reward: %s", "money": "Gold Coins: %s", "bind": "Soul Coins: %s",
 		"route_start": "Auto route to %s (%d m).", "route_failed": "No path found (%s).",
-		"route_stuck": "Auto route stopped: cannot get through here.", "route_far": "%s is in another area.",
+		"route_stuck": "Auto route stopped: cannot get through here.", "route_far": "%s is in another area.", "level_low": "Reach level %d to enter this map.", "travel_start": "Auto route to %s via %d teleport(s).",
 		"route_unknown": "The location of %s is unknown.", "map_point": "map point",
 		"slots": ["Weapon", "Wrist", "Shoulders", "Body", "Waist", "Legs", "Head", "Feet", "Neck", "Off-hand", "Ring",
 			"Ring"], "item_dmg": "Attack: %d - %d", "item_def": "Defense: %d", "item_hp": "Health: +%d", "item_mp": "Mana: +%d",
@@ -302,7 +346,7 @@ const TEXTS = {
 		"item_pile": "Count: %d / %d", "item_price": "Sell value: %d", "gather": "Gathering", "use": "Using", "dest_dist": " (approx. %d m)", "gather_none": "Nothing found.",
 		"prof_level": "%s  Level %d", "bag_full_quest": "Your inventory is full.",
 		"races": ["", "Human", "Elf", "Dwarf", "Stoneman", "Kindred", "Lycan"], "miss": "Miss",
-		"skill_stopped": "Skill interrupted.", "immune": "Immune", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Time left: %s",
+		"skill_stopped": "Skill interrupted.", "immune": "Immune", "absorb": "Absorbed", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Time left: %s",
 		"cant_destroy": "This item cannot be destroyed."},
 	"Franz": {"skill_learned": "Appris : %s niveau %d", "skills_title": "Compétences", "tab_basic": "Base", "tab_class": "Classe", "tab_race": "Race",
 		"tab_jobs": "Métier", "tab_talent": "Talent", "tab_soul": "Âme", "skill_lv": "Niv%d", "skill_from": "Niv%d", "skill_quest": "Quête",
@@ -314,14 +358,14 @@ const TEXTS = {
 		"basic_attack": "Attaque normale", "basic_walk": "Marcher / Courir", "basic_assist": "Assister",
 		"basic_pickup": "Ramasser", "basic_invite": "Inviter", "basic_leave": "Quitter le groupe", "basic_trade": "Échanger",
 		"basic_stall": "Échoppe", "basic_interrupt": "Interrompre le sort",
-		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "self": "Vous", "end_talk": "Terminer la conversation",
+		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
 		"talk_to": "Parlez à %s", "return_to": "Retournez voir %s", "quest_new": "Nouvelle quête : %s", "quest_done": "Quête accomplie : %s",
 		"quest_failed": "Quête échouée : %s", "abandon_ask": "Voulez-vous vraiment abandonner la quête sélectionnée ?", "gain_exp": "Vous recevez %d EXP.", "gain_item": "Vous recevez : %s x%d",
 		"gain_gold": "Écus d'or reçus : %s.", "gain_bind": "Écus psy reçus : %s.", "level_up": "Vous avez atteint le niveau %d !", "done_mark": "(accomplie)",
 		"quests_title": "Quêtes", "desc": "Description :", "goal": "Objectif : %s", "award": "Récompense : %s",
 		"money": "Écus d'or : %s", "bind": "Écus psy : %s", "route_start": "Itinéraire automatique vers %s (%d m).",
 		"route_failed": "Aucun chemin trouvé (%s).", "route_stuck": "Itinéraire interrompu : passage impossible.",
-		"route_far": "%s se trouve dans une autre zone.", "route_unknown": "La position de %s est inconnue.",
+		"route_far": "%s se trouve dans une autre zone.", "level_low": "Atteignez le niveau %d pour entrer sur cette carte.", "travel_start": "Itinéraire automatique vers %s via %d téléportation(s).", "route_unknown": "La position de %s est inconnue.",
 		"map_point": "point de la carte",
 		"slots": ["Arme", "Poignets", "Épaules", "Torse", "Taille", "Jambes", "Tête", "Pieds", "Cou", "Main gauche",
 			"Bague", "Bague"], "item_dmg": "Attaque : %d - %d", "item_def": "Défense : %d", "item_hp": "PV : +%d",
@@ -331,7 +375,7 @@ const TEXTS = {
 		"item_price": "Valeur de vente : %d", "gather": "Récolte", "use": "Utilisation", "dest_dist": " (env. %d m)", "gather_none": "Rien trouvé.", "prof_level": "%s  Niveau %d",
 		"bag_full_quest": "Votre inventaire est plein.",
 		"races": ["", "Humain", "Elfe", "Nain", "Homme de pierre", "Kindred", "Lycan"], "miss": "Raté",
-		"skill_stopped": "Compétence interrompue.", "immune": "Immunisé", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Temps restant : %s",
+		"skill_stopped": "Compétence interrompue.", "immune": "Immunisé", "absorb": "Absorbé", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Temps restant : %s",
 		"cant_destroy": "Cet objet ne peut pas être détruit."},
 }
 const RADAR_SHADER = """
@@ -359,6 +403,9 @@ signal skin_requested(skin: int)
 signal restart_requested(renderer: String) # Einstellungen: andere Grafik-Schnittstelle, jetzt neu starten (B28)
 signal npc_option(command: int, task: int) # NPC_GIVE_TASK / NPC_COMPLETE_TASK / TALK_GIVEUP_TASK
 signal npc_closed
+signal npc_service_requested(kind: String, id: int) # Dienst im NPC-Fenster ("transmit" = Teleport-Dienst, B31b)
+signal transmit_requested(target: int) # Teleportfenster: Ziel (ID des Ziel-Dienstes) angeklickt und Vorprüfung bestanden
+signal travel_requested(map: String, pos: Vector3, label: String) # Weltkarte der Gebietskarte: Teleportstein angeklickt (B31d)
 signal quest_abandon_requested(id: int)
 signal award_task_requested(id: int) # Shylias Markt: Fenster-Quest annehmen (Z5)
 signal route_npc_requested(tid: int) # NPC-Link angeklickt
@@ -429,6 +476,119 @@ class RadarMarks extends Control:
 			if tex != null:
 				draw_texture(tex, m[0] - tex.get_size() / 2.0)
 
+# Über dem Bild der Gebietskarte: Marken, Pfeil der eigenen Figur; Maus -> Koordinaten, Klick (nicht Ziehen, < 3 Pixel wie
+# CDlgMidMap::OnEventLButtonUp_MidMap) -> Autoroute
+class MidMapView extends Control:
+	var hud
+	var marks: Array = [] # [Vector2 (Pixel), Texture2D]
+	var arrow: Texture2D
+	var arrow_at = Vector2(-1, -1)
+	var arrow_rot = 0.0
+	var region = PackedVector2Array() # Weltkarte: Umriss des Gebiets unter der Maus (Pixel)
+	var _down = Vector2(-1, -1)
+	func _draw() -> void:
+		if region.size() >= 3:
+			var ring = region.duplicate()
+			ring.append(region[0])
+			draw_polyline(ring, MIDMAP_REGION_GLOW, 5.0, true)
+			draw_polyline(ring, MIDMAP_REGION_LINE, 2.0, true)
+		for m in marks:
+			var tex: Texture2D = m[1]
+			if tex != null:
+				draw_texture(tex, m[0] - tex.get_size() / 2.0)
+		if arrow != null and arrow_at.x >= 0.0:
+			draw_set_transform(arrow_at, arrow_rot, Vector2.ONE)
+			draw_texture(arrow, -arrow.get_size() / 2.0)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseMotion:
+			hud._midmap_hover(e.position)
+		var mb = e as InputEventMouseButton
+		if mb == null or mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if mb.pressed:
+			_down = mb.position
+		elif _down.x >= 0.0 and mb.position.distance_to(_down) < 3.0:
+			hud._midmap_click(mb.position)
+			_down = Vector2(-1, -1)
+		accept_event()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_MOUSE_EXIT and hud != null:
+			hud._midmap_hover(Vector2(-1, -1))
+
+# Über dem Kartenbild des Teleportfensters: eigener Teleporter und die Ziele (grau, wenn die Figur sie nicht nehmen kann);
+# Maus über einer Marke -> Ortsinfo, Klick -> teleportieren
+class TransferView extends Control:
+	var hud
+	var marks: Array = [] # {at: Vector2 (Pixel), tex, grey, id, hints: [{at, tex}] (Ziele des Ziels, nur Weltkarte)}
+	var host_at = Vector2(-1, -1)
+	var host_tex: Texture2D
+	var hover = -1 # Marke unter der Maus
+	var dot_self: Texture2D
+	var dot: Texture2D
+	func _draw() -> void:
+		if host_tex != null and host_at.x >= 0.0:
+			draw_texture(host_tex, host_at - host_tex.get_size() / 2.0)
+		for m in marks:
+			var tex: Texture2D = m["tex"]
+			if tex != null:
+				draw_texture(tex, m["at"] - tex.get_size() / 2.0, TRANSFER_GREY if m["grey"] else Color.WHITE)
+		if hover < 0 or hover >= marks.size():
+			return
+		# wie CDlgMapTransfer::RenderHintEffect: Punktlinie zum eigenen Teleporter, dann zu den Zielen des Ziels und diese halb durchsichtig
+		var from: Vector2 = marks[hover]["at"]
+		if host_at.x >= 0.0:
+			_dots(from, host_at, dot_self)
+		for h in marks[hover].get("hints", []):
+			_dots(from, h["at"], dot)
+		for h in marks[hover].get("hints", []):
+			var tex: Texture2D = h["tex"]
+			if tex != null:
+				draw_texture(tex, h["at"] - tex.get_size() / 2.0, TRANSFER_HINT)
+	# Punkte von a nach b (CDlgMapTransfer::GenMidPoints: Schritt TRANSFER_DOT_STEP entlang der längeren Achse, ohne Endpunkt)
+	func dot_points(a: Vector2, b: Vector2) -> PackedVector2Array:
+		var out = PackedVector2Array()
+		var d = b - a
+		var n = maxf(absf(d.x), absf(d.y))
+		if n < 0.001:
+			return out
+		var step = d / n * TRANSFER_DOT_STEP
+		var p = a
+		var j = 1.0
+		while j <= n:
+			out.append(p)
+			p += step
+			j += TRANSFER_DOT_STEP
+		return out
+	func _dots(a: Vector2, b: Vector2, tex: Texture2D) -> void:
+		var area = Rect2(Vector2.ZERO, size)
+		for p in dot_points(a, b):
+			if not area.has_point(p):
+				continue
+			if tex != null:
+				draw_texture(tex, p - tex.get_size() / 2.0)
+			else:
+				draw_circle(p, 1.5, Color.WHITE)
+	# Marke unter dem Punkt (Quadrat +- TRANSFER_HIT), -1 ohne
+	func mark_at(px: Vector2) -> int:
+		for i in marks.size():
+			var d: Vector2 = (px - marks[i]["at"]).abs()
+			if d.x <= TRANSFER_HIT and d.y <= TRANSFER_HIT:
+				return i
+		return -1
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseMotion:
+			hud._transfer_hover(mark_at(e.position))
+		var mb = e as InputEventMouseButton
+		if mb != null and mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+			var i = mark_at(mb.position)
+			if i >= 0:
+				hud._transfer_click(i)
+			accept_event()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_MOUSE_EXIT and hud != null:
+			hud._transfer_hover(-1)
+
 var aui: AuiManager
 var skin = 2
 var language = "Deu"
@@ -464,6 +624,39 @@ var des_quest = 0 # Quest in Win_QuestMinionDes
 var option_quest = 0 # Quest des offenen Popups Win_QuestOption / Win_QuestMinionOption
 var _trace_line_quest: Array = [] # je Zeile (Absatz) der Verfolgung ihre Quest
 var route_target = null # Vector3: Ziel der Autoroute (Minimap)
+var precinct = null # angelica_precinct.gd der Map (setzt world_screen.gd): Gebiete am Ort für die Gebietskarte
+var map_monsters: Array = [] # Gebietskarte: [{tid, name, level, positions: [Vector3]}] aus den Spawns der Map (world_screen.gd)
+var _zones = {} # Gebiets-ID -> {rect: Rect2, image, cloud, marks: [{pos: Vector2, desc, image, type}]} (Instance[Welt], B31a)
+var _npc_mark_types: Array = [] # [[markType, Name]] (Instance.NpcMark)
+var midmap_zone = -1 # gezeigtes Gebiet der Gebietskarte
+var _midmap_host = -1 # Gebiet der eigenen Figur beim Öffnen
+var _midmap_parent = -1 # übergeordnetes Gebiet einer Detailkarte (Btn_ReturnUp)
+var _midmap_view: MidMapView
+var world_regions: Array = [] # Gebiete der Weltkarte (B31e): {id, label, poly (Pixel von worldmap.dds), world, zone, map}
+var map_world_id = 0 # Welt-Nummer dieser Map in den Client-Daten (Instance[n])
+var midmap_world_id = 0 # Welt des gezeigten Gebiets (andere Welt: Gebiet über die Weltkarte geöffnet)
+var midmap_region = -1 # Weltkarte: Gebiet unter der Maus (Index in world_regions)
+var _other_zones = {} # Welt-Nummer -> Gebiete wie _zones (andere Welten der Weltkarte)
+var transmit_services = {} # Teleport-Netz des Servers (transmit_graph services, int-Schlüssel): Punktlinien im Teleportfenster
+var midmap_world = false # Gebietskarte zeigt die Weltkarte ("Heraus" vom obersten Gebiet)
+var instance_paths = {} # Welt-Nummer der Client-Daten (InstanceWorld.lua Instance[n]) -> Map-Ordner klein ("s9")
+var instance_names = {} # Map-Ordner klein -> Name der Welt (InstanceStr.lua name_<n>)
+var _transfer = {} # offenes Teleportfenster: self {id, name, pos, screen, loc, trade}, targets [{id, name, here, pos, screen, loc, level, fee, uc}]
+var _transfer_view: TransferView
+var transfer_zone = -1 # gezeigtes Gebiet der eigenen Map, -1 = Weltkarte
+var _transfer_top = -1 # Gebiete am eigenen Teleporter: genauestes ...
+var _transfer_bottom = -1 # ... und größtes (wie ResetMapInfo im Original)
+var transfer_hover = -1 # Index in _transfer_view.marks
+var _transfer_colors = {} # Txt_Lv / Txt_Money: Farbe aus dem Dialog
+var _midmap_icon_npc = false # Rdo_Map2 "NPC-Symbolliste" (Zeilen mit Häkchen) statt Rdo_Map1 "NPC-Liste" (List_Region)
+var _midmap_npc_mode = 1 # Combo_Npc: 0 nach Name (Markierungen), 1 nach Funktion (Arten; ICONNPC_LIST_DEFAULT)
+var _midmap_types_on = 461 # angehakte Arten (Bits markType; Voreinstellung Instance.NpcMarkTypeDef.Default)
+var _midmap_npc_rows: Array = [] # Markierungen des Gebiets mit einer Art (NPC-Liste / nach Name)
+var _midmap_hidden = {} # Beschreibung einer Markierung -> true: Häkchen aus (nach Name)
+var _midmap_monster_first = 0 # erste Zeile der Monster-Liste (Scrollen)
+var _midmap_monster_shown = {} # Vorlage -> true: Spawns auf der Karte
+var midmap_hover = Vector2(INF, INF) # Welt (x, z) unter der Maus
+var _radar_dir = 0.0
 var _trace_label: RichTextLabel
 var _radar_pos = Vector3.ZERO
 var _radar_scale = 1.0
@@ -532,7 +725,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 		if aui.load_layout("%dgameui" % skin) == 0:
 			return "Dialog-Liste gameui fehlt"
 	for short in SHOWN + TARGETS.values() + [MENU, NPC, QUEST, QUEST_DES, INVENTORY, CHARACTER, PROGRESS, REVIVE, SKILLS, NEW_SKILLS,
-			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION]:
+			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, MIDMAP, TRANSFER]:
 		var d = aui.dialog("%d%s.xml" % [skin, short])
 		if d == null:
 			warnings.append("Dialog %d%s.xml fehlt" % [skin, short])
@@ -564,6 +757,8 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	_setup_buffs()
 	_read_map_data(data_root, world_id)
 	_setup_minimap()
+	_setup_midmap()
+	_setup_transfer()
 	for w in aui.warnings:
 		warnings.append(w)
 	return ""
@@ -604,6 +799,8 @@ func _hide_items(short: String, d) -> void:
 # ====================================================
 func set_stats(s: Dictionary) -> void:
 	stats.merge(s, true)
+	if transfer_open():
+		update_transfer() # Stufe / Geld: graue Marken
 	if window_open(CHARACTER):
 		refresh_character()
 	if window_open(SKILLS) and (s.has("level") or s.has("money") or s.has("bind_money")):
@@ -1272,6 +1469,10 @@ func _on_command(cmd: String, short: String) -> void:
 				close_npc()
 		SETTINGS:
 			_on_settings_command(cmd)
+		MIDMAP:
+			_on_midmap_command(cmd)
+		TRANSFER:
+			_on_transfer_command(cmd)
 		MENU:
 			match cmd:
 				"Btn_Return":
@@ -1286,7 +1487,8 @@ func _on_command(cmd: String, short: String) -> void:
 					close_menu()
 					skin_requested.emit(3 - skin)
 				"Btn_Setting":
-					add_system(texts()["not_yet"])
+					close_menu()
+					open_settings()
 		"WinMain3":
 			if cmd == "Btn_System":
 				if menu_open():
@@ -1334,6 +1536,12 @@ func open_npc(npc_name: String, hello: String, entries: Array) -> void:
 	npc_entries = entries
 	_npc_main()
 	aui.show_dialog(d)
+
+# Eintrag vorn anfügen (Dienst, den der Server meldet) und die Übersicht neu zeigen, falls sie gerade offen ist
+func add_npc_entry(e: Dictionary) -> void:
+	npc_entries.push_front(e)
+	if npc_open() and _npc_talk.is_empty():
+		_npc_main()
 
 func close_npc() -> void:
 	if npc_open():
@@ -1398,6 +1606,9 @@ func _on_npc_list(index: int) -> void:
 		"exit":
 			close_npc()
 		"entry":
+			if o[1].get("kind") is String: # Dienst des NPCs (B31b: Teleport)
+				npc_service_requested.emit(o[1]["kind"], int(o[1]["id"]))
+				return
 			_npc_talk = o[1]["talk"]
 			npc_task = int(o[1]["id"])
 			_npc_window(-1)
@@ -1863,6 +2074,10 @@ func handle_key(k: InputEventKey) -> bool:
 			if not text_focused():
 				toggle_window(SKILLS)
 				return true
+		KEY_M:
+			if not text_focused():
+				toggle_midmap()
+				return true
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0:
 			if not text_focused() and not k.ctrl_pressed and not k.alt_pressed:
 				var id = skill_at("bar0", 9 if k.keycode == KEY_0 else k.keycode - KEY_1)
@@ -1884,6 +2099,8 @@ func handle_key(k: InputEventKey) -> bool:
 				close_chat()
 			elif npc_open():
 				close_npc()
+			elif transfer_open():
+				close_transfer()
 			elif quest_open():
 				close_quests()
 			elif window_open(INVENTORY) or window_open(CHARACTER) or window_open(SKILLS):
@@ -1892,6 +2109,8 @@ func handle_key(k: InputEventKey) -> bool:
 				close_window(SKILLS)
 			elif des_open():
 				close_des()
+			elif midmap_open():
+				close_midmap()
 			elif settings_open():
 				close_settings(true)
 			elif menu_open():
@@ -3138,6 +3357,15 @@ func _read_map_data(data_root: String, world_id: int) -> void:
 	if err != "":
 		warnings.append(err)
 	var inst = lua.value("Instance")
+	instance_paths.clear()
+	instance_names.clear()
+	if inst is Dictionary:
+		for k in inst:
+			if k is int and inst[k] is Dictionary and str(inst[k].get("path", "")) != "":
+				instance_paths[k] = str(inst[k]["path"]).to_lower()
+				var nm = lua.value("Instance.Str.name_%d" % k)
+				if nm != null and str(nm) != "" and not instance_names.has(instance_paths[k]):
+					instance_names[instance_paths[k]] = _plain(str(nm))
 	var w = inst.get(world_id) if inst is Dictionary else null
 	if not w is Dictionary or str(w.get("path", "")).to_lower() != map_name.to_lower():
 		# Welt-ID passt nicht: nach dem Map-Ordner suchen
@@ -3149,6 +3377,7 @@ func _read_map_data(data_root: String, world_id: int) -> void:
 					world_id = k
 					break
 	map_title = str(lua.value("Instance.Str.name_%d" % world_id)) if lua.value("Instance.Str.name_%d" % world_id) != null else map_name
+	map_world_id = world_id
 	if w is Dictionary:
 		var zone = w.get(0)
 		if not zone is Dictionary:
@@ -3161,6 +3390,20 @@ func _read_map_data(data_root: String, world_id: int) -> void:
 			if r is Dictionary and r.size() >= 4:
 				_map_rect = Rect2(float(r[1]), float(r[2]), float(r[3]) - float(r[1]), float(r[4]) - float(r[2]))
 			_mark_tex["map"] = aui.texture(str(zone.get("MiniMap", "")))
+		_read_zones(w)
+	if inst is Dictionary:
+		_read_regions(files, inst, lua)
+	var def = lua.value("Instance.NpcMarkTypeDef.Default")
+	if def != null:
+		_midmap_types_on = int(def)
+	var types = lua.value("Instance.NpcMark")
+	if types is Dictionary:
+		var keys = types.keys().filter(func(k): return k is int)
+		keys.sort()
+		for k in keys:
+			var t = types[k]
+			if t is Dictionary:
+				_npc_mark_types.append([int(t.get("markType", 0)), str(t.get("name", ""))])
 	lua.close()
 	var rule_lua = load(LUA).new(files)
 	var rule_path = files.resolve("selecttargetrule.lua", script_dir)
@@ -3171,6 +3414,96 @@ func _read_map_data(data_root: String, world_id: int) -> void:
 				if rule.has(k):
 					tab_rule[k] = float(rule[k])
 	rule_lua.close()
+
+# Gebiete der Welt mit Kartendaten (CECInstance::_GetPrecinctInfo): rectMap (links, oben, rechts, unten), MidMap, marks
+func _read_zones(w: Dictionary) -> void:
+	_zones = _zones_from(w)
+
+# Weltkarte der Gebietskarte (B31e, wie CDlgMidMap im Weltmodus): Gebiete aus data\domain.dat (Umriss in Pixeln von
+# worldmaps\worldmap.dds = Bild der Weltkarte MIDMAP_WORLD), das n-te gehört zu Instance.mapIndexToPrecinct[n]
+# (Welt und Gebiete; gezeigt wird das erste mit Kartendaten, CECInstance::GetPrecinctExtraInfoByWorldIndex). Ohne Klick:
+# Welten ohne Kartendaten und MIDMAP_REGION_SKIP. Name: die Hinweise der alten Gebiete sagen nur "Von
+# Sturmlegion besetzt" - daher Name der Welt (nur ein Gebiet und ein Hinweis mit Namen), sonst der Name aus domain.dat
+# (abgekürzte mit "." nicht; nur mit eigener Datei der Sprache), sonst die erste Zeile des Hinweises, sonst der Name der Welt
+func _read_regions(files, inst: Dictionary, lua) -> void:
+	world_regions.clear()
+	_other_zones.clear()
+	var dom = load(DOMAIN)
+	var doms: Array = dom.load_for(files, language)
+	var own_names = files.resolve(language + "/data/domain.dat") != ""
+	var m2p = inst.get("mapIndexToPrecinct")
+	if doms.is_empty() or not m2p is Dictionary:
+		return
+	var count = {}
+	for k in m2p:
+		if m2p[k] is Dictionary:
+			var wid = int(m2p[k].get("instance", -1))
+			count[wid] = int(count.get(wid, 0)) + 1
+	for d in doms:
+		var e = m2p.get(int(d["id"]))
+		if not e is Dictionary:
+			continue
+		var wid = int(e.get("instance", -1))
+		var w = inst.get(wid)
+		var path = str(w.get("path", "")).to_lower() if w is Dictionary else ""
+		if path == "" or path in MIDMAP_REGION_SKIP:
+			continue
+		if wid != map_world_id and not _other_zones.has(wid):
+			_other_zones[wid] = _zones_from(w)
+		var zones: Dictionary = _zones if wid == map_world_id else _other_zones[wid]
+		var zone = -1
+		var precs = e.get("precinct", {})
+		if precs is Dictionary:
+			var keys = precs.keys()
+			keys.sort()
+			for k in keys:
+				if zones.has(int(precs[k])):
+					zone = int(precs[k])
+					break
+		if zone < 0:
+			continue
+		var hint_name = ""
+		var first = str(zones[zone].get("hint", "")).replace("\r", "\n").get_slice("\n", 0).strip_edges()
+		if first.to_lower().begins_with("^f2ebcf"):
+			hint_name = _plain(first).strip_edges()
+		var inst_name = lua.value("Instance.Str.name_%d" % wid)
+		inst_name = str(inst_name) if inst_name != null else ""
+		var single = int(count.get(wid, 0)) == 1
+		var dname = str(d["name"])
+		var label = dname
+		if single and hint_name != "" and inst_name != "":
+			label = inst_name
+		elif own_names and dname != "" and not "." in dname:
+			label = dname
+		elif hint_name != "":
+			label = hint_name
+		elif single and inst_name != "":
+			label = inst_name
+		elif not own_names and inst_name != "": # z.B. Eng: kein eigenes domain.dat (das allgemeine ist deutsch)
+			label = inst_name
+		world_regions.append({"id": int(d["id"]), "label": label, "poly": d["poly"], "world": wid, "zone": zone, "map": path})
+
+func _zones_from(w: Dictionary) -> Dictionary:
+	var out = {}
+	for k in w:
+		var z = w[k]
+		if not (k is int) or not z is Dictionary or str(z.get("MidMap", "")) == "":
+			continue
+		var r = z.get("rectMap", {})
+		if not r is Dictionary or r.size() < 4:
+			continue
+		var marks = []
+		var ms = z.get("marks", {})
+		if ms is Dictionary:
+			for mk in ms:
+				var m = ms[mk]
+				var pos = m.get("pos", {}) if m is Dictionary else {}
+				if pos is Dictionary and pos.size() >= 2:
+					marks.append({"pos": Vector2(float(pos[1]), float(pos[2])), "desc": _plain(str(m.get("desc", ""))),
+						"image": str(m.get("image", "")), "type": int(m.get("markType", 0))})
+		out[int(k)] = {"rect": Rect2(float(r[1]), float(r[2]), float(r[3]) - float(r[1]), float(r[4]) - float(r[2])),
+			"image": str(z["MidMap"]), "cloud": bool(z.get("bHasMapCloud", false)), "marks": marks, "hint": str(z.get("hintText", ""))}
+	return out
 
 func _setup_minimap() -> void:
 	var d = dlg("MiniMap")
@@ -3207,8 +3540,9 @@ func _setup_minimap() -> void:
 	area.add_child(_radar_marks)
 	for k in MARKS:
 		_mark_tex[k] = aui.texture(MARKS[k])
+	# eigene Figur als einfacher Cursor wie auf der Gebietskarte (Wunsch des Spielers; vorher die Kompassrose MiniMapDir.tga)
 	_arrow = TextureRect.new()
-	_arrow.texture = aui.texture("InGame\\MiniMapDir.tga")
+	_arrow.texture = aui.texture(MIDMAP_HOST)
 	_arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _arrow.texture != null:
 		_arrow.size = _arrow.texture.get_size()
@@ -3247,6 +3581,8 @@ func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 	var scale_px = radius / (RADAR_DIAMETER * MAP_ZOOM * 0.5)
 	_radar_pos = pos
 	_radar_scale = scale_px
+	_radar_dir = dir
+	_update_midmap()
 	var marks = []
 	for o in others:
 		var p: Vector3 = o[0]
@@ -3257,3 +3593,695 @@ func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 			marks.append([_radar.size / 2.0 + off, _mark_tex.get(o[1])])
 	_radar_marks.marks = marks
 	_radar_marks.queue_redraw()
+
+
+# ====================================================
+# GEBIETSKARTE (Win_MidMap, M, Bug-Fahrplan B31a)
+# ====================================================
+# Wie CDlgMidMap: Bild des Gebiets (Lua Instance[Welt][Gebiet] MidMap, 1024 x 1024 auf Img_MidMap) mit seinem Weltbereich
+# rectMap; Gebiet am Ort der Figur wie CECInstance::GetPrecinctExtraInfo (Gebiete aus precinct.clt am Punkt, höchste Priorität =
+# kleinster Wert zuerst, das erste mit Kartendaten; sonst Eintrag 0), eine Detailkarte (ohne Kartennebel, anderer Bereich als
+# das unterste Gebiet) hat dieses als übergeordnetes (Btn_ReturnUp), Btn_Return zurück zum Gebiet der Figur. Das Bild bleibt wie
+# im Original (Entscheidung des Spielers: Schrift lesbar) - Marken und Pfeil nach den Angelica-Koordinaten (+X rechts), auch
+# wenn die 3D-Welt in Godot seitenverkehrt erscheint. Marken: feste Markierungen des Gebiets (marks, z.B. Teleportstein mit
+# transfernpc_far.tga), Ziel der Autoroute, Spawns der angehakten Monster; Maus -> Lab_Coordinate (x, z), Klick -> Autoroute
+# (Signal map_route_requested). NPC-Teil (Sub_Npc_Name) wie CDlgMidMap::UpdateNpcList: Rdo_Map1 "NPC-Liste" = Namen der
+# Markierungen (List_Region, Doppelklick -> hinlaufen), Rdo_Map2 "NPC-Symbolliste" = Zeilen mit Häkchen, Combo_Npc (GameUI.stf
+# 9210 / 9211) nach Name (je Markierung) oder nach Funktion (je Art aus Instance.NpcMark, Voreinstellung NpcMarkTypeDef.Default):
+# die Häkchen bestimmen die Marken auf der Karte. Monster-Liste (Sub_Monster): Monster aus den Spawns der Map mit Stufe, Häkchen =
+# ihre Spawn-Orte auf der Karte, Doppelklick -> zum nächsten. "Heraus" (Btn_ReturnUp) von der Detailkarte zum übergeordneten
+# Gebiet, vom obersten zur Weltkarte (B31e: Gebiete aus data\domain.dat mit weißem Umriss unter der Maus, Klick -> Karte des
+# Gebiets, auch einer anderen Welt; Klick dort -> Reise über Teleporter, travel_requested), "Aktuell" (Btn_Return) zurück; ein
+# Klick auf die eigene Karte nimmt einen Teleporter, wenn er den Weg abkürzt (world_screen.travel_to). Eigene Markierungen noch nicht.
+func _setup_midmap() -> void:
+	var d = dlg(MIDMAP)
+	if d == null:
+		return
+	for n in MIDMAP_HIDE:
+		d.show_item(n, false)
+	for n in MIDMAP_OFF:
+		d.enable_item(n, false)
+		var c = d.item(n)
+		if c is CanvasItem:
+			c.modulate.a = 0.5
+	d.set_text("Title", map_title)
+	var img = d.item("Img_MidMap")
+	if img is TextureRect:
+		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		img.stretch_mode = TextureRect.STRETCH_SCALE
+		_midmap_view = MidMapView.new()
+		_midmap_view.name = "Karte"
+		_midmap_view.hud = self
+		_midmap_view.size = img.size
+		_midmap_view.clip_contents = true # Umrisse am Rand der Weltkarte (Sanktuarium) bleiben auf dem Bild
+		_midmap_view.mouse_filter = Control.MOUSE_FILTER_STOP
+		_midmap_view.arrow = aui.texture(MIDMAP_HOST)
+		img.mouse_filter = Control.MOUSE_FILTER_PASS
+		img.add_child(_midmap_view)
+	var combo = _midmap_sub_item("Sub_Npc_Name", "Combo_Npc")
+	if combo is OptionButton:
+		combo.clear()
+		for i in 2: # GameUI.stf 9210 nach Name, 9211 nach Funktion (9212 Suchergebnis: Suche gibt es noch nicht)
+			combo.add_item(aui.text(9210 + i))
+		combo.focus_mode = Control.FOCUS_NONE
+		combo.item_selected.connect(_on_midmap_npc_mode)
+	for n in ["Lab_Npc_List_1", "Lab_Npc_List_2"]: # CDlgMidMap::OnShowDialog blendet beide aus
+		var lab = _midmap_sub_item("Sub_Npc_Name", n)
+		if lab != null:
+			lab.visible = false
+	var names = _midmap_sub_item("Sub_Npc_Name", "List_Region")
+	if names is ItemList:
+		names.focus_mode = Control.FOCUS_NONE
+		names.item_activated.connect(func(i): midmap_route_line("npc", i))
+	for kind in ["npc", "monster"]:
+		var sub = "Sub_Npc_Name" if kind == "npc" else "Sub_Monster"
+		for i in (MIDMAP_NPC_LINES if kind == "npc" else MIDMAP_MONSTER_LINES):
+			var chk = _midmap_sub_item(sub, "Chk_%d" % (i + 1))
+			if chk is BaseButton:
+				chk.toggled.connect(_on_midmap_check.bind(kind, i))
+			for col in [1, 2]:
+				var line = _midmap_sub_item(sub, "Txt_Line%d_%d" % [i + 1, col])
+				if line != null:
+					line.mouse_filter = Control.MOUSE_FILTER_STOP
+					line.gui_input.connect(_on_midmap_line.bind(kind, i))
+					if line is Label: # eine Zeile, abgeschnitten (sonst lief ein langer Name in die nächste)
+						line.autowrap_mode = TextServer.AUTOWRAP_OFF
+						line.clip_text = true
+						line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var mon = d.item("Sub_Monster")
+	if mon != null:
+		mon.gui_input.connect(_on_midmap_monster_wheel)
+	var scr = _midmap_sub_item("Sub_Monster", "Scr_Dutch")
+	if scr is Range:
+		scr.value_changed.connect(func(v): _scroll_midmap_monsters(int(v)))
+
+# Element eines Unterdialogs der Gebietskarte (die Namen Chk_1 ... gibt es in beiden)
+func _midmap_sub_item(sub: String, item_name: String) -> Control:
+	var d = dlg(MIDMAP)
+	var box = d.item(sub) if d != null else null
+	return box.find_child(item_name, true, false) as Control if box != null else null
+
+func midmap_open() -> bool:
+	return dialogs.has(MIDMAP) and dialogs[MIDMAP].visible
+
+func toggle_midmap() -> void:
+	if midmap_open():
+		close_midmap()
+	else:
+		open_midmap()
+
+func open_midmap() -> void:
+	var d = dlg(MIDMAP)
+	if d == null or _zones.is_empty():
+		add_system(texts()["not_yet"])
+		return
+	_midmap_home()
+	d.check_item("Rdo_Map2" if _midmap_icon_npc else "Rdo_Map1", true)
+	aui.show_dialog(d)
+	_update_midmap()
+
+func close_midmap() -> void:
+	if dialogs.has(MIDMAP):
+		aui.hide_dialog(dialogs[MIDMAP])
+	midmap_hover = Vector2(INF, INF)
+
+# Gebiete mit Kartendaten am Ort (x, z), höchste Priorität (kleinster Wert) zuerst; sonst [0] bzw. das größte mit dem Ort
+func zones_at(x: float, z: float) -> Array:
+	var out = []
+	if precinct != null:
+		var at = Vector2(x, z)
+		var ps = precinct.precincts.filter(func(p): return _zones.has(int(p["id"])) and p["poly"].size() >= 3 and Geometry2D.is_point_in_polygon(at, p["poly"]))
+		ps.sort_custom(func(a, b): return int(a["priority"]) < int(b["priority"]))
+		out = ps.map(func(p): return int(p["id"]))
+	if out.is_empty() and _zones.has(0):
+		out = [0]
+	if out.is_empty():
+		var best = -1
+		for k in _zones:
+			var r: Rect2 = _zones[k]["rect"].abs()
+			if r.has_point(Vector2(x, z)) and (best < 0 or r.get_area() > _zones[best]["rect"].abs().get_area()):
+				best = k
+		if best >= 0:
+			out = [best]
+	return out
+
+# Gebiet der eigenen Figur zeigen (CDlgMidMap::ResetHostMapInfo)
+func _midmap_home() -> void:
+	var zs = zones_at(_radar_pos.x, _radar_pos.z)
+	if zs.is_empty():
+		zs = [_zones.keys()[0]]
+	var top = int(zs[0])
+	var bottom = int(zs[-1])
+	_midmap_host = top
+	var parent = -1
+	if not _zones[top]["cloud"] and _zones[top]["rect"] != _zones[bottom]["rect"]:
+		parent = bottom
+	show_midmap_zone(top, parent)
+
+func show_midmap_zone(zone: int, parent: int = -1, world: int = -1, title: String = "") -> void:
+	var d = dlg(MIDMAP)
+	if world < 0:
+		world = map_world_id
+	var zones: Dictionary = _zones if world == map_world_id else _other_zones.get(world, {})
+	if d == null or not zones.has(zone):
+		return
+	midmap_world = false
+	midmap_world_id = world
+	midmap_zone = zone
+	midmap_region = -1
+	_midmap_parent = parent
+	d.set_image("Img_MidMap", aui.texture(str(zones[zone]["image"])))
+	d.set_text("Title", title if title != "" else map_title)
+	d.enable_item("Btn_ReturnUp", true) # vom obersten Gebiet zur Weltkarte (B31d)
+	d.enable_item("Btn_Return", world != map_world_id or zone != _midmap_host)
+	if _midmap_view != null:
+		_midmap_view.region = PackedVector2Array()
+	_midmap_monster_first = 0
+	_midmap_lists()
+	_update_midmap()
+
+func _on_midmap_command(cmd: String) -> void:
+	match cmd:
+		"Btn_Close", "IDCANCEL":
+			close_midmap()
+		"Btn_Return":
+			_midmap_home()
+		"Btn_ReturnUp":
+			if midmap_world:
+				pass
+			elif _midmap_parent >= 0:
+				show_midmap_zone(_midmap_parent, -1, midmap_world_id)
+			else:
+				show_midmap_world()
+		"Rdo_Map1", "Rdo_Map2": # NPC-Liste / NPC-Symbolliste (CDlgMidMap::OnCommand_Rdo_Map1 / 2)
+			_midmap_icon_npc = cmd == "Rdo_Map2"
+			_midmap_lists()
+
+# Gebiete der gezeigten Welt (eigene oder über die Weltkarte geöffnete)
+func _shown_zones() -> Dictionary:
+	return _zones if midmap_world_id == map_world_id else _other_zones.get(midmap_world_id, {})
+
+func midmap_own_world() -> bool:
+	return midmap_world_id == map_world_id
+
+# Welt (x, z) -> Pixel auf dem Kartenbild (rectMap des gezeigten Gebiets über das ganze Bild) und zurück
+func world_to_midmap(xz: Vector2) -> Vector2:
+	var r: Rect2 = _shown_zones().get(midmap_zone, {}).get("rect", Rect2())
+	if r.size.x == 0.0 or r.size.y == 0.0 or _midmap_view == null:
+		return Vector2(-1, -1)
+	return Vector2((xz.x - r.position.x) / r.size.x * _midmap_view.size.x, (xz.y - r.position.y) / r.size.y * _midmap_view.size.y)
+
+func midmap_to_world(px: Vector2) -> Vector2:
+	var r: Rect2 = _shown_zones().get(midmap_zone, {}).get("rect", Rect2())
+	if _midmap_view == null or _midmap_view.size.x <= 0.0:
+		return Vector2.ZERO
+	return Vector2(r.position.x + px.x / _midmap_view.size.x * r.size.x, r.position.y + px.y / _midmap_view.size.y * r.size.y)
+
+func _midmap_hover(px: Vector2) -> void:
+	if midmap_world:
+		var i = midmap_region_at(px) if px.x >= 0.0 else -1
+		if i != midmap_region:
+			midmap_region = i
+			var d = dlg(MIDMAP)
+			if d != null:
+				d.set_text("Lab_Coordinate", str(world_regions[i]["label"]) if i >= 0 else "")
+			_midmap_view.region = midmap_region_poly(i)
+			_midmap_view.queue_redraw()
+		return
+	midmap_hover = midmap_to_world(px) if px.x >= 0.0 else Vector2(INF, INF)
+	_update_midmap_coord()
+
+# Klick: Weltkarte -> Karte des Gebiets; eigene Welt -> Autoroute (world_screen plant über Teleporter, B31e); andere Welt ->
+# Reise dorthin (Höhe unbekannt: NAN, die Route nimmt dort den untersten begehbaren Boden)
+func _midmap_click(px: Vector2) -> void:
+	if midmap_world:
+		var i = midmap_region_at(px)
+		if i >= 0:
+			show_midmap_region(i)
+		return
+	var at = midmap_to_world(px)
+	if midmap_own_world():
+		map_route_requested.emit(at)
+	else:
+		close_midmap()
+		travel_requested.emit(str(instance_paths.get(midmap_world_id, "")), Vector3(at.x, NAN, at.y), texts()["map_point"])
+
+# Weltkarte in der Gebietskarte (B31e, wie CDlgMidMap im Weltmodus): die Weltkarte ohne Zerstörung (die Teleportsteine
+# zeigt nur noch das Fenster am Teleport-NPC); Maus über einem Gebiet -> weißer Umriss und Name, Klick -> Karte des Gebiets;
+# "Aktuell" zurück zum eigenen Gebiet
+func show_midmap_world() -> void:
+	var d = dlg(MIDMAP)
+	if d == null or _midmap_view == null:
+		return
+	midmap_world = true
+	midmap_region = -1
+	d.set_image("Img_MidMap", _midmap_world_tex())
+	d.set_text("Title", map_title)
+	d.enable_item("Btn_ReturnUp", false)
+	d.enable_item("Btn_Return", true)
+	d.set_text("Lab_Coordinate", "")
+	_midmap_view.region = PackedVector2Array()
+	_midmap_monster_first = 0
+	_midmap_lists()
+	_update_midmap()
+
+# Gebiet i der Weltkarte zeigen (CDlgMidMap::OnEventLButtonUp_MidMap im Weltmodus)
+func show_midmap_region(i: int) -> void:
+	if i < 0 or i >= world_regions.size():
+		return
+	var r: Dictionary = world_regions[i]
+	show_midmap_zone(int(r["zone"]), -1, int(r["world"]), str(r["label"]) if int(r["world"]) != map_world_id else "")
+
+# Faktor Pixel der Weltkarte (worldmap.dds) -> Pixel der Ansicht
+func _midmap_world_scale() -> Vector2:
+	var img = dlg(MIDMAP).item("Img_MidMap") as TextureRect if dlg(MIDMAP) != null else null
+	var tex: Texture2D = img.texture if img != null else null
+	if tex == null or _midmap_view == null or tex.get_width() <= 0:
+		return Vector2.ZERO
+	return _midmap_view.size / tex.get_size()
+
+# Gebiet der Weltkarte unter dem Punkt der Ansicht, -1 ohne
+func midmap_region_at(px: Vector2) -> int:
+	var k = _midmap_world_scale()
+	if k.x <= 0.0:
+		return -1
+	var at = px / k
+	for i in world_regions.size():
+		if Geometry2D.is_point_in_polygon(at, world_regions[i]["poly"]):
+			return i
+	return -1
+
+# Umriss des Gebiets i in Pixeln der Ansicht ([] ohne)
+func midmap_region_poly(i: int) -> PackedVector2Array:
+	var out = PackedVector2Array()
+	var k = _midmap_world_scale()
+	if i < 0 or i >= world_regions.size() or k.x <= 0.0:
+		return out
+	for v in world_regions[i]["poly"]:
+		out.append(v * k)
+	return out
+
+func _update_midmap_coord() -> void:
+	var d = dlg(MIDMAP)
+	if d == null:
+		return
+	if midmap_hover.x == INF and not midmap_own_world():
+		d.set_text("Lab_Coordinate", "")
+		return
+	var c = midmap_hover if midmap_hover.x != INF else Vector2(_radar_pos.x, _radar_pos.z)
+	d.set_text("Lab_Coordinate", "%d, %d" % [roundi(c.x), roundi(c.y)])
+
+func _midmap_tex(file: String) -> Texture2D:
+	if file == "":
+		return null
+	if not _mark_tex.has(file):
+		_mark_tex[file] = aui.texture(file)
+	return _mark_tex[file]
+
+# Jedes Bild bei offener Karte (update_minimap): Marken und Pfeil
+func _update_midmap() -> void:
+	if _midmap_view == null or not midmap_open():
+		return
+	if midmap_world:
+		_midmap_view.marks = []
+		_midmap_view.arrow_at = Vector2(-1, -1)
+		_midmap_view.queue_redraw()
+		return
+	var own = midmap_own_world()
+	var z: Dictionary = _shown_zones().get(midmap_zone, {})
+	var marks = []
+	for m in z.get("marks", []):
+		if midmap_mark_shown(m):
+			marks.append([world_to_midmap(m["pos"]), _midmap_tex(m["image"])])
+	for mon in _midmap_monsters():
+		if _midmap_monster_shown.has(int(mon["tid"])):
+			for p in mon["positions"]:
+				marks.append([world_to_midmap(Vector2(p.x, p.z)), _mark_tex.get("monster")])
+	if route_target != null and own:
+		marks.append([world_to_midmap(Vector2(route_target.x, route_target.z)), _mark_tex.get("route")])
+	var area = Rect2(Vector2.ZERO, _midmap_view.size)
+	_midmap_view.marks = marks.filter(func(m): return area.has_point(m[0]))
+	var at = world_to_midmap(Vector2(_radar_pos.x, _radar_pos.z)) if own else Vector2(-1, -1)
+	_midmap_view.arrow_at = at if area.has_point(at) else Vector2(-1, -1)
+	_midmap_view.arrow_rot = _radar_dir # Bild wie im Original: Blick +Z nach oben, +X nach rechts
+	_midmap_view.queue_redraw()
+	_update_midmap_coord()
+
+# Markierung auf der Karte? Ihre Art angehakt (nach Funktion) und sie selbst nicht abgehakt (nach Name)
+func midmap_mark_shown(m: Dictionary) -> bool:
+	return (int(m["type"]) & _midmap_types_on) != 0 and not _midmap_hidden.has(m["desc"])
+
+# NPC- und Monster-Liste des gezeigten Gebiets (CDlgMidMap::UpdateNpcList, vereinfacht: ohne Seiten und Suche)
+# Monster-Liste der Gebietskarte: nur die Spawns der eigenen Map (andere Welten kennt der Client nicht)
+func _midmap_monsters() -> Array:
+	return map_monsters if midmap_own_world() and not midmap_world else []
+
+func _midmap_lists() -> void:
+	var z: Dictionary = {} if midmap_world else _shown_zones().get(midmap_zone, {}) # Weltkarte: leere Listen
+	_midmap_npc_rows = z.get("marks", []).filter(func(m): return int(m["type"]) != 0)
+	var names = _midmap_sub_item("Sub_Npc_Name", "List_Region")
+	if names is ItemList:
+		names.visible = not _midmap_icon_npc
+		names.clear()
+		for m in _midmap_npc_rows:
+			names.add_item(str(m["desc"]))
+	var combo = _midmap_sub_item("Sub_Npc_Name", "Combo_Npc")
+	if combo is OptionButton:
+		combo.visible = _midmap_icon_npc
+		combo.select(_midmap_npc_mode)
+	var by_type = _midmap_icon_npc and _midmap_npc_mode == 1
+	for i in MIDMAP_NPC_LINES:
+		var text = ""
+		var on = false
+		var has = false
+		if by_type and i < _npc_mark_types.size():
+			has = true
+			text = str(_npc_mark_types[i][1])
+			on = (int(_npc_mark_types[i][0]) & _midmap_types_on) != 0
+		elif not by_type and i < _midmap_npc_rows.size():
+			has = true
+			text = str(_midmap_npc_rows[i]["desc"])
+			on = not _midmap_hidden.has(_midmap_npc_rows[i]["desc"])
+		var line = _midmap_sub_item("Sub_Npc_Name", "Txt_Line%d_2" % (i + 1))
+		if line is Label:
+			line.text = text
+			line.visible = _midmap_icon_npc
+		var chk = _midmap_sub_item("Sub_Npc_Name", "Chk_%d" % (i + 1))
+		if chk is BaseButton:
+			chk.visible = _midmap_icon_npc and has
+			chk.set_pressed_no_signal(on)
+	var mons = _midmap_monsters()
+	var scr = _midmap_sub_item("Sub_Monster", "Scr_Dutch")
+	if scr is Range:
+		scr.max_value = maxi(0, mons.size() - MIDMAP_MONSTER_LINES)
+		scr.set_value_no_signal(_midmap_monster_first)
+	for i in MIDMAP_MONSTER_LINES:
+		var k = _midmap_monster_first + i
+		var mon = mons[k] if k < mons.size() else null
+		var lv = _midmap_sub_item("Sub_Monster", "Txt_Line%d_1" % (i + 1))
+		var nm = _midmap_sub_item("Sub_Monster", "Txt_Line%d_2" % (i + 1))
+		if lv is Label:
+			lv.text = (texts()["skill_level"] % int(mon["level"])) if mon != null else ""
+		if nm is Label:
+			nm.text = str(mon["name"]) if mon != null else ""
+		var chk = _midmap_sub_item("Sub_Monster", "Chk_%d" % (i + 1))
+		if chk is BaseButton:
+			chk.visible = mon != null
+			chk.set_pressed_no_signal(mon != null and _midmap_monster_shown.has(int(mon["tid"])))
+
+func _on_midmap_npc_mode(index: int) -> void:
+	_midmap_npc_mode = index
+	_midmap_lists()
+
+func _on_midmap_check(on: bool, kind: String, i: int) -> void:
+	if kind == "npc" and _midmap_npc_mode == 1:
+		if i < _npc_mark_types.size():
+			var bit = int(_npc_mark_types[i][0])
+			_midmap_types_on = (_midmap_types_on | bit) if on else (_midmap_types_on & ~bit)
+	elif kind == "npc" and i < _midmap_npc_rows.size():
+		if on:
+			_midmap_hidden.erase(_midmap_npc_rows[i]["desc"])
+		else:
+			_midmap_hidden[_midmap_npc_rows[i]["desc"]] = true
+	elif kind == "monster" and _midmap_monster_first + i < _midmap_monsters().size():
+		var tid = int(map_monsters[_midmap_monster_first + i]["tid"])
+		if on:
+			_midmap_monster_shown[tid] = true
+		else:
+			_midmap_monster_shown.erase(tid)
+	_update_midmap()
+
+# Doppelklick auf eine Zeile: hinlaufen (NPC-Markierung bzw. nächster Spawn-Ort des Monsters)
+func _on_midmap_line(event: InputEvent, kind: String, i: int) -> void:
+	var mb = event as InputEventMouseButton
+	if mb == null or not mb.pressed or not mb.double_click or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	midmap_route_line(kind, i)
+
+func midmap_route_line(kind: String, i: int) -> void:
+	if kind == "npc" and _midmap_icon_npc and _midmap_npc_mode == 1:
+		return # Zeilen sind Arten
+	if kind == "npc" and i < _midmap_npc_rows.size():
+		var m: Dictionary = _midmap_npc_rows[i]
+		if midmap_own_world():
+			pos_route_requested.emit(Vector3(m["pos"].x, _radar_pos.y, m["pos"].y), 0, str(m["desc"]))
+		else:
+			close_midmap()
+			travel_requested.emit(str(instance_paths.get(midmap_world_id, "")), Vector3(m["pos"].x, NAN, m["pos"].y), str(m["desc"]))
+	elif kind == "monster" and _midmap_monster_first + i < _midmap_monsters().size():
+		var mon: Dictionary = map_monsters[_midmap_monster_first + i]
+		var best = null
+		for p in mon["positions"]:
+			if best == null or (p as Vector3).distance_squared_to(_radar_pos) < (best as Vector3).distance_squared_to(_radar_pos):
+				best = p
+		if best != null:
+			pos_route_requested.emit(best, 0, str(mon["name"]))
+
+func _on_midmap_monster_wheel(event: InputEvent) -> void:
+	var mb = event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_scroll_midmap_monsters(_midmap_monster_first + (-1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1))
+
+func _scroll_midmap_monsters(first: int) -> void:
+	_midmap_monster_first = clampi(first, 0, maxi(0, _midmap_monsters().size() - MIDMAP_MONSTER_LINES))
+	_midmap_lists()
+
+
+# ====================================================
+# TELEPORTSTEIN (Win_Map_Transfer, <Skin>map_transfer.xml; Bug-Fahrplan B31b)
+# ====================================================
+# Nach CDlgMapTransfer: Kartenbild mit dem eigenen Teleporter und seinen Zielen (Marke nach Ortsart, grau = Stufe oder Geld
+# reichen nicht). Btn_1 "Kristalltransport" = Weltkarte (worldmap_t.dds, Ziele an screen_x / screen_y = Pixel des Bildes);
+# "Hineinzoomen" / "Herauszoomen" wechseln Weltkarte -> größtes -> genauestes Gebiet am eigenen Teleporter (Ziele dieser Map
+# an ihrem Ort). Maus über einer Marke -> Ort, benötigte Stufe, Kosten (rot, wenn es nicht reicht); Klick -> Vorprüfung wie
+# im Original (Stufe, Geld, Karawanenhandel), dann transmit_requested und zu. Abweichung: liegt der eigene Teleporter nicht
+# auf der Weltkarte (screen 0 / 0, z.B. die Startgebiete in s9), öffnet das Fenster mit dem eigenen Gebiet.
+# Maus über einer Marke (B31e, CDlgMapTransfer::RenderHintEffect): Punktlinie (dotline.tga, alle 6 Pixel) zum eigenen
+# Teleporter; auf der Weltkarte dazu Punktlinien (AutoMove.tga) zu den Zielen dieses Ziels, die der eigene Teleporter nicht hat,
+# und deren Marken halb durchsichtig (Teleport-Netz des Servers, transmit_services). Die benötigte Stufe kommt vom Server
+# (npc_templates.json: je Gebiet nach den Monstern, Startgebiete 1).
+# Noch nicht: Unterstadt-Ziele (is_undercity, eigene Knöpfe Btn_2 ...; die Daten haben keine), Kreis-Effekt der Marken,
+# Kartennebel.
+func _setup_transfer() -> void:
+	var d = dlg(TRANSFER)
+	if d == null:
+		return
+	var img = d.item("Img_Map")
+	if img is TextureRect:
+		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		img.stretch_mode = TextureRect.STRETCH_SCALE
+		img.mouse_filter = Control.MOUSE_FILTER_PASS
+		_transfer_view = TransferView.new()
+		_transfer_view.name = "Ziele"
+		_transfer_view.hud = self
+		_transfer_view.size = img.size
+		_transfer_view.mouse_filter = Control.MOUSE_FILTER_STOP
+		_transfer_view.host_tex = aui.texture(TRANSFER_HOST)
+		_transfer_view.dot_self = aui.texture(TRANSFER_DOT_SELF)
+		_transfer_view.dot = aui.texture(TRANSFER_DOT)
+		img.add_child(_transfer_view)
+	for k in ["Txt_Place", "Txt_Lv", "Txt_Money"]:
+		var c = d.item(k)
+		if c is Label:
+			c.autowrap_mode = TextServer.AUTOWRAP_OFF
+		_transfer_colors[k] = c.self_modulate if c != null else Color.WHITE
+	for i in range(2, TRANSFER_BUTTONS + 1):
+		d.show_item("Btn_%d" % i, false)
+	_transfer_info(-1)
+
+func transfer_open() -> bool:
+	return dialogs.has(TRANSFER) and dialogs[TRANSFER].visible
+
+# Teleportfenster für den Dienst data (world_screen.gd _transfer_data); das NPC-Fenster geht zu
+func open_transfer(data: Dictionary) -> void:
+	var d = dlg(TRANSFER)
+	if d == null or _transfer_view == null or data.is_empty():
+		add_system(texts()["not_yet"])
+		return
+	close_npc()
+	_transfer = data
+	var me: Dictionary = data["self"]
+	var zs = zones_at(me["pos"].x, me["pos"].z) if not _zones.is_empty() else []
+	_transfer_top = int(zs[0]) if not zs.is_empty() else -1
+	_transfer_bottom = int(zs[-1]) if not zs.is_empty() else -1
+	d.set_text("Btn_1", _transfer_text("MAP_TRANSFER_CRYSTAL")) # erst hier: die Texte (item_data desc) laden im Hintergrund
+	d.show_item("Btn_1", data["targets"].any(func(t): return not t["uc"]))
+	aui.show_dialog(d)
+	var chain = _transfer_chain()
+	show_transfer_zone(chain[1] if me["screen"] == Vector2.ZERO and chain.size() > 1 else -1)
+
+func close_transfer() -> void:
+	if dialogs.has(TRANSFER):
+		aui.hide_dialog(dialogs[TRANSFER])
+	_transfer = {}
+	transfer_hover = -1
+
+# Zoomstufen am eigenen Teleporter: Weltkarte (-1), größtes Gebiet, genauestes (gleich große nur einmal)
+func _transfer_chain() -> Array:
+	var out = [-1]
+	for z in [_transfer_bottom, _transfer_top]:
+		if _zones.has(z) and not z in out and (out.size() == 1 or _zones[z]["rect"] != _zones[out[-1]]["rect"]):
+			out.append(z)
+	return out
+
+# Bild zeigen: -1 Weltkarte, sonst Gebiet der eigenen Map
+func show_transfer_zone(zone: int) -> void:
+	var d = dlg(TRANSFER)
+	if d == null:
+		return
+	transfer_zone = zone if _zones.has(zone) else -1
+	d.set_image("Img_Map", _transfer_world_tex() if transfer_zone < 0 else aui.texture(str(_zones[transfer_zone]["image"])))
+	var chain = _transfer_chain()
+	var at = chain.find(transfer_zone)
+	d.enable_item("Btn_Return", at >= 0 and at < chain.size() - 1)
+	d.enable_item("Btn_ReturnUp", at > 0)
+	transfer_hover = -1
+	update_transfer()
+	_transfer_info(-1)
+
+# Name einer Map (Ordner, z.B. "s4") für Meldungen, sonst der Ordner
+func map_display_name(m: String) -> String:
+	return str(instance_names.get(m.to_lower(), m))
+
+func _transfer_world_tex() -> Texture2D:
+	return _world_tex(TRANSFER_WORLD_RESTORED % language, TRANSFER_WORLD)
+
+func _midmap_world_tex() -> Texture2D:
+	return _world_tex(MIDMAP_WORLD_RESTORED % language, MIDMAP_WORLD)
+
+func _world_tex(restored: String, original: String) -> Texture2D:
+	if ResourceLoader.exists(restored):
+		var tex = load(restored) as Texture2D
+		if tex != null:
+			return tex
+	return aui.texture(original)
+
+func _on_transfer_command(cmd: String) -> void:
+	var chain = _transfer_chain()
+	var at = chain.find(transfer_zone)
+	match cmd:
+		"Btn_Close", "IDCANCEL":
+			close_transfer()
+		"Btn_1":
+			show_transfer_zone(-1)
+		"Btn_Return": # Hineinzoomen
+			if at >= 0 and at < chain.size() - 1:
+				show_transfer_zone(chain[at + 1])
+		"Btn_ReturnUp": # Herauszoomen
+			if at > 0:
+				show_transfer_zone(chain[at - 1])
+
+# Marken des gezeigten Bildes (beim Umschalten und wenn sich Stufe oder Geld ändern)
+func update_transfer() -> void:
+	if _transfer_view == null or _transfer.is_empty():
+		return
+	var v = _transfer_view
+	var me: Dictionary = _transfer["self"]
+	var marks = []
+	var host = Vector2(-1, -1)
+	if transfer_zone < 0:
+		var tex = (dlg(TRANSFER).item("Img_Map") as TextureRect).texture
+		var k = v.size / tex.get_size() if tex != null else Vector2.ZERO
+		if me["screen"] != Vector2.ZERO:
+			host = me["screen"] * k
+		var own = {int(me["id"]): true}
+		for t in _transfer["targets"]:
+			own[int(t["id"])] = true
+		for t in _transfer["targets"]:
+			if not t["uc"] and t["screen"] != Vector2.ZERO:
+				var m = _transfer_mark(t, t["screen"] * k)
+				m["hints"] = _transfer_hints(int(t["id"]), own, k)
+				marks.append(m)
+	else:
+		var r: Rect2 = _zones[transfer_zone]["rect"]
+		host = _transfer_px(me["pos"], r)
+		for t in _transfer["targets"]:
+			if t["here"] and not t["uc"]:
+				marks.append(_transfer_mark(t, _transfer_px(t["pos"], r)))
+	var area = Rect2(Vector2.ZERO, v.size)
+	v.host_at = host if area.has_point(host) else Vector2(-1, -1)
+	v.marks = marks.filter(func(m): return area.has_point(m["at"]))
+	v.hover = transfer_hover if transfer_hover < v.marks.size() else -1
+	v.queue_redraw()
+
+# Ziele des Ziels id, die der eigene Teleporter nicht selbst hat (CDlgMapTransfer::BuildHintTarget, nur auf der Weltkarte):
+# [{at, tex}] aus dem Teleport-Netz des Servers (transmit_services, setzt world_screen.gd)
+func _transfer_hints(id: int, own: Dictionary, k: Vector2) -> Array:
+	var out = []
+	var d: Dictionary = transmit_services.get(id, {})
+	for t in d.get("targets", []):
+		var e: Dictionary = transmit_services.get(int(t), {})
+		var sc: Array = e.get("screen", [0, 0])
+		if own.has(int(t)) or e.is_empty() or int(e.get("uc", 0)) != 0 or (int(sc[0]) == 0 and int(sc[1]) == 0):
+			continue
+		out.append({"at": Vector2(float(sc[0]), float(sc[1])) * k,
+			"tex": _midmap_tex(TRANSFER_MARKS[clampi(int(e.get("loc", 0)), 0, TRANSFER_MARKS.size() - 1)])})
+	return out
+
+# Weltort -> Pixel auf dem Gebietsbild (rectMap über das ganze Bild, wie world_to_midmap)
+func _transfer_px(p: Vector3, r: Rect2) -> Vector2:
+	if r.size.x == 0.0 or r.size.y == 0.0:
+		return Vector2(-1, -1)
+	return Vector2((p.x - r.position.x) / r.size.x * _transfer_view.size.x, (p.z - r.position.y) / r.size.y * _transfer_view.size.y)
+
+func _transfer_mark(t: Dictionary, at: Vector2) -> Dictionary:
+	return {"at": at, "tex": _midmap_tex(TRANSFER_MARKS[clampi(int(t["loc"]), 0, TRANSFER_MARKS.size() - 1)]),
+		"grey": not transfer_can(t), "id": int(t["id"]), "t": t}
+
+# Kann die Figur dorthin (Stufe und Geld; CDlgMapTransfer::IsCanTransferTo)
+func transfer_can(t: Dictionary) -> bool:
+	return int(stats.get("level", 1)) >= int(t["level"]) and _money_total() >= int(t["fee"])
+
+func _money_total() -> int:
+	return int(stats.get("money", 0)) + int(stats.get("bind_money", 0))
+
+# Text aus STRING_TABLE (MAP_TRANSFER_* / NPC_TRANSMIT_ERR_*), "#C" (Mitte des Bildschirms) entfernt
+func _transfer_text(key: String) -> String:
+	var t = game_text(key).trim_prefix("#C").strip_edges()
+	return t if t != "" else key
+
+func _transfer_hover(i: int) -> void:
+	if i != transfer_hover:
+		transfer_hover = i
+		_transfer_info(i)
+		if _transfer_view != null:
+			_transfer_view.hover = i
+			_transfer_view.queue_redraw()
+
+# Ortsinfo unten (UpdateNotifyInfo): Name, benötigte Stufe, Kosten; ohne Marke unter der Maus ausgeblendet
+func _transfer_info(i: int) -> void:
+	var d = dlg(TRANSFER)
+	if d == null:
+		return
+	var on = _transfer_view != null and i >= 0 and i < _transfer_view.marks.size()
+	for k in ["Img_Map_Back", "Txt_Place", "Txt_Lv", "Txt_Money"]:
+		d.show_item(k, on)
+	if not on:
+		return
+	var t: Dictionary = _transfer_view.marks[i]["t"]
+	d.set_text("Txt_Place", str(t["name"]))
+	d.set_text("Txt_Lv", _transfer_text("MAP_TRANSFER_REQ_LEVEL").replace("%d", str(int(t["level"]))))
+	d.set_color("Txt_Lv", TRANSFER_RED if int(stats.get("level", 1)) < int(t["level"]) else _transfer_colors.get("Txt_Lv", Color.WHITE))
+	d.set_text("Txt_Money", _transfer_text("MAP_TRANSFER_REQ_MONEY").replace("%s", money_text(int(t["fee"]))))
+	d.set_color("Txt_Money", TRANSFER_RED if _money_total() < int(t["fee"]) else _transfer_colors.get("Txt_Money", Color.WHITE))
+
+# Klick auf eine Marke: Vorprüfung wie CDlgMapTransfer::OnEventLButtonUp, dann anfragen und schließen
+func _transfer_click(i: int) -> void:
+	if _transfer_view == null or i < 0 or i >= _transfer_view.marks.size():
+		return
+	var t: Dictionary = _transfer_view.marks[i]["t"]
+	var err = ""
+	if int(stats.get("level", 1)) < int(t["level"]):
+		err = "NPC_TRANSMIT_ERR_LEVEL"
+	elif _money_total() < int(t["fee"]):
+		err = "NPC_TRANSMIT_ERR_MONEY"
+	elif int(_transfer["self"].get("trade", 0)) == TRADE_ONLY:
+		err = "NPC_TRANSMIT_ERR_NOTINTRADE"
+	if err != "":
+		add_system(_transfer_text(err))
+		return
+	if t.get("missing", false): # Ziel-Map in diesem Client nicht umgewandelt (B31c): Fenster bleibt offen
+		add_system(texts()["map_not_here"] % str(t["name"]))
+		return
+	close_transfer()
+	transmit_requested.emit(int(t["id"]))
