@@ -10,6 +10,9 @@ extends RefCounted
 # Bauzeit weiß (welche CtrlMethods / Affectors, KeyPoint-Zeiten), steht in info
 # (create_id_120.gd, cpu_info()).
 # Zeiten wie im Shader: Element-Zeit in ms, Partikel-Alter und Emitter-Zeit in Sekunden.
+# Schnell genug für hunderte Partikel je Bild (B24, Finsterer Schutz: 358 Dummies): feste Werte und die
+# Werte der Affectors liest _init einmal (_k, _affs, Stufen-Tabellen); was nur von der Emission abhängt
+# (Emitter bei der Emission, Startort, Richtung, Zufallsgröße, Startfarbe), merkt sich _spawn je Emission.
 # ====================================================
 
 const KP = preload("gfx_keypoint_eval.gd")
@@ -17,12 +20,17 @@ const M32 = 0xFFFFFFFF
 const AXIS_X = Vector3(1.0, 0.0, 0.0)
 const AXIS_Y = Vector3(0.0, 1.0, 0.0)
 const AXIS_Z = Vector3(0.0, 0.0, 1.0)
+const POS_AFFECTORS = ["100", "102", "103", "104", "110"] # Affectors, die den Ort ändern (eval pos_only)
 
 var info: Dictionary
 var _mat: ShaderMaterial
 var _u = {} # deklarierte Uniforms -> Wert (beim Erstellen gelesen)
 var _seed = 0
 var _fixed_state = null # emitter_state ohne CtrlMethods: zu jeder Zeit gleich
+var _k = {} # feste Werte für eval / particles (aus _u)
+var _affs = [] # Affectors mit ihren Werten (wie info["affectors"])
+var _stages = {} # Stufen-Tabellen von _stage je Präfix + Größe
+var _spawns = {} # e_idx -> [t_emit, Startwerte] (_spawn)
 
 
 func _init(mat: ShaderMaterial, p_info: Dictionary) -> void:
@@ -41,8 +49,64 @@ func _init(mat: ShaderMaterial, p_info: Dictionary) -> void:
 			v = defaults.get(n)
 		_u[n] = v
 	_seed = int(_val("Random_Seed", 0))
+	_prepare()
 	if info.get("ctrls", []).is_empty() and info.get("orbits", []).is_empty():
 		_fixed_state = emitter_state(0.0)
+
+# Feste Werte und Affector-Werte einmal lesen (dieselben Zugriffe und Ersatzwerte wie zuvor in eval)
+func _prepare() -> void:
+	var axis_p: String = info.get("axis_prefix", "")
+	_k = {
+		"is_bind": _b("IsBind", true), "scale_no_off": _b("ScaleNoOff", false),
+		"par_ini": _q(_v4("ParIniDir_Quat", Vector4(0.0, 0.0, 0.0, 1.0))),
+		"scale_min": _f("ScaleMin", 1.0), "scale_max": _f("ScaleMax", 1.0),
+		"rot_min": _f("RotMin", 0.0), "rot_max": _f("RotMax", 0.0),
+		"col_min": _v4("ColorMin", Vector4.ONE), "col_max": _v4("ColorMax", Vector4.ONE),
+		"hsv": info.get("hsv", false) and _b("IsUseHSVInterp", false),
+		"speed": _f("Speed", 0.0), "par_acc": _f("ParAcc", 0.0),
+		"acc_dir": _v3("AccDir", Vector3(0.0, 0.0, -1.0)), "acc": _f("Acc", 0.0),
+		"axis": axis_p != "", "axis_pos": _v3(axis_p + "Pos", Vector3.ZERO) if axis_p != "" else Vector3.ZERO,
+		"is_drag": _b("IsDrag", false), "drag_ttl": maxf(0.0001, _f("TTL", 1.0)), "drag_pow": _f("DragPow", 1.0),
+		"facing": _b("Facing", false),
+	}
+	_affs = []
+	for a in info.get("affectors", []):
+		var p: String = a["p"]
+		var ct = str(a["t"])
+		var c = {"t": ct, "start": _f(p + "StartTime", 0.0), "end": _f(p + "EndTime", -1.0),
+			"vel": _f(p + "Vel", 0.0), "acc": _f(p + "Acc", 0.0)}
+		match ct:
+			"100":
+				c["dir"] = _v3(p + "Dir", Vector3.ZERO)
+			"102", "103":
+				c["pos"] = _v3(p + "Pos", Vector3.ZERO)
+				c["axis"] = _v3(p + "Axis", AXIS_Y)
+			"104":
+				c["pos"] = _v3(p + "Pos", Vector3.ZERO)
+			"105":
+				c["cd"] = _argb(_v4(p + "ColorDelta", Vector4.ZERO))
+			"106":
+				var key = p + ("ScaleChage" if _has(p + "ScaleChage") else "ScaleChange")
+				c["sc"] = _v3(key, Vector3.ZERO) if _has(key) else null
+			"107":
+				c["wave"] = maxf(1.0, _f(p + "WaveLen", 1.0))
+				c["oct"] = int(_val(p + "OctaveNum", 1))
+				c["pers"] = _f(p + "Persistence", 0.5)
+				c["amp"] = _f(p + "Amplitude", 0.0)
+				c["base_col"] = _v4(p + "BaseColor", Vector4.ONE)
+			"108":
+				c["tab"] = _stage_tab(p, "Color")
+				c["alpha_only"] = _has(p + "AlphaOnly") and _b(p + "AlphaOnly", false)
+			"109":
+				c["wave"] = maxf(0.001, _f(p + "WaveLen", 1.0))
+				c["oct"] = int(_val(p + "OctaveNum", 1))
+				c["pers"] = _f(p + "Persistence", 0.5)
+				c["amp"] = _f(p + "Amplitude", 0.0)
+			"110":
+				c["arr"] = _val(p + "Type_110_Pos_Array", null)
+			"111":
+				c["tab"] = _stage_tab(p, "Scale")
+		_affs.append(c)
 
 # GLSL-Wert aus dem Shader-Code: true / false, Zahl, vecN(...)
 static func _parse_glsl(s: String):
@@ -126,6 +190,9 @@ func particles(active_time: float) -> Array:
 		emitted = minf(emitted, float(quota))
 	var e_last = emitted - 1.0
 	var en = emitter_state(t_now) # Emitter jetzt: für alle Partikel gleich
+	var facing: bool = _k["facing"]
+	if _spawns.size() > pool * 4 + 64:
+		_spawns.clear()
 	for slot in pool:
 		if e_last < slot:
 			continue
@@ -138,9 +205,9 @@ func particles(active_time: float) -> Array:
 		p["e_idx"] = e_idx
 		p["age"] = age
 		# Für Facing: Flugrichtung aus der Position kurz davor (wie im Shader)
-		if _b("Facing", false):
+		if facing:
 			var age_prev = maxf(0.0, age - 0.02)
-			var o = eval(e_idx, age_prev, t_emit, t_emit + age_prev)
+			var o = eval(e_idx, age_prev, t_emit, t_emit + age_prev, null, true)
 			var md: Vector3 = p["pos"] - o["pos"]
 			p["move_dir"] = md if md.length() > 0.000001 else p["move"]
 		out[slot] = p
@@ -300,6 +367,13 @@ static func _argb(v: Vector4) -> Vector4:
 
 # Mehrstufige Übergänge (CtrlType 108 Farbe / 111 Scale) -> [stage_cnt, Wert] oder null
 func _stage(p: String, base: String, t_ms: float):
+	var key = p + base
+	if not _stages.has(key):
+		_stages[key] = _stage_tab(p, base)
+	return _stage_at(_stages[key], t_ms)
+
+# Werte, Zeiten und Stufenzahl einer Stufen-Steuerung (108 / 111); null ohne Werte
+func _stage_tab(p: String, base: String):
 	var vals = []
 	for k in range(1, 7):
 		var n = p + (base if k == 1 else base + "_" + str(k))
@@ -314,8 +388,17 @@ func _stage(p: String, base: String, t_ms: float):
 		if not _has(n):
 			break
 		times.append(_f(n, 0.0))
-	var stages = mini(vals.size() - 1, times.size())
 	var stage_cnt = int(_val(p + "Count", 0)) if _has(p + "Count") else 0
+	return [vals, times, stage_cnt]
+
+# -> [Stufenzahl, Wert zur Zeit t_ms] oder null
+static func _stage_at(tab, t_ms: float):
+	if tab == null:
+		return null
+	var vals: Array = tab[0]
+	var times: Array = tab[1]
+	var stage_cnt: int = tab[2]
+	var stages = mini(vals.size() - 1, times.size())
 	var out = vals[0]
 	var stage_t = 0.0
 	var done = false
@@ -345,32 +428,142 @@ static func _mix(a, b, f: float):
 # ====================================================
 # -> {pos, move, rot (Ausrichtung samt Rad_2D und Bind), size, col (Vector4), k_scale, k_alpha}
 # Lage im Raum des Partikel-Nodes (wie w_pos im Shader).
-func eval(e_idx: float, age: float, t_emit: float, t_now: float, en = null) -> Dictionary:
-	var ee = emitter_state(t_emit)
+# pos_only: nur "pos" (Flugrichtung bei Facing) - ohne Farbe, Größe und Drehung
+func eval(e_idx: float, age: float, t_emit: float, t_now: float, en = null, pos_only: bool = false) -> Dictionary:
+	var sp = _spawn(e_idx, t_emit)
 	if en == null:
 		en = emitter_state(t_now)
-	var is_bind = _b("IsBind", true)
-	var scale_no_off = _b("ScaleNoOff", false)
+	var is_bind: bool = _k["is_bind"]
+	var scale_no_off: bool = _k["scale_no_off"]
+	var ee_rot: Quaternion = sp["ee_rot"]
+	var ee_world: Vector3 = sp["ee_world"]
+	var p_rel: Vector3 = sp["p_rel"]
+	var move_dir: Vector3 = sp["move_dir"]
+	var p_rot: Quaternion = sp["p_rot"]
+	var p_size: float = sp["size"]
+	var p_rad: float = sp["rad"]
+	var p_col: Vector4 = sp["col"]
+	var p_noise = 0.0
+	var lin = Vector3.ZERO
+
+	# ApplyMotion: Eigengeschwindigkeit + Beschleunigung
+	lin += move_dir * (float(_k["speed"]) * age + 0.5 * float(_k["par_acc"]) * age * age)
+	lin += (_k["acc_dir"] as Vector3) * (0.5 * float(_k["acc"]) * age * age)
+
+	var axis_off = Vector3.ZERO
+	if _k["axis"] and not is_bind:
+		var ap: Vector3 = _k["axis_pos"]
+		axis_off = qrot(ee_rot, ap) - ap
+
+	for c in _affs:
+		var a_start: float = c["start"]
+		var a_end: float = c["end"]
+		if not (age >= a_start and (a_end < 0.0 or a_start <= a_end)):
+			continue
+		var a0 = a_start
+		var a1 = age if a_end < 0.0 else minf(age, a_end)
+		var ct: String = c["t"]
+		if pos_only and not ct in POS_AFFECTORS:
+			continue
+		var dist = 0.0
+		if ct in ["100", "101", "102", "103", "104"]:
+			dist = float(c["vel"]) * (a1 - a0) + 0.5 * float(c["acc"]) * (a1 * a1 - a0 * a0)
+		match ct:
+			"100":
+				lin += (c["dir"] as Vector3) * dist
+			"101":
+				p_rad += dist
+			"102", "103":
+				var ctr: Vector3 = (c["pos"] as Vector3) + axis_off
+				var q_axis = qaxis(c["axis"], dist)
+				p_rel = qrot(q_axis, p_rel - ctr) + ctr
+				if ct == "102":
+					p_rot = qmul(q_axis, p_rot)
+			"104":
+				if float(c["vel"]) != 0.0:
+					var ctr: Vector3 = (c["pos"] as Vector3) + axis_off
+					var r = p_rel - ctr
+					var r_len = r.length()
+					if r_len > 0.000001:
+						p_rel = ctr + r / r_len * maxf(0.0, r_len + dist)
+			"105":
+				p_col = (p_col + (c["cd"] as Vector4) * (a1 - a0)).clamp(Vector4.ZERO, Vector4.ONE)
+			"106":
+				if c["sc"] != null:
+					var sc: Vector3 = c["sc"]
+					p_size = clampf(p_size + sc.x * (a1 - a0), sc.y, sc.z)
+			"107":
+				var n = KP._fbm1d(a1 * 1000.0 / float(c["wave"]), int(c["oct"]), float(c["pers"]))
+				var base_col: Vector4 = c["base_col"]
+				p_col = Vector4(base_col.x, base_col.y, base_col.z, clampf(base_col.w + (n * 2.0 - 1.0) * float(c["amp"]) / 255.0, 0.0, 1.0))
+			"108":
+				var st = _stage_at(c["tab"], a1 * 1000.0)
+				if st != null and st[0] > 0:
+					var c_out = _to_v4(st[1])
+					if c["alpha_only"]:
+						p_col.w = c_out.w
+					else:
+						p_col = c_out
+			"109":
+				p_noise = KP._fbm1d(a1 * 1000.0 / float(c["wave"]), int(c["oct"]), float(c["pers"])) * float(c["amp"])
+			"110":
+				var arr = c["arr"]
+				if arr != null and arr.size() > 0:
+					# Affector-CurveMove: Ratio 1 = letzter Punkt
+					p_rel = arr[arr.size() - 1] - (Vector3.ZERO if is_bind else ee_world)
+					lin = Vector3.ZERO
+			"111":
+				var st = _stage_at(c["tab"], a1 * 1000.0)
+				if st != null and st[0] > 0:
+					p_size = float(st[1])
+
+	# Welt-Position (im Partikel-Node) und Ausrichtung
+	var p_local = p_rel + lin
+	var w_pos: Vector3
+	var w_move: Vector3
+	var rot: Quaternion
+	var en_scale: float = en["scale"]
+	if is_bind:
+		var bind_rot = qmul(en["rot"], qaxis(AXIS_Z, en["rad"]))
+		w_pos = (qrot(bind_rot, p_local * en_scale) + en["pos"]) if scale_no_off else ((qrot(bind_rot, p_local) + en["pos"]) * en_scale)
+		if pos_only:
+			return {"pos": w_pos}
+		w_move = qrot(bind_rot, move_dir)
+		rot = qmul(bind_rot, qmul(p_rot, qaxis(AXIS_Z, p_rad)))
+	else:
+		w_pos = ee_world + p_local
+		if _k["is_drag"]:
+			var en_world: Vector3 = en["pos"] if scale_no_off else en["pos"] * en["scale"]
+			var portion = pow(maxf(0.00001, clampf(age / float(_k["drag_ttl"]), 0.0, 1.0)), float(_k["drag_pow"]))
+			w_pos += (1.0 - portion) * (en_world - ee_world)
+		if pos_only:
+			return {"pos": w_pos}
+		w_move = move_dir
+		rot = qmul(p_rot, qaxis(AXIS_Z, p_rad))
+	return {"pos": w_pos, "move": w_move, "rot": rot, "size": p_size + p_noise, "col": p_col,
+		"k_scale": en_scale, "k_alpha": en["alpha"], "bind": is_bind}
+
+# Was nur von der Emission abhängt (InitParticle, GenColor, Größe, Drehung): je e_idx gemerkt, gilt solange
+# t_emit gleich bleibt (particles() rechnet t_emit aus e_idx und der Rate)
+func _spawn(e_idx: float, t_emit: float) -> Dictionary:
+	var hit = _spawns.get(e_idx)
+	if hit != null and hit[0] == t_emit:
+		return hit[1]
+	var ee = emitter_state(t_emit)
+	var is_bind: bool = _k["is_bind"]
 	var ee_rot: Quaternion = ee["rot"]
 	var ee_scale: float = ee["scale"]
-	var ee_world: Vector3 = ee["pos"] if scale_no_off else ee["pos"] * ee_scale
-	var en_world: Vector3 = en["pos"] if scale_no_off else en["pos"] * en["scale"]
-	var par_dir = qmul(ee_rot, _q(_v4("ParIniDir_Quat", Vector4(0.0, 0.0, 0.0, 1.0))))
-
+	var ee_world: Vector3 = ee["pos"] if _k["scale_no_off"] else ee["pos"] * ee_scale
+	var par_dir = qmul(ee_rot, _k["par_ini"])
 	var init = _emitter_init(e_idx, is_bind, ee_rot, ee_scale, ee_world, par_dir)
-	var p_rel: Vector3 = init[0]
-	var move_dir: Vector3 = init[1]
-	var p_rot: Quaternion = init[2]
-	var lin = Vector3.ZERO
-	var p_size = lerpf(_f("ScaleMin", 1.0), _f("ScaleMax", 1.0), rnd(e_idx, 3.0))
-	var p_rad = lerpf(_f("RotMin", 0.0), _f("RotMax", 0.0), rnd(e_idx, 4.0))
-	var p_noise = 0.0
+	var p_size = lerpf(_k["scale_min"], _k["scale_max"], rnd(e_idx, 3.0))
+	var p_rad = lerpf(_k["rot_min"], _k["rot_max"], rnd(e_idx, 4.0))
 
 	# GenColor
-	var col_min = _v4("ColorMin", Vector4.ONE)
-	var col_max = _v4("ColorMax", Vector4.ONE)
+	var col_min: Vector4 = _k["col_min"]
+	var col_max: Vector4 = _k["col_max"]
 	var p_col: Vector4
-	if info.get("hsv", false) and _b("IsUseHSVInterp", false):
+	if _k["hsv"]:
 		var f = rnd(e_idx, 5.0)
 		var h_min = _rgb2hsv(Vector3(col_min.x, col_min.y, col_min.z))
 		var h_max = _rgb2hsv(Vector3(col_max.x, col_max.y, col_max.z))
@@ -381,101 +574,10 @@ func eval(e_idx: float, age: float, t_emit: float, t_now: float, en = null) -> D
 	else:
 		p_col = Vector4(lerpf(col_min.x, col_max.x, rnd(e_idx, 5.0)), lerpf(col_min.y, col_max.y, rnd(e_idx, 6.0)), lerpf(col_min.z, col_max.z, rnd(e_idx, 7.0)), lerpf(col_min.w, col_max.w, rnd(e_idx, 8.0)))
 		p_col.w *= ee["alpha"]
-
-	# ApplyMotion: Eigengeschwindigkeit + Beschleunigung
-	lin += move_dir * (_f("Speed", 0.0) * age + 0.5 * _f("ParAcc", 0.0) * age * age)
-	lin += _v3("AccDir", Vector3(0.0, 0.0, -1.0)) * (0.5 * _f("Acc", 0.0) * age * age)
-
-	var axis_off = Vector3.ZERO
-	var axis_p: String = info.get("axis_prefix", "")
-	if axis_p != "" and not is_bind:
-		var ap = _v3(axis_p + "Pos", Vector3.ZERO)
-		axis_off = qrot(ee_rot, ap) - ap
-
-	for a in info.get("affectors", []):
-		var p: String = a["p"]
-		var a_start = _f(p + "StartTime", 0.0)
-		var a_end = _f(p + "EndTime", -1.0)
-		if not (age >= a_start and (a_end < 0.0 or a_start <= a_end)):
-			continue
-		var a0 = a_start
-		var a1 = age if a_end < 0.0 else minf(age, a_end)
-		var ct = str(a["t"])
-		var dist = 0.0
-		if ct in ["100", "101", "102", "103", "104"]:
-			dist = _f(p + "Vel", 0.0) * (a1 - a0) + 0.5 * _f(p + "Acc", 0.0) * (a1 * a1 - a0 * a0)
-		match ct:
-			"100":
-				lin += _v3(p + "Dir", Vector3.ZERO) * dist
-			"101":
-				p_rad += dist
-			"102", "103":
-				var ctr = _v3(p + "Pos", Vector3.ZERO) + axis_off
-				var q_axis = qaxis(_v3(p + "Axis", AXIS_Y), dist)
-				p_rel = qrot(q_axis, p_rel - ctr) + ctr
-				if ct == "102":
-					p_rot = qmul(q_axis, p_rot)
-			"104":
-				if _f(p + "Vel", 0.0) != 0.0:
-					var ctr = _v3(p + "Pos", Vector3.ZERO) + axis_off
-					var r = p_rel - ctr
-					var r_len = r.length()
-					if r_len > 0.000001:
-						p_rel = ctr + r / r_len * maxf(0.0, r_len + dist)
-			"105":
-				var cd = _argb(_v4(p + "ColorDelta", Vector4.ZERO))
-				p_col = (p_col + cd * (a1 - a0)).clamp(Vector4.ZERO, Vector4.ONE)
-			"106":
-				var key = p + ("ScaleChage" if _has(p + "ScaleChage") else "ScaleChange")
-				if _has(key):
-					var sc = _v3(key, Vector3.ZERO)
-					p_size = clampf(p_size + sc.x * (a1 - a0), sc.y, sc.z)
-			"107":
-				var n = KP._fbm1d(a1 * 1000.0 / maxf(1.0, _f(p + "WaveLen", 1.0)), int(_val(p + "OctaveNum", 1)), _f(p + "Persistence", 0.5))
-				var base_col = _v4(p + "BaseColor", Vector4.ONE)
-				p_col = Vector4(base_col.x, base_col.y, base_col.z, clampf(base_col.w + (n * 2.0 - 1.0) * _f(p + "Amplitude", 0.0) / 255.0, 0.0, 1.0))
-			"108":
-				var st = _stage(p, "Color", a1 * 1000.0)
-				if st != null and st[0] > 0:
-					var c_out = _to_v4(st[1])
-					if _has(p + "AlphaOnly") and _b(p + "AlphaOnly", false):
-						p_col.w = c_out.w
-					else:
-						p_col = c_out
-			"109":
-				p_noise = KP._fbm1d(a1 * 1000.0 / maxf(0.001, _f(p + "WaveLen", 1.0)), int(_val(p + "OctaveNum", 1)), _f(p + "Persistence", 0.5)) * _f(p + "Amplitude", 0.0)
-			"110":
-				var arr = _val(p + "Type_110_Pos_Array", null)
-				if arr != null and arr.size() > 0:
-					# Affector-CurveMove: Ratio 1 = letzter Punkt
-					p_rel = arr[arr.size() - 1] - (Vector3.ZERO if is_bind else ee_world)
-					lin = Vector3.ZERO
-			"111":
-				var st = _stage(p, "Scale", a1 * 1000.0)
-				if st != null and st[0] > 0:
-					p_size = float(st[1])
-
-	# Welt-Position (im Partikel-Node) und Ausrichtung
-	var p_local = p_rel + lin
-	var q3 = qmul(p_rot, qaxis(AXIS_Z, p_rad))
-	var w_pos: Vector3
-	var w_move: Vector3
-	var rot: Quaternion
-	var en_scale: float = en["scale"]
-	if is_bind:
-		var bind_rot = qmul(en["rot"], qaxis(AXIS_Z, en["rad"]))
-		w_pos = (qrot(bind_rot, p_local * en_scale) + en["pos"]) if scale_no_off else ((qrot(bind_rot, p_local) + en["pos"]) * en_scale)
-		w_move = qrot(bind_rot, move_dir)
-		rot = qmul(bind_rot, q3)
-	else:
-		w_pos = ee_world + p_local
-		if _b("IsDrag", false):
-			var portion = pow(maxf(0.00001, clampf(age / maxf(0.0001, _f("TTL", 1.0)), 0.0, 1.0)), _f("DragPow", 1.0))
-			w_pos += (1.0 - portion) * (en_world - ee_world)
-		w_move = move_dir
-		rot = q3
-	return {"pos": w_pos, "move": w_move, "rot": rot, "size": p_size + p_noise, "col": p_col,
-		"k_scale": en_scale, "k_alpha": en["alpha"], "bind": is_bind}
+	var sp = {"ee_rot": ee_rot, "ee_world": ee_world, "p_rel": init[0], "move_dir": init[1], "p_rot": init[2],
+		"size": p_size, "rad": p_rad, "col": p_col}
+	_spawns[e_idx] = [t_emit, sp]
+	return sp
 
 
 # ====================================================
