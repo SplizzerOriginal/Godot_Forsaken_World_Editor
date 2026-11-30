@@ -46,6 +46,7 @@ const Parser = preload("../GFX/gfx_parser.gd")
 const GfxRefresh = preload("gfx_refresh.gd") # Stempel des GFX-Codes in importierten Szenen
 const Att = preload("../GFX/angelica_att.gd")
 const Store = preload("../Data/angelica_store.gd")
+const SafeWrite = preload("safe_write.gd") # Zwischendatei + Umbenennen (mehrere Umwandlungs-Prozesse, P4-C)
 const ATT_BIN = "_att.bin" # eingelesene .att (Leiste EXPORT, Performance-Fahrplan P2f2): store_var neben den Szenen
 
 var files # angelica_files.gd, root = Spielordner des Modells, das gerade gebaut wird
@@ -475,12 +476,8 @@ func save_att(att_path: String) -> Dictionary:
 	var conv = out_path(src, ATT_BIN)
 	if not runtime and conv != "" and not att.is_empty():
 		DirAccess.make_dir_recursive_absolute(conv.get_base_dir())
-		var f = FileAccess.open(conv, FileAccess.WRITE)
-		if f != null:
-			f.store_var(att)
-			f.close()
-			if not conv in written:
-				written.append(conv)
+		if SafeWrite.store_var(conv, att) == OK and not conv in written:
+			written.append(conv)
 	return att
 
 # GFX-Pfade (relativ zu gfx\) einer eingelesenen .att: Flug, Boden, Treffer
@@ -863,7 +860,7 @@ func _save(res: Resource, path: String) -> int:
 	res.take_over_path(path)
 	if not path in written:
 		written.append(path)
-	var err = ResourceSaver.save(res, path)
+	var err = SafeWrite.save_resource(res, path)
 	if err == OK:
 		Builder.register_uid(path)
 	return err
@@ -907,7 +904,7 @@ func _externalize(m: ShaderMaterial) -> void:
 			m.shader = existing
 			return
 	DirAccess.make_dir_recursive_absolute(SHADER_DIR)
-	if ResourceSaver.save(sh, path) == OK:
+	if SafeWrite.save_resource(sh, path) == OK:
 		sh.take_over_path(path)
 		Builder.register_uid(path)
 		if not path in written:

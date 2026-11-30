@@ -100,7 +100,7 @@ func _save_fonts() -> void:
 		var font = FontFile.new()
 		font.data = b
 		var dest = FONT_DIR.path_join(str(f).get_basename() + ".res")
-		if ResourceSaver.save(font, dest) == OK:
+		if SafeWrite.save_resource(font, dest) == OK:
 			written.append(dest)
 			_fonts += 1
 		else:

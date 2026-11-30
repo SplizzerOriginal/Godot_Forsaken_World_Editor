@@ -21,6 +21,7 @@ extends RefCounted
 #                   Texturen "r_..." (Waffen) -> Reflexions-Shader wie Shaders\armor.sdr im Spiel
 # ====================================================
 
+const SafeWrite = preload("safe_write.gd") # Zwischendatei + Umbenennen (mehrere Umwandlungs-Prozesse, P4-C)
 const ROOT_BONE = "Skeleton_Root"
 const HIDDEN_SCALE = 0.001 # Ganz-Faktor 0 der .ecm (blendet im Spiel den Teil aus): fast null statt einer entarteten Matrix
 const ALPHA_REF = 84.0 / 255.0
@@ -448,10 +449,7 @@ func texture_file(src: String, label: String) -> Texture2D:
 			# unverändert als .dds unter res://ECM_Import (Godot lädt .dds ohne Import)
 			DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
 			if not FileAccess.file_exists(dest) or _file_size(dest) != bytes.size():
-				var f = FileAccess.open(dest, FileAccess.WRITE)
-				if f != null:
-					f.store_buffer(bytes)
-					f.close()
+				if SafeWrite.store_bytes(dest, bytes) == OK: # mehrere Umwandlungs-Prozesse (P4-C)
 					written.append(dest)
 			var loaded = load(dest)
 			tex = loaded if loaded is Texture2D else null
@@ -470,7 +468,7 @@ func texture_file(src: String, label: String) -> Texture2D:
 				dest = dest.get_basename() + ".res"
 				DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
 				tex.take_over_path(dest)
-				if ResourceSaver.save(tex, dest) == OK:
+				if SafeWrite.save_resource(tex, dest) == OK:
 					register_uid(dest)
 				written.append(dest)
 	if tex == null:

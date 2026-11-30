@@ -43,6 +43,7 @@ extends RefCounted
 
 const Importer = preload("ecm_importer.gd")
 const Builder = preload("angelica_model_builder.gd")
+const SafeWrite = preload("safe_write.gd")
 const DATA_FILE = "angelica_player_data.json"
 const SKIN_SLOTS = ["head", "body", "leg", "foot", "wrist"] # Hautfarbe
 const IDLE_ACTIONS = ["站立_通用", "休闲_通用"]
@@ -412,10 +413,7 @@ func _ecm_of(path: String) -> Dictionary:
 		ecm = importer.read_ecm(path)
 		if not ecm.has("error"):
 			DirAccess.make_dir_recursive_absolute(ECM_CACHE_DIR)
-			var w = FileAccess.open(file, FileAccess.WRITE)
-			if w != null:
-				w.store_var(ecm)
-				w.close()
+			SafeWrite.store_var(file, ecm) # mehrere Umwandlungs-Prozesse (P4-C)
 	_ecm_shared[path] = ecm
 	return ecm
 

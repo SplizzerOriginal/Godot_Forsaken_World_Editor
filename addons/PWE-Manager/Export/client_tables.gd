@@ -20,6 +20,7 @@ extends RefCounted
 # ====================================================
 
 const Files = preload("../Data/angelica_files.gd")
+const SafeWrite = preload("../ECM/safe_write.gd") # Zwischendatei + Umbenennen (mehrere Umwandlungs-Prozesse, P4-C)
 const VFS = preload("../Data/angelica_vfs.gd")
 const Store = preload("../Data/angelica_store.gd")
 const Blob = preload("../Data/angelica_blob.gd")
@@ -55,7 +56,7 @@ func _finish() -> String:
 	var index = Blob.new()
 	index.table = {"format": Store.FORMAT, "files": _new}
 	DirAccess.make_dir_recursive_absolute(Store.STORE_DIR)
-	var err = ResourceSaver.save(index, _index_path)
+	var err = SafeWrite.save_resource(index, _index_path)
 	Store.reset()
 	Store.enabled = true
 	if err != OK:
@@ -122,7 +123,7 @@ func _listing() -> Array:
 			map[key] = res
 	var b = Blob.new()
 	b.table = {"format": Store.FORMAT, "parts": map}
-	if ResourceSaver.save(b, Store.LISTING) == OK:
+	if SafeWrite.save_resource(b, Store.LISTING) == OK:
 		written.append(Store.LISTING)
 	else:
 		warnings.append(Store.LISTING + " nicht schreibbar")
@@ -194,7 +195,7 @@ func _save(bytes: PackedByteArray, table: Dictionary, res: String, source_size: 
 	blob.table = table
 	blob.source_size = source_size
 	DirAccess.make_dir_recursive_absolute(res.get_base_dir())
-	var err = ResourceSaver.save(blob, res, ResourceSaver.FLAG_COMPRESS)
+	var err = SafeWrite.save_resource(blob, res, ResourceSaver.FLAG_COMPRESS) # Blobs nach Inhalt: gleichzeitige Teile (P4-C)
 	if err != OK:
 		warnings.append("%s nicht gespeichert (%s)" % [res, error_string(err)])
 		return err

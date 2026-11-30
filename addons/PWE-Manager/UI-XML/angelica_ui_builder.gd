@@ -29,6 +29,7 @@ extends RefCounted
 
 const UI = preload("angelica_ui.gd")
 const Builder = preload("../ECM/angelica_model_builder.gd")
+const SafeWrite = preload("../ECM/safe_write.gd") # Teile laufen gleichzeitig (P4-C)
 const OUT_ROOT = "res://ECM_Import"
 const FONT_DIR = "res://ECM_Import/font"
 const POINT_TO_PIXEL = 96.0 / 72.0
@@ -817,7 +818,7 @@ func _save(res: Resource, path: String) -> int:
 		return ERR_FILE_BAD_PATH
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	res.take_over_path(path)
-	var err = ResourceSaver.save(res, path)
+	var err = SafeWrite.save_resource(res, path)
 	if err == OK:
 		Builder.register_uid(path)
 		if not path in written:
