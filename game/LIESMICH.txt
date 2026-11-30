@@ -202,8 +202,9 @@ In der Welt
   Nebel mal 0,5 / 0,6 / 0,7 / 0,8 / 1,0; Kamera bis 1.000 m.
   Nebel (P5-B) wie das Original: der Box-Bereich der Map am Ort der Figur (.ecbsd: Standardbereich, darin Bereiche wie
   Höhlen) gibt Beginn, Ende und Farbe vor (Tag / Nacht), beim Bereichswechsel gleiten die Werte über die Übergangszeit
-  des Bereichs; Hintergrund = Nebelfarbe. Noch offen: additive Effekte nimmt das Original in schwarzen Nebel (sie
-  verblassen), hier mischt Godot sie wie alles zur Nebelfarbe. Beim Weltwechsel gibt der Client die GFX-Vorräte der
+  des Bereichs; Hintergrund = Nebelfarbe. Additive Effekte verblassen wie im Original in schwarzem Nebel (ihre Shader
+  setzen den Nebel selbst, Werte aus dem globalen Shader-Wert gfx_fog, den fog.gd setzt - project.godot [shader_globals],
+  sonst legt ihn gfx_parser.gd ensure_fog_global an). Beim Weltwechsel gibt der Client die GFX-Vorräte der
   vorigen Welt frei (Shader nach Text, gemerkte Materialien, Kopien der Dummy-Partikel).
   Die übrigen Menü-Knöpfe (Figur, Inventar, Fähigkeiten ...) melden im Chat "Noch nicht verfügbar".
   Quests: ein zweiter Klick auf den gewählten NPC spricht ihn an (die Figur läuft per Autoroute bis
