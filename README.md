@@ -66,6 +66,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Endless map and model effects run on the shader clock instead of being updated by a script every frame (before:
   650 effects wrote their time into 2,100 materials each frame).
 - NPC and model animations update less often the farther away they are, and rarely while off screen.
+- Occlusion culling from view distance 5 on: what lies behind buildings or hills is not drawn at all. The occluders are
+  built per map tile during conversion from solid building walls and a coarse terrain grid (Port Kalaires at view
+  distance 10, densest view: 12.0 → 5.9 ms per frame, draw calls 5,469 → 2,378).
 - Note: with V-Sync on, a 60 Hz screen shows at most 60 FPS (and 30 FPS as soon as a frame takes a little longer than
   16.7 ms).
 
