@@ -23,6 +23,11 @@ extends RefCounted
 # ====================================================
 
 const TRN2_ID = 0x54524E32 # "TRN2"
+const TILES = preload("angelica_tiles.gd") # Kacheln der Map (P5-C, split_tiles)
+const OBJECTS = preload("angelica_world_objects.gd")
+const TILES_NODE = "Kacheln"
+const COLLISION_BLOCK = 64.0 # m: Gebäude-Kollision einer Kachel in Stücken dieser Größe (4 x 4 je Kachel)
+const BUILDING_COLLISION = "KollisionGebaeude" # Körper der Gebäude-Kollision einer Kachel
 const T2BK_ID = 0x54424B42 # "TBKB"
 const T2MK_ID = 0x544D4B42 # "TMKB"
 const T2LM_ID = 0x54324C4D # "T2LM"
@@ -368,6 +373,7 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 		root.add_child(inst)
 		inst.owner = root
 	var objects = world.build(trn2_path, root, out_dir)
+	var tiles = split_tiles(root, map_name, out_dir, preload("angelica_buildings.gd").new(importer).collision_faces(map_name)["faces"])
 	var packed = PackedScene.new()
 	var err = packed.pack(root)
 	root.free()
@@ -375,10 +381,195 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 		err = importer.save_resource(packed, scene_path)
 	if err != OK:
 		return {"error": "Speichern fehlgeschlagen (%s)" % error_string(err)}
-	var out = {"scene": scene_path, "areas": areas, "buildings": buildings.get("count", 0)}
+	var out = {"scene": scene_path, "areas": areas, "buildings": buildings.get("count", 0), "tiles": tiles}
 	out.merge(objects)
 	out["unused_buildings"] = buildings.get("unused", 0)
 	return out
+
+# ====================================================
+# KACHELN (Performance-Fahrplan P5-C)
+# ====================================================
+# Gelände, Gebäude, Objekte und Kollision je Kachel (angelica_tiles.gd TILE_SIZE = ein Bereich des Geländes) als eigene Szene
+# <out_dir>/tiles/<map>_<Spalte>_<Zeile>.scn: Knoten Terrain (Bereich), Buildings (Gruppen wie in <map>_buildings.scn),
+# Objects (angelica_world_objects.gd mit Effects / Models / Sounds), Kollision (StaticBody3D: Gelände als Dreiecksnetz) und
+# KollisionGebaeude (die Gebäude-Flächen der Kachel nach dem Schwerpunkt) - der Client rechnet keine Kollision mehr. Die Map-Szene behält Licht,
+# Umgebung, Wasser, Spawns und den Knoten Kacheln (angelica_tiles.gd) mit dem Verzeichnis. -> Anzahl Kacheln (0: nichts geteilt)
+func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: PackedVector3Array) -> int:
+	var terrain: Node3D = root.get_node_or_null("Terrain")
+	if terrain == null or terrain.get_child_count() == 0:
+		return 0
+	var size: float = TILES.TILE_SIZE
+	var lo = Vector2(INF, INF)
+	var hi = Vector2(-INF, -INF)
+	for mi in terrain.get_children():
+		if mi is MeshInstance3D and mi.mesh != null:
+			var ab: AABB = mi.transform * mi.mesh.get_aabb()
+			lo = Vector2(minf(lo.x, ab.position.x), minf(lo.y, ab.position.z))
+			hi = Vector2(maxf(hi.x, ab.end.x), maxf(hi.y, ab.end.z))
+	var grid = Vector2i(maxi(1, ceili((hi.x - lo.x) / size - 0.01)), maxi(1, ceili((hi.y - lo.y) / size - 0.01)))
+	var t = {"root": root, "lo": lo, "grid": grid, "size": size, "tiles": {}}
+	# Gelände: ein Bereich je Kachel, dazu seine Kollision
+	for mi in terrain.get_children().duplicate():
+		if not mi is MeshInstance3D or mi.mesh == null:
+			continue
+		var ab: AABB = mi.transform * mi.mesh.get_aabb()
+		var tile = _tile(t, ab.get_center())
+		_move(mi, _part(tile, "Terrain"), tile["root"], root)
+		var shape = mi.mesh.create_trimesh_shape()
+		if shape != null:
+			var cs = CollisionShape3D.new()
+			cs.name = "Gelaende_" + String(mi.name)
+			cs.shape = shape
+			cs.transform = mi.transform
+			_collision(tile).add_child(cs)
+			cs.owner = tile["root"]
+	# Gebäude: jedes Netz nach seinem Ort, in seine Gruppe
+	var bld: Node3D = root.get_node_or_null("Buildings")
+	if bld != null:
+		for g in bld.get_children():
+			for mi in g.get_children().duplicate():
+				var x = _xform_to(mi, root)
+				var tile = _tile(t, x.origin)
+				var parent = _part(tile, "Buildings")
+				var group: Node3D = parent.get_node_or_null(NodePath(String(g.name)))
+				if group == null:
+					group = Node3D.new()
+					group.name = g.name
+					parent.add_child(group)
+					group.owner = tile["root"]
+				_move(mi, group, tile["root"], mi.owner)
+				mi.transform = x
+	# Objekte: Effekte, Modelle, Klänge nach ihrem Ort
+	var objs: Node3D = root.get_node_or_null("Objects")
+	if objs != null:
+		for g in objs.get_children():
+			for n in g.get_children().duplicate():
+				if not n is Node3D:
+					continue
+				var x = _xform_to(n, root)
+				var tile = _tile(t, x.origin)
+				var parent = _part(tile, "Objects")
+				var group: Node3D = parent.get_node_or_null(NodePath(String(g.name)))
+				if group == null:
+					group = Node3D.new()
+					group.name = g.name
+					parent.add_child(group)
+					group.owner = tile["root"]
+				_move(n, group, tile["root"], root)
+				n.transform = x
+	# Gebäude-Kollision: Dreiecke nach ihrem Schwerpunkt, je Kachel in Stücken von COLLISION_BLOCK m (eine Form der ganzen
+	# Kachel aufzubauen kostete beim Einhängen bis 66 ms in einem Bild)
+	var faces = {} # Kachel -> {Stück -> Flächen}
+	for i in range(0, coll_faces.size() - 2, 3):
+		var c = (coll_faces[i] + coll_faces[i + 1] + coll_faces[i + 2]) / 3.0
+		var key = _key(t, c)
+		var r: Rect2 = _tile_key(t, key)["rect"]
+		var sub = "%d_%d" % [clampi(floori((c.x - r.position.x) / COLLISION_BLOCK), 0, 3), clampi(floori((c.z - r.position.y) / COLLISION_BLOCK), 0, 3)]
+		if not faces.has(key):
+			faces[key] = {}
+		if not faces[key].has(sub):
+			faces[key][sub] = PackedVector3Array()
+		faces[key][sub].append_array([coll_faces[i], coll_faces[i + 1], coll_faces[i + 2]])
+	for key in faces:
+		var tile = _tile_key(t, key)
+		for sub in faces[key]:
+			var shape = ConcavePolygonShape3D.new()
+			shape.backface_collision = true
+			shape.set_faces(faces[key][sub])
+			var cs = CollisionShape3D.new()
+			cs.name = "Gebaeude_" + sub
+			cs.shape = shape
+			_collision(tile, BUILDING_COLLISION).add_child(cs)
+			cs.owner = tile["root"]
+	# speichern, Verzeichnis an den Knoten Kacheln
+	var index = {}
+	for key in t["tiles"]:
+		var tile: Dictionary = t["tiles"][key]
+		var path = out_dir.path_join("tiles/%s_%s.scn" % [map_name, key])
+		var packed = PackedScene.new()
+		var err = packed.pack(tile["root"])
+		if err == OK:
+			err = importer.save_resource(packed, path)
+		if err != OK:
+			_warn("Kachel %s nicht gespeichert (%s)" % [key, error_string(err)])
+		else:
+			index[key] = [path, tile["rect"]]
+		tile["root"].free()
+	for n in [terrain, bld, objs]:
+		if n != null:
+			root.remove_child(n)
+			n.free()
+	var node = Node3D.new()
+	node.name = TILES_NODE
+	node.set_script(TILES)
+	node.Tiles = index
+	root.add_child(node)
+	node.owner = root
+	return index.size()
+
+func _key(t: Dictionary, p: Vector3) -> String:
+	var g: Vector2i = t["grid"]
+	var c = clampi(floori((p.x - t["lo"].x) / t["size"]), 0, g.x - 1)
+	var r = clampi(floori((p.z - t["lo"].y) / t["size"]), 0, g.y - 1)
+	return "%d_%d" % [c, r]
+
+func _tile(t: Dictionary, p: Vector3) -> Dictionary:
+	return _tile_key(t, _key(t, p))
+
+func _tile_key(t: Dictionary, key: String) -> Dictionary:
+	if not t["tiles"].has(key):
+		var cr = key.split("_")
+		var tr = Node3D.new()
+		tr.name = "Kachel_" + key
+		t["tiles"][key] = {"root": tr, "rect": Rect2(t["lo"].x + int(cr[0]) * t["size"], t["lo"].y + int(cr[1]) * t["size"], t["size"], t["size"])}
+	return t["tiles"][key]
+
+# Teil-Knoten der Kachel (Terrain, Buildings, Objects - dieser mit dem Skript der Karten-Objekte)
+func _part(tile: Dictionary, part: String) -> Node3D:
+	var tr: Node3D = tile["root"]
+	var n: Node3D = tr.get_node_or_null(part)
+	if n == null:
+		n = Node3D.new()
+		n.name = part
+		if part == "Objects":
+			n.set_script(OBJECTS)
+		tr.add_child(n)
+		n.owner = tr
+	return n
+
+# Kollisions-Körper der Kachel: "Kollision" (Gelände) bzw. BUILDING_COLLISION (Gebäude - eigener Körper: die Geländehöhe
+# des Clients schließt ihn beim Strahl nach unten aus, "stößt an ein Gebäude" fragt nach ihm, world_screen.gd)
+func _collision(tile: Dictionary, body_name: String = "Kollision") -> StaticBody3D:
+	var tr: Node3D = tile["root"]
+	var b: StaticBody3D = tr.get_node_or_null(body_name)
+	if b == null:
+		b = StaticBody3D.new()
+		b.name = body_name
+		tr.add_child(b)
+		b.owner = tr
+	return b
+
+# Knoten n unter new_parent hängen; was old_owner gehörte, gehört dann new_owner (innere Knoten eingebundener Szenen bleiben)
+func _move(n: Node, new_parent: Node, new_owner: Node, old_owner: Node) -> void:
+	n.get_parent().remove_child(n)
+	new_parent.add_child(n)
+	_reown(n, new_owner, old_owner)
+
+func _reown(n: Node, new_owner: Node, old_owner: Node) -> void:
+	n.owner = new_owner
+	for c in n.get_children():
+		if c.owner == old_owner:
+			_reown(c, new_owner, old_owner)
+
+# Lage von n relativ zu top (ohne Szenenbaum)
+static func _xform_to(n: Node, top: Node) -> Transform3D:
+	var x = Transform3D.IDENTITY
+	var p = n
+	while p != null and p != top:
+		if p is Node3D:
+			x = (p as Node3D).transform * x
+		p = p.get_parent()
+	return x
 
 # Teildatei ohne Groß/Klein-Unterscheidung
 func _find(path: String) -> String:

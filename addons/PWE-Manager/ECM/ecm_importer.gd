@@ -559,7 +559,8 @@ func import_map(trn2_path: String) -> Dictionary:
 	_enter(trn2_path)
 	var res = preload("../MAP/angelica_terrain.gd").new(self).build(trn2_path, scene_path)
 	if not res.has("error"):
-		_save_collision(trn2_path.get_file().get_basename(), scene_path.get_base_dir())
+		if int(res.get("tiles", 0)) == 0: # mit Kacheln liegt die Gebäude-Kollision in den Kacheln (P5-C)
+			_save_collision(trn2_path.get_file().get_basename(), scene_path.get_base_dir())
 		_drop_text_scene(out_path(trn2_path, ".tscn"))
 	_leave()
 	if res.has("error"):
