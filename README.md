@@ -45,6 +45,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
   the same map your character waits until the ground at the target is there.
 - Still open: short hitches when a large tile appears.
 
+**Shaders**
+- Rings, lightning, paraboloids and grid decals now share one shader per render variant instead of one per effect
+  (about 7,300 different shaders in the game data become 35, pixel-identical). Every distinct shader costs the graphics
+  driver about 5 MB, so this is the first step towards less memory and faster loading; particles and decals follow.
+
 **Skills & effects**
 - Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
 - Effects with hundreds of particles no longer drag the frame rate down.
@@ -190,8 +195,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
 - Werewolf: Moon Mist and transformation.
-- Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original; additive
-  effects fading out in the fog.
+- Shared shaders for particles, decals and trails (less graphics-driver memory, faster loading); additive effects
+  fading out in the fog instead of showing their square frames.
+- Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original.
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
 - Separate quest bag in the inventory.
