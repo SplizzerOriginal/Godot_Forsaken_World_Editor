@@ -3,7 +3,9 @@ extends SceneTree
 # ====================================================
 # "Client Export for Linux" ohne Editor (Tests, Terminal), derselbe Ablauf wie der Knopf der Leiste EXPORT:
 #   godot --headless --path <Projekt> -s res://addons/PWE-Manager/Export/export_cli.gd -- [--maps=s9,s31] [--neu]
-#         [--ram=12] [--root=res://Stock-PWE-Client] [--ohne-export] [--ohne-aufraeumen] [--ohne-figuren] [--ohne-tabellen] [--ohne-oberflaeche] [--ohne-klaenge]
+#         [--prozesse=N] [--puffer=GB] [--root=res://Stock-PWE-Client] [--ohne-export] [--ohne-aufraeumen] [--ohne-figuren]
+#         [--ohne-tabellen] [--ohne-oberflaeche] [--ohne-klaenge]
+#   --prozesse: gleichzeitige Prozesse (ohne: automatisch Kerne - 1), --puffer: Speicher für andere Programme (ohne: automatisch)
 # Rückgabewert 0 = alles fertig, 1 = ein Schritt fehlgeschlagen.
 # ====================================================
 
@@ -26,7 +28,8 @@ func _initialize() -> void:
 		"root": str(args.get("root", "res://Stock-PWE-Client")),
 		"maps": Array(str(args.get("maps", "")).split(",", false)),
 		"force": args.has("neu"),
-		"ram_gb": float(args.get("ram", "12")),
+		"processes": int(args.get("prozesse", "0")),
+		"reserve_gb": float(args.get("puffer", "-1")),
 		"assets": not args.has("ohne-figuren"),
 		"tables": not args.has("ohne-tabellen"),
 		"ui": not args.has("ohne-oberflaeche"),

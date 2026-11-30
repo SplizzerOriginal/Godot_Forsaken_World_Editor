@@ -337,9 +337,11 @@ static func read_list(path: String) -> PackedStringArray:
 		return PackedStringArray()
 	return FileAccess.get_file_as_string(path).split("\n", false)
 
-static func slice(lines: PackedStringArray, part: int, parts: int) -> Array:
-	var n = lines.size()
-	return [n * part / maxi(parts, 1), n * (part + 1) / maxi(parts, 1)]
+# Einträge von Teil part (ab 0) von parts: jeder parts-te Eintrag, verschränkt statt am Stück (P4-C). Teure Einträge liegen in
+# den Listen beieinander (die 3.114 Waffen-ECMs vor den 10.363 Skins): am Stück brauchte ein Teil 5,4 min, die meisten
+# 3 - 60 s, und gleichzeitig laufend wartete alles auf den einen Teil. Verschränkt sind die Teile etwa gleich schwer.
+static func part_indices(n: int, part: int, parts: int) -> Array:
+	return range(part, n, maxi(parts, 1))
 
 
 # ====================================================
@@ -350,13 +352,13 @@ func equipment(importer, part: int, parts: int) -> Dictionary:
 	if lines.is_empty():
 		return {"error": LIST_EQUIP + " fehlt (erst der Schritt Figuren)"}
 	var stamp = Player.conv_stamp()
-	var r = slice(lines, part, parts)
+	var picked = part_indices(lines.size(), part, parts)
 	var skeletons = {} # Skelett-ECM -> {root, sk, bon} oder {}
 	var builder = null
 	var n_ski = 0
 	var n_ecm = 0
 	var failed = 0
-	for i in range(r[0], r[1]):
+	for i in picked:
 		var cols = lines[i].split("\t")
 		var p: String = importer.find_game_file(cols[1]) if cols.size() > 1 else ""
 		if p == "":
@@ -428,12 +430,12 @@ func effects(importer, part: int, parts: int) -> Dictionary:
 	var lines = read_list(LIST_GFX)
 	if lines.is_empty():
 		return {"error": LIST_GFX + " fehlt (erst der Schritt Figuren)"}
-	var r = slice(lines, part, parts)
+	var picked = part_indices(lines.size(), part, parts)
 	var failed = 0
-	for i in range(r[0], r[1]):
+	for i in picked:
 		var err: String = importer.ensure_gfx(lines[i])
 		if err != "":
 			importer.warn(err)
 			failed += 1
 		collect(importer)
-	return {"text": "Teil %d / %d: %d GFX, %d nicht umgewandelt" % [part + 1, parts, r[1] - r[0] - failed, failed]}
+	return {"text": "Teil %d / %d: %d GFX, %d nicht umgewandelt" % [part + 1, parts, picked.size() - failed, failed]}

@@ -15,10 +15,19 @@ extends SceneTree
 #   --job=oberflaeche --part=<gemeinsam|Deu|Eng|Franz> --root=...   Oberfläche: Bilder, Dialoge (fertig gelesen),
 #       Texttabellen, Schriften (P2f4, client_ui.gd)
 #   --job=klaenge --root=...    Klänge der Figuren, des Clients und der Oberfläche, Musik (P2f5, client_sounds.gd)
+#   --job=paket --out=<Datei>
+#       Daten-Paket (P4-C): alle Dateien unter res://ECM_Import mit PCKPacker in eine .pck (Pfade res://ECM_Import/...), ohne
+#       .uid (die UIDs stehen im uid_cache.bin des Godot-Exports), ohne Ordner mit .gdignore, ohne Zwischendateien; Dateien mit
+#       .import wie Godots Export: die .import und die importierten Dateien ("keep": die Datei selbst, "skip": nichts). Erst in
+#       <Datei>.tmp, dann umbenennen. Godots Export brauchte für dieselben Dateien ~10 ms CPU je Datei (131.000: 22 min),
+#       PCKPacker 20 s. Das exportierte Spiel lädt das Paket beim Start (game/main.gd load_data_packs).
 #   --job=cleanup
-#       Verwaiste Dateien unter res://ECM_Import in den Papierkorb: alte Text-Szenen (.tscn) neben ihrer binären Szene
-#       (.scn, P2c) und Shader-Dateien (P1), die keine Szene mehr braucht. Gelöscht wird nur, worauf keine übrige Szene
-#       oder Ressource verweist (ResourceLoader.get_dependencies).
+#       Verwaiste Dateien unter res://ECM_Import: alte Text-Szenen (.tscn) neben ihrer binären Szene (.scn, P2c; Maps seit
+#       P4-C) in den Papierkorb, Shader-Dateien (P1), die keine Szene mehr braucht, gelöscht (nach Text benannt, jede
+#       Umwandlung legt sie wieder an; der Papierkorb kostete ~15 ms je Datei - 47.737 alte Shader samt .uid: 24 min).
+#       Weg kommt nur, worauf keine übrige Szene oder Ressource verweist (ResourceLoader.get_dependencies). Zwischendateien
+#       abgebrochener Prozesse (safe_write.gd, P4-C) werden gelöscht - der Schritt läuft erst, wenn kein Umwandlungs-Prozess
+#       mehr arbeitet.
 # Letzte Zeile "EXPORT-JOB OK ..." bzw. "EXPORT-JOB FEHLER ...", Rückgabewert 0 / 1.
 # ====================================================
 
@@ -27,6 +36,8 @@ const Assets = preload("client_assets.gd")
 const Tables = preload("client_tables.gd")
 const UIConv = preload("client_ui.gd")
 const Sounds = preload("client_sounds.gd")
+const SafeWrite = preload("../ECM/safe_write.gd")
+const ECM_CACHE_DIR = "user://cache/ecm" # angelica_player.gd
 const IMPORT_ROOT = "res://ECM_Import"
 const SHADER_DIR = Importer.SHADER_DIR
 const RESOURCE_EXT = ["tscn", "scn", "res", "tres"]
@@ -44,6 +55,7 @@ func _initialize() -> void:
 		"tabellen", "oberflaeche": out = _tables(args)
 		"klaenge": out = _sounds(args)
 		"cleanup": out = _cleanup()
+		"paket": out = _pack(args)
 		_: out = {"error": "unbekannter Schritt '%s' (--job=map oder --job=cleanup)" % args.get("job", "")}
 	if out.has("error"):
 		print("EXPORT-JOB FEHLER ", out["error"])
@@ -133,6 +145,11 @@ func _sounds(args: Dictionary) -> Dictionary:
 	return {"text": "%s, %d ms, %d Dateien, %d Hinweise" % [res["text"], Time.get_ticks_msec() - t0, sounds.written.size(), sounds.warnings.size()]}
 
 func _cleanup() -> Dictionary:
+	var temps = []
+	for dir in [IMPORT_ROOT, ECM_CACHE_DIR]:
+		_collect_temps(dir, temps)
+	for t in temps:
+		DirAccess.remove_absolute(t)
 	var files = []
 	_collect(IMPORT_ROOT, files)
 	var candidates = {}
@@ -179,6 +196,68 @@ func _cleanup() -> Dictionary:
 		return {"error": text + ", %d ließen sich nicht verschieben" % failed}
 	return {"text": text}
 
+
+func _pack(args: Dictionary) -> Dictionary:
+	var out = str(args.get("out", ""))
+	if out == "":
+		return {"error": "--out fehlt"}
+	var t0 = Time.get_ticks_msec()
+	var files = []
+	_collect_pack(IMPORT_ROOT, files)
+	files.sort()
+	DirAccess.make_dir_recursive_absolute(out.get_base_dir())
+	var tmp = out + ".tmp"
+	var packer = PCKPacker.new()
+	var err = packer.pck_start(tmp)
+	if err != OK:
+		return {"error": "%s nicht schreibbar (%s)" % [tmp, error_string(err)]}
+	for f in files:
+		err = packer.add_file(f, f)
+		if err != OK:
+			DirAccess.remove_absolute(tmp)
+			return {"error": "%s nicht gepackt (%s)" % [f, error_string(err)]}
+	err = packer.flush(false)
+	if err == OK:
+		err = DirAccess.rename_absolute(tmp, out)
+	if err != OK:
+		DirAccess.remove_absolute(tmp)
+		return {"error": "%s nicht geschrieben (%s)" % [out, error_string(err)]}
+	var size = FileAccess.open(out, FileAccess.READ).get_length()
+	return {"text": "%s: %d Dateien, %.2f GB, %d ms" % [out.get_file(), files.size(), size / 1073741824.0, Time.get_ticks_msec() - t0]}
+
+# Dateien für das Daten-Paket (wie Godots Export: Ordner mit .gdignore nicht, importierte über ihre .import)
+func _collect_pack(dir: String, out: Array) -> void:
+	if FileAccess.file_exists(dir.path_join(".gdignore")):
+		return
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension() in ["uid", "import"] or f.begins_with(".") or SafeWrite.is_temp(f):
+			continue
+		var p = dir.path_join(f)
+		if FileAccess.file_exists(p + ".import"):
+			var cfg = ConfigFile.new()
+			if cfg.load(p + ".import") == OK:
+				var importer = str(cfg.get_value("remap", "importer", ""))
+				if importer == "skip":
+					continue
+				if importer != "keep":
+					out.append(p + ".import")
+					for d in cfg.get_value("deps", "dest_files", []):
+						out.append(str(d))
+					continue
+		out.append(p)
+	for sub in DirAccess.get_directories_at(dir):
+		_collect_pack(dir.path_join(sub), out)
+
+# Zwischendateien (safe_write.gd TEMP_MARK) jeder Endung
+func _collect_temps(dir: String, out: Array) -> void:
+	var d = DirAccess.open(dir)
+	if d == null:
+		return
+	for f in d.get_files():
+		if SafeWrite.is_temp(f):
+			out.append(dir.path_join(f))
+	for sub in d.get_directories():
+		_collect_temps(dir.path_join(sub), out)
 
 func _collect(dir: String, out: Array) -> void:
 	var d = DirAccess.open(dir)

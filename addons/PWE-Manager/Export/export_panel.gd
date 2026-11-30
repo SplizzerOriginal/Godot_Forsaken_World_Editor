@@ -5,8 +5,10 @@ extends EditorDock
 # Leiste "EXPORT" unten im Editor (Performance-Fahrplan P2f): links der Client, rechts der Server, je ein Knopf für
 # Linux, Windows, macOS, iOS und Android. Bisher arbeitet nur "Client Export for Linux" (client_export.gd); der
 # Server für Linux folgt (P2g), die übrigen Plattformen sind noch ohne Funktion.
-# Darunter: Speichergrenze (GB je Umwandlungs-Prozess; gemerkt in den Projekt-Metadaten "export"), "alles neu"
-# (auch schon aktuelle Maps umwandeln), "nur Maps" (z.B. s9,s31; leer = alle), Abbrechen, Fortschritt und Protokoll.
+# Darunter: Prozesse (gleichzeitig, 0 = automatisch nach Kernen), Puffer (Speicher, der anderen Programmen bleibt; automatisch
+# oder eingestellt; beides gemerkt in den Projekt-Metadaten "export"), "alles neu" (auch schon aktuelle Maps umwandeln),
+# "nur Maps" (z.B. s9,s31; leer = alle), Abbrechen, Fortschritt und Protokoll; daneben die erkannten Kerne und der Speicher
+# (Performance-Fahrplan P4-C, client_export.gd).
 # Spieldaten-Ordner: wie in der Leiste ECM-GFX-MAP. Ergebnis und Protokolle: res://Export/ (vom Editor nicht erfasst).
 # ====================================================
 
@@ -18,7 +20,10 @@ const PLATFORMS = ["Linux", "Windows", "MacOS", "iOS", "Android"]
 
 var _client_buttons = {}
 var _server_buttons = {}
-var _ram: SpinBox
+var _procs: SpinBox
+var _reserve: SpinBox
+var _reserve_auto: CheckBox
+var _machine: Label
 var _force: CheckBox
 var _maps: LineEdit
 var _cancel_btn: Button
@@ -48,22 +53,35 @@ func _init() -> void:
 		var sb: Button = _server_buttons[p]
 		cb.disabled = p != "Linux"
 		cb.tooltip_text = "Noch ohne Funktion" if p != "Linux" else \
-			"Alle Maps einzeln umwandeln (je ein eigener Prozess), aufräumen, dann als Linux-Programm nach res://Export/Client-Linux exportieren"
+			"Alle Maps und Daten umwandeln (je Schritt ein eigener Prozess, mehrere gleichzeitig), aufräumen, dann als Linux-Programm nach res://Export/Client-Linux exportieren"
 		sb.disabled = true
 		sb.tooltip_text = "Funktion folgt (Performance-Fahrplan P2g)" if p == "Linux" else "Noch ohne Funktion"
 	(_client_buttons["Linux"] as Button).pressed.connect(_start_client_linux)
 
 	var opts = HBoxContainer.new()
 	box.add_child(opts)
-	var ram_label = Label.new()
-	ram_label.text = "Speichergrenze (GB):"
-	opts.add_child(ram_label)
-	_ram = SpinBox.new()
-	_ram.min_value = 1
-	_ram.max_value = 256
-	_ram.step = 0.5
-	_ram.tooltip_text = "Ein Umwandlungs-Prozess startet erst, wenn so viel Speicher frei ist, und wird abgebrochen, wenn er mehr belegt"
-	opts.add_child(_ram)
+	var procs_label = Label.new()
+	procs_label.text = "Prozesse:"
+	opts.add_child(procs_label)
+	_procs = SpinBox.new()
+	_procs.min_value = 0
+	_procs.max_value = max(1, OS.get_processor_count())
+	_procs.step = 1
+	_procs.tooltip_text = "Wie viele Umwandlungs-Prozesse gleichzeitig laufen; 0 = automatisch (Kerne - 1). Weniger, wenn der Speicher nicht reicht."
+	opts.add_child(_procs)
+	var reserve_label = Label.new()
+	reserve_label.text = "Puffer (GB):"
+	opts.add_child(reserve_label)
+	_reserve = SpinBox.new()
+	_reserve.min_value = 0.5
+	_reserve.max_value = 64
+	_reserve.step = 0.5
+	_reserve.tooltip_text = "Speicher, der anderen Programmen und dem System bleibt; ein Prozess startet nur, wenn danach noch so viel frei ist"
+	opts.add_child(_reserve)
+	_reserve_auto = CheckBox.new()
+	_reserve_auto.text = "auto"
+	_reserve_auto.tooltip_text = "Puffer automatisch: 12 % des Arbeitsspeichers, mindestens 3 GB, höchstens 8 GB"
+	opts.add_child(_reserve_auto)
 	_force = CheckBox.new()
 	_force.text = "Alles neu"
 	_force.tooltip_text = "Auch Maps umwandeln, die schon mit dem jetzigen Code umgewandelt sind"
@@ -98,6 +116,10 @@ func _init() -> void:
 	_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	opts.add_child(_status)
 
+	_machine = Label.new()
+	_machine.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+	box.add_child(_machine)
+
 	_log = TextEdit.new()
 	_log.editable = false
 	_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -112,12 +134,37 @@ func _init() -> void:
 
 func _ready() -> void:
 	var settings = EditorInterface.get_editor_settings()
-	var physical = float(OS.get_memory_info().get("physical", 0)) / 1073741824.0
-	var def = clamp(floor(physical / 2.0), 2.0, 12.0) if physical > 0.0 else 8.0
-	_ram.value = float(settings.get_project_metadata(META_SECTION, "ram_gb", def))
+	_procs.value = int(settings.get_project_metadata(META_SECTION, "prozesse", 0))
+	var reserve = float(settings.get_project_metadata(META_SECTION, "puffer_gb", -1.0))
+	_reserve_auto.button_pressed = reserve < 0.0
+	_reserve.value = reserve if reserve >= 0.0 else ClientExport.auto_reserve() / ClientExport.GB
+	_reserve.editable = reserve >= 0.0
 	_maps.text = str(settings.get_project_metadata(META_SECTION, "maps", ""))
-	_ram.value_changed.connect(func(v): settings.set_project_metadata(META_SECTION, "ram_gb", v))
+	_procs.value_changed.connect(func(v):
+		settings.set_project_metadata(META_SECTION, "prozesse", int(v))
+		_show_machine())
+	_reserve.value_changed.connect(func(v):
+		if not _reserve_auto.button_pressed:
+			settings.set_project_metadata(META_SECTION, "puffer_gb", v)
+		_show_machine())
+	_reserve_auto.toggled.connect(func(on):
+		_reserve.editable = not on
+		if on:
+			_reserve.set_value_no_signal(ClientExport.auto_reserve() / ClientExport.GB)
+		settings.set_project_metadata(META_SECTION, "puffer_gb", -1.0 if on else _reserve.value)
+		_show_machine())
 	_maps.text_changed.connect(func(t): settings.set_project_metadata(META_SECTION, "maps", t))
+	_show_machine()
+
+# Erkannter Rechner und was daraus wird (P4-C)
+func _show_machine() -> void:
+	var cpu = ClientExport.cpu_info()
+	var procs = int(_procs.value) if _procs.value > 0 else ClientExport.auto_processes(cpu)
+	var reserve = -1.0 if _reserve_auto.button_pressed else _reserve.value
+	_machine.text = "Rechner: %d Kerne / %d Threads, Speicher %.1f GB (frei %.1f GB) -> bis zu %d Prozesse gleichzeitig%s, Puffer %.1f GB%s" % [
+		cpu["cores"], cpu["threads"], ClientExport.total_memory() / ClientExport.GB, ClientExport.available_memory() / ClientExport.GB,
+		procs, " (automatisch)" if _procs.value <= 0 else "", ClientExport.reserve_setting(reserve) / ClientExport.GB,
+		" (automatisch)" if reserve < 0.0 else ""]
 
 # Plugin aus / Editor zu: laufenden Prozess beenden
 func _notification(what: int) -> void:
@@ -146,7 +193,8 @@ func _start_client_linux() -> void:
 		"root": root,
 		"maps": Array(_maps.text.replace(" ", "").split(",", false)),
 		"force": _force.button_pressed,
-		"ram_gb": _ram.value,
+		"processes": int(_procs.value),
+		"reserve_gb": -1.0 if _reserve_auto.button_pressed else _reserve.value,
 	})
 	if err != "":
 		_set_status("Nicht gestartet: " + err)
@@ -178,7 +226,11 @@ func _set_running(on: bool) -> void:
 	_cancel_btn.disabled = not on
 	_force.disabled = on
 	_maps.editable = not on
-	_ram.editable = not on
+	_procs.editable = not on
+	_reserve.editable = not on and not _reserve_auto.button_pressed
+	_reserve_auto.disabled = on
+	if not on:
+		_show_machine()
 
 func _set_status(text: String) -> void:
 	_status.text = text

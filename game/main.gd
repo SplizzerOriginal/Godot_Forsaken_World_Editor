@@ -10,6 +10,7 @@ extends Node
 #            (client/login_screen.gd; ohne Spieldaten das einfache Fenster client/client.gd); vorher der Renderer aus den
 #            Einstellungen (client/renderer.gd: anderer als der laufende -> Neustart) und die Klang-Busse (client/audio.gd)
 # Statt Autoloads hängen Netz und Sitzung hier, so braucht project.godot keine Einträge.
+# Exportiertes Spiel: zuerst die Zusatz-Pakete neben dem Programm (load_data_packs, PWE-Client.daten.pck mit res://ECM_Import).
 # ====================================================
 
 const Settings = preload("common/settings.gd")
@@ -35,6 +36,7 @@ static func role() -> int:
 	return Role.CLIENT
 
 func _ready() -> void:
+	load_data_packs()
 	match role():
 		Role.SERVER:
 			Engine.max_fps = 60 # ohne Fenster sonst Dauerlast
@@ -56,6 +58,21 @@ func _ready() -> void:
 				_add(Client.new(), "Client")
 			if Settings.user_args().has("smoke"):
 				_add(Smoke.new(), "Smoke")
+
+# Exportiertes Spiel: Zusatz-Pakete <Programm>.<Teil>.pck neben dem Programm laden (Leiste EXPORT, Schritt Daten-Paket,
+# Performance-Fahrplan P4-C: Godots Export packt res://ECM_Import nicht mehr selbst, das ist ~60-mal schneller). Vor allem
+# anderen, sonst fehlen Maps, Modelle und Daten.
+static func load_data_packs() -> void:
+	if not OS.has_feature("template"):
+		return
+	var exe = OS.get_executable_path()
+	var dir = exe.get_base_dir()
+	var base = exe.get_file().get_basename() + "."
+	var names = Array(DirAccess.get_files_at(dir)).filter(func(f): return f.begins_with(base) and f.ends_with(".pck") and f != base + "pck")
+	names.sort()
+	for f in names:
+		if not ProjectSettings.load_resource_pack(dir.path_join(f)):
+			push_error("Paket nicht geladen: " + dir.path_join(f))
 
 func _add(node: Node, node_name: String) -> void:
 	node.name = node_name

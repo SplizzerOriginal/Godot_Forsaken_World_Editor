@@ -477,11 +477,18 @@ Sicherheit
   - Ohne --dtls ist die Verbindung unverschlüsselt (Passwort lesbar im Netz): nur LAN / localhost.
     Vor dem Betrieb im Internet Server und Clients mit --dtls (bzw. dtls = true) starten.
 
-Export über die Leiste EXPORT (Plugin, Performance-Fahrplan P2f): "Client Export for Linux" wandelt alle
-  Maps um (jede in einem eigenen Godot-Prozess, mit Speichergrenze; schon aktuelle werden übersprungen), räumt
-  verwaiste Import-Dateien auf (Papierkorb), legt die Vorlage "PWE-Client Linux" an und exportiert nach
-  res://Export/Client-Linux (PWE-Client.x86_64 + PWE-Client.pck). Ohne Editor dasselbe:
-    godot --headless --path <Projekt> -s res://addons/PWE-Manager/Export/export_cli.gd -- [--maps=s9,s31]
+Export über die Leiste EXPORT (Plugin, Performance-Fahrplan P2f / P4-C): "Client Export for Linux" wandelt alle
+  Maps um (jede in einem eigenen Godot-Prozess; schon aktuelle werden übersprungen), räumt verwaiste Import-Dateien
+  auf (alte Szenen in den Papierkorb, verwaiste Shader gelöscht), legt die Vorlage "PWE-Client Linux" an und exportiert nach res://Export/Client-Linux
+  (PWE-Client.x86_64 + PWE-Client.pck). Die Umwandlungs-Prozesse laufen gleichzeitig (P4-C): "Prozesse" 0 = automatisch
+  Kerne - 1; ein Prozess startet nur, wenn der freie Speicher abzüglich "Puffer" (für andere Programme, automatisch
+  12 % des Arbeitsspeichers, 3 - 8 GB) für seine Schätzung aus dem letzten Lauf reicht; wird es knapp, endet der zuletzt
+  gestartete und läuft später allein. Aufräumen und Godot-Export laufen allein am Ende. Die Map-Szene ist binär
+  (<map>.scn): der Godot-Export wandelt dann nichts mehr um und braucht um 2 GB (vorher bei 46 neu umgewandelten Maps
+  über 12 GB). res://ECM_Import packt der Schritt Daten-Paket mit PCKPacker nach PWE-Client.daten.pck (20 s statt ~20 min
+  im Godot-Export); das exportierte Spiel lädt es beim Start (main.gd load_data_packs) - es gehört neben das Programm.
+  Ohne Editor dasselbe:
+    godot --headless --path <Projekt> -s res://addons/PWE-Manager/Export/export_cli.gd -- [--maps=s9,s31] [--prozesse=N] [--puffer=GB]
   Dazu (P2f2) die Spielfiguren aller Rassen samt Aktionen, alle Rüstungs-Skins und Waffen und alle GFX der Angriffe,
   Fertigkeiten und Statuseffekte (Schritte Figuren, Ausrüstung, Effekte; zusammen ~10 min, mehrere GB); dazu (P2f3)
   Tabellen, Lua, Quests, Konfigurationen und Wegekarten als Ressourcen unter res://ECM_Import/data (Schritt Tabellen,
