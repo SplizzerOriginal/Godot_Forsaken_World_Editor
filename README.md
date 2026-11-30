@@ -11,6 +11,48 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
+<summary><b>2026-11-30</b> – world map and teleporters, settings and music, multi-core export</summary>
+
+**World map & travel**
+- **M** opens the area map like the original: zone image, marks, monsters with levels, your own cursor;
+  a click starts auto-pathing.
+- World view with the regions of the original world map: white outline on hover, a click opens that world's zone map.
+- Teleport stone NPCs: teleport window on the world map as it was before the Stormlegion destroyed the regions,
+  dotted routes, fee and level checks.
+- Changing worlds without logging in again; auto-pathing plans walking and teleports across worlds
+  and says why no route exists (level, money, map not converted).
+
+**Settings & sound**
+- Settings window from the system menu: music and effects on/off, volume sliders for music, effects and ambience,
+  Vulkan / OpenGL (restarts the client on request).
+- Login music, area music and day/night ambient sounds like the original.
+
+**Skills & effects**
+- Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
+- Effects with hundreds of particles no longer drag the frame rate down.
+- Projectiles leave with the cast animation; no more hitch when status effects like the ice arrow's frost start.
+- Transparency under Vulkan now matches the original (and OpenGL).
+
+**Models & interface**
+- Monster sizes from the original model files (some monsters were far too big or small).
+- Dialogs can be moved with the mouse; "Create account" no longer covers the login box.
+- The loading screen fills the window; the character list shows the right class icons.
+
+**Export & editor**
+- The export runs on several cores; core count and free memory are detected automatically, with a memory buffer
+  for other programs (test project with 7 maps: 1 min 38 s instead of ~45 min).
+- The final export step needs ~1.5 GB of memory instead of over 12 GB. The converted data ships as a second file
+  `PWE-Client.daten.pck`, which belongs next to the program.
+- Importing a large map in the editor runs in its own process (map s1: 3.4 GB instead of 12.5 GB editor memory).
+- The editor camera moves smoothly over large maps.
+- Fixed: region outlines on the world map were missing in the exported client; cleanup takes seconds instead of minutes.
+
+**Tests**
+- Walk test with a frame-time limit; picture comparison Vulkan / OpenGL.
+
+</details>
+
+<details>
 <summary><b>2026-11-23</b> – standalone Linux client, smooth first skill cast</summary>
 
 **Export**
@@ -129,15 +171,16 @@ an editor plugin that reads the original game data, plus a playable client/serve
 
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
-- Werewolf: Moon Mist and transformation; the dark shield skill (cost, cooldown, performance).
+- Werewolf: Moon Mist and transformation.
+- Map loading in chunks with distance fog (faster map loading and world changes, less memory).
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
 - Separate quest bag in the inventory.
 - Combat rules: skills need a weapon, no attacking while running, auto-attack on the hotbar.
 - Quest markers (main quests first), class-specific quest rewards, location-bound quest items.
 - HUD: EXP numbers, portraits, comparison tooltip for equipment.
-- UI scaling with the window size; loading screen, login window, class icons in the character editor.
-- Models: monster sizes, player eyes, missing textures, helmets.
+- UI scaling with the window size; movable windows (cross handle), extra hotbars and the hotbar lock.
+- Models: player eyes, missing textures, helmets.
 - Effects: charge effect.
 - Name plates hidden behind buildings; water shader in s31.
 - Chat channels and tabs (system, world, whisper).
