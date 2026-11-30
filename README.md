@@ -46,10 +46,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Still open: short hitches when a large tile appears.
 
 **Shaders**
-- Particles, rings, lightning, paraboloids and grid decals now share one shader per effect type and render variant
-  instead of one per effect, pixel-identical to before. Every distinct shader cost the graphics driver about 5 MB.
-- World changes are about twice as fast (Port Kalaires 5.6 s instead of 10.2 s, s31 4.6 s instead of 10.3 s) and the
-  client stays at about 3.4 GB over many world changes (before: 4.5 GB). Decals and trails follow.
+- All effects (particles, decals, trails, rings, lightning, grids) now share one shader per effect type and render
+  variant instead of one per effect, pixel-identical to before: a full conversion produces 95 shaders instead of
+  about 40,000. Every distinct shader cost the graphics driver about 5 MB.
+- World changes are more than twice as fast (Port Kalaires 4.7 s instead of 10.2 s, s31 4.1 s instead of 10.3 s), and
+  the client starts at 1.6 GB and stays at about 2.4 GB over many world changes (before: 2.2 GB and 4.5 GB).
 
 **Skills & effects**
 - Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
@@ -196,8 +197,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
 - Werewolf: Moon Mist and transformation.
-- Shared shaders for decals and trails (less graphics-driver memory, faster loading); additive effects fading out in
-  the fog instead of showing their square frames.
+- Additive effects fading out in the fog instead of showing their square frames.
 - Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original.
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
