@@ -92,6 +92,9 @@ func _run() -> void:
 		return _end()
 	var map_root: Node3D = packed.instantiate()
 	root.add_child(map_root)
+	var tiles = map_root.get_node_or_null("Kacheln") # Map in Kacheln (P5-C): für feste Bilder alle sofort
+	if tiles != null and tiles.has_method("load_all"):
+		tiles.load_all()
 	terrain = load(HEIGHTMAP).new()
 	var herr = terrain.load_dir(load(SPAWN_BUILDER).server_dir().path_join("data").path_join(MAP))
 	if herr != "":

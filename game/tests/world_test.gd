@@ -193,8 +193,16 @@ func _run(game: Node) -> void:
 	await _fog_and_sight(w)
 	await _settings_and_music(w)
 	await _midmap(w)
-	_check("Gebäude-Kollision vorab beim Map-Import gespeichert und geladen (P2b): %s" % str(w.collision_info),
-		str(w.collision_info.get("source", "")).ends_with("(vorab)") and int(w.collision_info.get("hulls", 0)) > 10000 and w._buildings != null)
+	# Kollision: mit Kacheln (P5-C) in den Kacheln, sonst vorab beim Map-Import gespeichert (P2b)
+	var tiled = w.tiles != null
+	# (je Kachel ein Gelände-Körper "Kollision", Gebäude-Körper "KollisionGebaeude" nur wo Gebäude stehen; die Geländehöhe
+	# der Figur schließt diese aus, world_screen _building_bodies)
+	var tile_bodies = w.map_nodes("Kollision").size() if tiled else 0
+	var building_bodies = w._building_bodies().size() if tiled else 0
+	_check("Kollision %s: %s, %d Gelände- / %d Gebäude-Körper in den Kacheln" % ["aus den Kacheln (P5-C)" if tiled
+		else "vorab beim Map-Import gespeichert und geladen (P2b)", str(w.collision_info), tile_bodies, building_bodies],
+		(tiled and tile_bodies == w.tiles.loaded.size() and tile_bodies > 0 and building_bodies > 0) or (not tiled
+		and str(w.collision_info.get("source", "")).ends_with("(vorab)") and int(w.collision_info.get("hulls", 0)) > 10000 and w._buildings != null))
 	await _skills(w) # schließt das Fenster "Neue Fertigkeiten" (es läge sonst über der Welt)
 	await _hud(w, other)
 	await _quests(w)
@@ -1213,11 +1221,13 @@ func _fog_and_sight(w) -> void:
 	var h = w.hud
 	var env: Environment = w._environment()
 	var f: Array = w.fog.current().duplicate() if w.fog != null else []
-	var bld = w.map_root.get_node_or_null("Buildings")
-	var gis: Array = bld.find_children("*", "GeometryInstance3D", true, false) if bld != null else []
-	var objs = w.map_root.get_node_or_null("Objects")
+	var gis: Array = []
+	for b in w.map_nodes("Buildings"):
+		gis.append_array(b.find_children("*", "GeometryInstance3D", true, false))
+	var all_objs: Array = w.map_nodes("Objects")
+	var objs = all_objs[0] if not all_objs.is_empty() else null
 	var ranges_ok = not gis.is_empty() and gis.all(func(g): return absf(g.visibility_range_end - 184.0) < 0.01)
-	var load_r = float(objs.Load_Radius) if objs != null else -1.0
+	var load_r = float(objs.Load_Radius) if objs != null and all_objs.all(func(o): return absf(o.Load_Radius - objs.Load_Radius) < 0.01) else -1.0
 	_check("Nebel am Start von s9: Bereich %s, Nebel %s, an %s, Hintergrund %s; Sichtstufe %d, Kamera %.0f m, Gebäude bis 184 m %s (%d Netze), Objekte bis %.0f m" % [
 		w.fog.area_key if w.fog != null else "-", str(f), str(env.fog_enabled if env != null else false), env.background_color.to_html(false) if env != null else "-",
 		w.sight_level, w.player.camera.far, str(ranges_ok), gis.size(), load_r],
@@ -1516,7 +1526,7 @@ func _gfx_refresh(w) -> void:
 	var swap_info = "kein Karten-Effekt"
 	for n in w.map_root.find_children("*", "Node3D", true, false):
 		var p: String = n.scene_file_path
-		if p == "" or n.owner != w.map_root or R.gfx_path(p) == "" or not n.has_meta("valid_time"):
+		if p == "" or not w._map_owned(n) or R.gfx_path(p) == "" or not n.has_meta("valid_time"):
 			continue
 		var parent = n.get_parent()
 		var nm = n.name

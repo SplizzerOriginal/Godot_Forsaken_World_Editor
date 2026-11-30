@@ -15,6 +15,9 @@ extends SceneTree
 # ersten Besuch. Prüft je Wiederbesuch, dass die alte Welt frei ist: statischer Speicher höchstens REVISIT_STATIC_MB und
 # Ressourcen höchstens REVISIT_RES über dem ersten Besuch (vorher hielten die GFX-Vorräte jede besuchte Map fest), und je
 # Wechsel höchstens CHANGE_LIMIT_MS. --ohne-runde: ohne die Runde über WAYPOINTS (nur Betreten und Wechsel messen).
+# --flug=s1 (P5-D, Map in Kacheln): danach in diese Map wechseln und die Figur ohne Physik FLY_SPEED m/s FLY_SECONDS lang
+# quer über die Map bewegen (Höhe FLY_HEIGHT) - die Kacheln laden nach und werden frei; gemessen: Bildzeiten, eingehängte /
+# freigegebene Kacheln, Speicher; mit --frame-limit auch "längstes Bild < Grenze".
 # Ende: "LAUF-TEST OK" (Exit 0) oder "LAUF-TEST FEHLER" (Exit 1), nach 400 s (+ 90 s je Wechsel) Abbruch (Exit 2).
 # ====================================================
 
@@ -31,6 +34,9 @@ const STARTS = {"s9": Vector3(-144.556, 101.998, 34.636), "s31": Vector3(-294.96
 const REVISIT_STATIC_MB = 200.0 # --wechsel: statischer Speicher beim Wiederbesuch höchstens so viel über dem ersten Besuch
 const REVISIT_RES = 0.1 # ebenso die Zahl der Ressourcen (Anteil)
 const CHANGE_LIMIT_MS = 30000 # ein Weltwechsel bis zum Spiel
+const FLY_SPEED = 15.0 # m/s (--flug)
+const FLY_SECONDS = 60.0
+const FLY_HEIGHT = 40.0 # m über dem Startpunkt
 const SLOW_MS = 50.0 # Bilder ab hier zählen als Ruckler
 const TOP = 12 # so viele längste Bilder im Bericht
 
@@ -47,6 +53,7 @@ var _marks = {} # Bild (Engine.get_process_frames) -> {Abschnitt: µs}: physics,
 var _measuring = false
 var _w = null
 var _changes: Array = [] # --wechsel: Maps nacheinander
+var _fly = "" # --flug: Map für den Flug über die Kacheln
 var _waypoints: Array = WAYPOINTS
 
 
@@ -56,9 +63,10 @@ func _initialize() -> void:
 	_changes = Array(str(args.get("wechsel", "")).split(",", false))
 	if args.has("ohne-runde"):
 		_waypoints = []
+	_fly = str(args.get("flug", ""))
 	var game = load("res://game/main.tscn").instantiate()
 	root.add_child(game)
-	create_timer(400.0 + 90.0 * _changes.size()).timeout.connect(func(): _end(2))
+	create_timer(400.0 + 90.0 * _changes.size() + (FLY_SECONDS + 90.0 if _fly != "" else 0.0)).timeout.connect(func(): _end(2))
 	_run.call_deferred(game)
 
 func _process(_delta: float) -> bool:
@@ -192,7 +200,98 @@ func _run(game: Node) -> void:
 			not sorted.is_empty() and sorted[0][0] < frame_limit)
 	if not _changes.is_empty():
 		await _world_changes(w.map_name, Time.get_ticks_msec() - t_enter)
+	if _fly != "":
+		await _fly_over(_fly)
 	_end(0 if failures == 0 else 1)
+
+# --flug: Figur ohne Physik quer über die Map (Kacheln laden nach, werden frei), Bildzeiten messen
+func _fly_over(m: String) -> void:
+	if ls.world == null or ls.world.map_name != m:
+		var w_old = ls.world
+		var old_id = w_old.get_instance_id()
+		var r = await ls.session.debug_world(int(m.trim_prefix("s")), STARTS.get(m, Vector3.ZERO))
+		if r["code"] != Proto.Code.OK or not r["data"].get("enter") is Dictionary:
+			_check("Flug: Wechsel nach %s" % m, false)
+			return
+		w_old.ready_in_world = false
+		ls.change_world(r["data"]["enter"])
+		if not await _until(func(): return ls.world != null and ls.world.get_instance_id() != old_id and ls.world.ready_in_world, 120.0):
+			_check("Flug: Welt %s geladen" % m, false)
+			return
+	var w = ls.world
+	_w = w
+	var tiles = w.tiles
+	if tiles == null:
+		_check("Flug über %s: Map in Kacheln" % m, false)
+		return
+	await create_timer(3.0).timeout
+	var lo = Vector2(INF, INF)
+	var hi = Vector2(-INF, -INF)
+	for k in tiles.Tiles:
+		var rc: Rect2 = tiles.Tiles[k][1]
+		lo = lo.min(rc.position)
+		hi = hi.max(rc.end)
+	var start: Vector3 = w.player.global_position
+	var y = start.y + FLY_HEIGHT
+	# Bahn: vom Start nach Westen bis an den Rand, dann nach Osten (so lange die Zeit reicht)
+	var path = [Vector3(start.x, y, start.z), Vector3(lo.x + 64.0, y, start.z), Vector3(hi.x - 64.0, y, start.z)]
+	var loaded_n = [0]
+	var freed_n = [0]
+	var on_load = func(_t): loaded_n[0] += 1
+	var on_free = func(_k): freed_n[0] += 1
+	tiles.tile_loaded.connect(on_load)
+	tiles.tile_freed.connect(on_free)
+	tiles.debug_events = {}
+	var frames_at: Array = []
+	w.player.set_physics_process(false)
+	var rss0 = _rss_mb()
+	var times: Array = []
+	var seg = 0
+	var at: Vector3 = path[0]
+	var t_end = Time.get_ticks_msec() + int(FLY_SECONDS * 1000.0)
+	var last = Time.get_ticks_usec()
+	while Time.get_ticks_msec() < t_end and seg < path.size() - 1:
+		await process_frame
+		var now = Time.get_ticks_usec()
+		var dt = (now - last) / 1000000.0
+		times.append((now - last) / 1000.0)
+		frames_at.append(Engine.get_process_frames() - 1)
+		last = now
+		var to: Vector3 = path[seg + 1]
+		var step = FLY_SPEED * dt
+		if at.distance_to(to) <= step:
+			at = to
+			seg += 1
+		else:
+			at = at.move_toward(to, step)
+		w.player.global_position = at
+	w.player.set_physics_process(true)
+	tiles.tile_loaded.disconnect(on_load)
+	tiles.tile_freed.disconnect(on_free)
+	var sorted = times.duplicate()
+	sorted.sort()
+	sorted.reverse()
+	var total = 0.0
+	for t in times:
+		total += t
+	var slow = times.filter(func(t): return t >= SLOW_MS).size()
+	print("LAUF-TEST: Flug über %s: %d Bilder, Mittel %.1f ms, %d ab %.0f ms, längste %s ms; Kacheln eingehängt %d, frei %d, jetzt %d von %d; RSS %.0f -> %.0f MB, statisch %.0f MB" % [
+		m, times.size(), total / maxf(1.0, times.size()), slow, SLOW_MS, str(sorted.slice(0, 6).map(func(t): return int(t))), loaded_n[0], freed_n[0],
+		tiles.loaded.size(), tiles.Tiles.size(), rss0, _rss_mb(), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
+	print("LAUF-TEST: Flug: teuerste Teile %s" % ", ".join(tiles.slow_units.map(func(u): return "%s %.0f ms" % [u[1], u[0]])))
+	var idx = range(times.size())
+	idx.sort_custom(func(a, b): return times[a] > times[b])
+	for i in idx.slice(0, 8):
+		var f = int(frames_at[i])
+		var ev = []
+		for d in [-1, 0, 1]:
+			ev.append(str(tiles.debug_events.get(f + d, "-")).replace("teil teil", "teil+").strip_edges().left(80))
+		print("LAUF-TEST:   Bild %.0f ms: davor %s | dabei %s | danach %s" % [times[i], ev[0], ev[1], ev[2]])
+	tiles.debug_events = null
+	_check("Flug über %s: Kacheln nachgeladen (%d) und frei (%d)" % [m, loaded_n[0], freed_n[0]], loaded_n[0] > 0 and freed_n[0] > 0)
+	if frame_limit > 0.0:
+		_check("Flug: längstes Bild %.1f ms < %.0f ms" % [sorted[0] if not sorted.is_empty() else 0.0, frame_limit],
+			not sorted.is_empty() and sorted[0] < frame_limit)
 
 # --wechsel: nacheinander in die Maps _changes wechseln (debug_world wie ein Teleport mit Weltwechsel), je Wechsel messen
 func _world_changes(first_map: String, _first_ms: int) -> void:
