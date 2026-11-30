@@ -98,6 +98,7 @@ const AuiManager = preload("ui/aui_manager.gd")
 const Settings = preload("../common/settings.gd")
 const Audio = preload("audio.gd")
 const Renderer = preload("renderer.gd")
+const ResourceMonitor = preload("resource_monitor.gd")
 const Proto = preload("../common/protocol.gd")
 const LUA = "res://addons/PWE-Manager/Data/angelica_lua.gd"
 const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
@@ -305,7 +306,7 @@ const TEXTS = {
 		"basic_attack": "Normaler Angriff", "basic_walk": "Gehen / Laufen", "basic_assist": "Unterstützen",
 		"basic_pickup": "Aufheben", "basic_invite": "Einladen", "basic_leave": "Gruppe verlassen", "basic_trade": "Handeln",
 		"basic_stall": "Verkaufsstand", "basic_interrupt": "Zaubern abbrechen",
-		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
+		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "resmon": "Ressourcenmonitor", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
 		"quest_new": "Neue Quest: %s", "quest_done": "Quest erfüllt: %s", "quest_failed": "Quest gescheitert: %s", "abandon_ask": "Wollt Ihr den ausgewählten Quest wirklich aufgeben?",
 		"gain_exp": "Ihr erhaltet %d EXP.", "gain_item": "Ihr erhaltet: %s x%d", "gain_gold": "Goldmünzen erhalten: %s.", "gain_bind": "Seelenmünzen erhalten: %s.",
 		"level_up": "Ihr habt Stufe %d erreicht!", "done_mark": "(erfüllt)", "quests_title": "Quests",
@@ -332,7 +333,7 @@ const TEXTS = {
 		"basic_attack": "Normal attack", "basic_walk": "Walk / Run", "basic_assist": "Assist",
 		"basic_pickup": "Pick up", "basic_invite": "Invite", "basic_leave": "Leave group", "basic_trade": "Trade",
 		"basic_stall": "Stall", "basic_interrupt": "Interrupt casting",
-		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
+		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "resmon": "Resource monitor", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
 		"quest_new": "New quest: %s", "quest_done": "Quest completed: %s", "quest_failed": "Quest failed: %s", "abandon_ask": "Do you really want to abandon the selected quest?",
 		"gain_exp": "You receive %d EXP.", "gain_item": "You receive: %s x%d", "gain_gold": "Gold Coins received: %s.", "gain_bind": "Soul Coins received: %s.",
 		"level_up": "You have reached level %d!", "done_mark": "(done)", "quests_title": "Quests",
@@ -359,7 +360,7 @@ const TEXTS = {
 		"basic_attack": "Attaque normale", "basic_walk": "Marcher / Courir", "basic_assist": "Assister",
 		"basic_pickup": "Ramasser", "basic_invite": "Inviter", "basic_leave": "Quitter le groupe", "basic_trade": "Échanger",
 		"basic_stall": "Échoppe", "basic_interrupt": "Interrompre le sort",
-		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
+		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "resmon": "Moniteur de ressources", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
 		"talk_to": "Parlez à %s", "return_to": "Retournez voir %s", "quest_new": "Nouvelle quête : %s", "quest_done": "Quête accomplie : %s",
 		"quest_failed": "Quête échouée : %s", "abandon_ask": "Voulez-vous vraiment abandonner la quête sélectionnée ?", "gain_exp": "Vous recevez %d EXP.", "gain_item": "Vous recevez : %s x%d",
 		"gain_gold": "Écus d'or reçus : %s.", "gain_bind": "Écus psy reçus : %s.", "level_up": "Vous avez atteint le niveau %d !", "done_mark": "(accomplie)",
@@ -1276,6 +1277,31 @@ func _setup_settings() -> void:
 		c2.add_item("Vulkan")
 		c2.add_item("OpenGL")
 		d._items["Combo_Renderer"] = c2
+		# darunter: Ressourcenmonitor an / aus - Kästchen wie die des Fensters (Vorlage das ausgegraute Chk_VerticalSync: nur
+		# das Quadrat, der Text steht wie bei "V-Sync" als eigene Beschriftung daneben; ein Klick darauf schaltet auch)
+		var chk = d.item("Chk_VerticalSync")
+		if chk is BaseButton:
+			var c3: BaseButton = chk.duplicate(0) # ohne die Verbindungen der Vorlage
+			c3.name = "Chk_ResMon"
+			c3.disabled = false
+			c3.modulate = Color.WHITE
+			c3.focus_mode = Control.FOCUS_NONE
+			c3.set_pressed_no_signal(false)
+			combo.get_parent().add_child(c3)
+			# unter "Grafik:", etwas eingerückt (links davon endet "Auto-Routing aus")
+			c3.position = Vector2(lab.position.x + 22.0, c2.position.y + c2.size.y + 4.0)
+			c3.toggled.connect(func(_on): _on_settings_command("Chk_ResMon"))
+			d._items["Chk_ResMon"] = c3
+			var l3: Control = lab.duplicate()
+			l3.name = "Lab_ResMon"
+			lab.get_parent().add_child(l3)
+			l3.position = Vector2(c3.position.x + c3.size.x + 4.0, c3.position.y + (c3.size.y - l3.size.y) * 0.5)
+			d._items["Lab_ResMon"] = l3
+			d.set_text("Lab_ResMon", texts()["resmon"])
+			l3.mouse_filter = Control.MOUSE_FILTER_STOP
+			l3.gui_input.connect(func(ev):
+				if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+					c3.button_pressed = not c3.button_pressed)
 
 func settings_open() -> bool:
 	return dialogs.has(SETTINGS) and dialogs[SETTINGS].visible
@@ -1292,7 +1318,7 @@ func open_settings() -> void:
 		return
 	var s = _settings()
 	_settings_saved = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon"]:
 		_settings_saved[k] = s.value(k)
 	_settings_show(_settings_saved)
 	var b = d.item("Btn_System")
@@ -1305,6 +1331,7 @@ func close_settings(revert: bool) -> void:
 	if revert and not _settings_saved.is_empty():
 		_apply_audio(_settings_saved)
 		sight_changed.emit(int(_settings_saved.get("sight", Settings.DEFAULTS["client"]["sight"])))
+		ResourceMonitor.show_monitor(bool(_settings_saved.get("resmon", false)))
 	if dialogs.has(SETTINGS):
 		aui.hide_dialog(dialogs[SETTINGS])
 
@@ -1317,6 +1344,7 @@ func _settings_show(v: Dictionary) -> void:
 	var c = d.item("Combo_Renderer")
 	if c is OptionButton:
 		c.select(maxi(0, RENDERERS.find(str(v["renderer"]))))
+	d.check_item("Chk_ResMon", bool(v.get("resmon", false)))
 	_settings_enable()
 
 # Häkchen geben ihre Regler frei (CDlgSettingSystem::OnTick)
@@ -1333,6 +1361,7 @@ func settings_values() -> Dictionary:
 		v[SETTINGS_SLIDERS[n]] = d.get_level(n)
 	var c = d.item("Combo_Renderer")
 	v["renderer"] = RENDERERS[clampi(c.selected, 0, RENDERERS.size() - 1)] if c is OptionButton else str(_settings_saved.get("renderer", "vulkan"))
+	v["resmon"] = d.is_checked("Chk_ResMon") if d.item("Chk_ResMon") != null else bool(_settings_saved.get("resmon", false))
 	return v
 
 static func _apply_audio(v: Dictionary) -> void:
@@ -1345,12 +1374,15 @@ func _on_settings_command(cmd: String) -> void:
 			_apply_audio(settings_values()) # wirkt sofort (MakeChangeNow), gespeichert erst mit Übernehmen
 		"range", "Slider_Range":
 			sight_changed.emit(settings_values()["sight"]) # wirkt sofort, gespeichert erst mit Übernehmen
+		"Chk_ResMon":
+			ResourceMonitor.show_monitor(settings_values()["resmon"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"default", "Btn_Default":
 			var v = {}
 			for k in _settings_saved:
 				v[k] = Settings.DEFAULTS["client"][k]
 			_settings_show(v)
 			_apply_audio(v)
+			ResourceMonitor.show_monitor(bool(v.get("resmon", false)))
 		"apply", "Btn_Apply":
 			save_settings(false)
 		"confirm", "Btn_Decide":
@@ -1377,6 +1409,7 @@ func save_settings(close: bool) -> void:
 		s.set_value(k, v[k])
 	s.save()
 	_apply_audio(v)
+	ResourceMonitor.show_monitor(bool(v["resmon"]))
 	_settings_saved = v
 	if close:
 		close_settings(false)

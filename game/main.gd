@@ -23,6 +23,7 @@ const Bot = preload("tests/bot.gd")
 const Smoke = preload("tests/smoke.gd")
 const Renderer = preload("client/renderer.gd")
 const Audio = preload("client/audio.gd")
+const ResourceMonitor = preload("client/resource_monitor.gd")
 
 enum Role {CLIENT, SERVER, BOT}
 
@@ -53,6 +54,7 @@ func _ready() -> void:
 				get_tree().quit() # der neue Start mit dem gewählten Renderer übernimmt
 				return
 			_add(Audio.new(), "Klang")
+			_add(ResourceMonitor.new(), "Ressourcenmonitor") # an / aus im Einstellungsfenster (Einstellung resmon)
 			_add(Net.new(), "Net")
 			_add(Session.new(), "Session")
 			if LoginScreen.available(Settings.new("client")):

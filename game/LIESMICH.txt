@@ -65,6 +65,8 @@ Aufbau
   client/music.gd         Hintergrundmusik und Umgebungsklang (CELBackMusic): Login-Musik, Gebietsmusik aus
                           precinct.clt mit Schleifen-Art, Überblenden
   client/renderer.gd      Grafik-Schnittstelle Vulkan / OpenGL: Neustart mit --rendering-method / --rendering-driver
+  client/resource_monitor.gd Ressourcenmonitor oben links (Einstellung resmon): VRAM (Godot), RAM des Prozesses, CPU des
+                          Prozesses über alle Kerne, GPU-Auslastung (AMD: gpu_busy_percent, sonst GPU-Zeit je Bild), FPS
   client/attack_fx.gd     Angriffs-Effekte: Angriffspunkte der Aktionen, Flug- und Treffer-GFX (.att), Wirkung
                           (Zahl, Leben) erst beim Einschlag; Fertigkeiten mit Zauberzeit starten ihren Angriff schon mit
                           der Aktion (launch, das Geschoss fliegt mit der Bewegung), der Treffer des Servers wird daran
@@ -187,7 +189,8 @@ In der Welt
   andere Oberfläche (2gameui <-> 1gameui, gespeichert als ui_skin in settings.cfg), Zurück,
   Einstellung = Win_SettingSystem (Bug-Fahrplan B28): "Spielsounds" (Musik) und "Effekte" an / aus, Regler für Musik-,
   Effekt- und Umgebungslautstärke (wirken sofort), Grafik Vulkan / OpenGL (gilt ab dem nächsten Start, Frage "Jetzt
-  neu starten?"); Übernehmen / Bestätigen speichern in settings.cfg, Verwerfen stellt zurück. Steht dort ein anderer
+  neu starten?"), darunter Ressourcenmonitor an / aus (wirkt sofort; oben links VRAM / RAM / CPU / GPU / FPS);
+  Übernehmen / Bestätigen speichern in settings.cfg, Verwerfen stellt zurück. Steht dort ein anderer
   Renderer als der laufende, startet sich der Client beim Start einmal neu (nicht ohne Fenster und nicht, wenn die
   Kommandozeile --rendering-method / --rendering-driver nennt). Musik: Login-Musik bis zur Welt, dort die Musik und
   der Umgebungsklang des Gebiets am Ort der Figur (precinct.clt, alle 0,5 s nachgeführt, Musik der Map vorab geladen).

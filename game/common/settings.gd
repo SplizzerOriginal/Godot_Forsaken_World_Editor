@@ -22,6 +22,7 @@ const DEFAULTS = {
 		# Einstellungen des Spiels (Systemmenü -> Einstellung, Win_SettingSystem; Bug-Fahrplan B28)
 		"renderer": "vulkan", # vulkan (Forward+) / opengl (Kompatibilität), gilt ab dem nächsten Start (client/renderer.gd)
 		"music": true, # "Spielsounds": Hintergrundmusik an
+		"resmon": false, # Ressourcenmonitor oben links: VRAM / RAM / CPU / GPU (client/resource_monitor.gd)
 		"sound": true, # "Effekte": Klangeffekte und Umgebungsklang an
 		"music_vol": 50, # 0 - 99 wie die Regler des Originals (Standard 50, EC_Configs DefaultUserSettings)
 		"sound_vol": 50,

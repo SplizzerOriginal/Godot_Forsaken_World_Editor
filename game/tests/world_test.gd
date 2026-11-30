@@ -100,6 +100,7 @@ const NpcData = preload("../client/npc_data.gd")
 const Audio = preload("../client/audio.gd")
 const Music = preload("../client/music.gd")
 const Renderer = preload("../client/renderer.gd")
+const ResourceMonitor = preload("../client/resource_monitor.gd")
 const VESTRY = 14429
 const ADAM = 14432
 const JOHNNY = 21041
@@ -1261,7 +1262,7 @@ func _settings_and_music(w) -> void:
 	var m = ls.music
 	var keep = Settings.new("client")
 	var orig = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon"]:
 		orig[k] = keep.value(k)
 	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
 	var pos = w.player.global_position
