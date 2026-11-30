@@ -1728,7 +1728,7 @@ func _skill_cast(w) -> void:
 	if h.chat_lines.size() > lines:
 		h.chat_lines.pop_back()
 	await _until(func(): return h.cool_fraction(122) == 0.0, 5.0)
-	await _frames(2)
+	await _until(func(): return cool == null or cool._left <= 0.0, 0.5) # die Uhr prüft 30-mal je Sekunde (hud.gd CoolOverlay)
 	_check("nach 3 s ist Hieb wieder bereit (Uhr weg)", h.cool_fraction(122) == 0.0 and cool != null and cool._left <= 0.0)
 	# Abschuss mit der Bewegung (attack_fx.gd launch beim Zaubern, das Stocken beim Eispfeil): der Treffer des Servers wird
 	# an den schon laufenden Angriff gebunden, nicht neu gestartet

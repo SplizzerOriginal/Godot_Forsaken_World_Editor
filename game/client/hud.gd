@@ -429,15 +429,22 @@ signal basic_action_requested(action: String) # Grundaktion (Win_BaseSkill): att
 
 # Abklingzeit-Uhr über einem Fertigkeiten-Platz (wie EC_ClockIcon): dunkles Tortenstück für die
 # restliche Zeit, im Uhrzeigersinn ablaufend; ohne genug Mana oder gesperrt (Siegel) ist das Symbol dunkler
+# Prüft 30-mal je Sekunde und nur sichtbar (95 Plätze je Bild kosteten bis 0,7 ms)
 class CoolOverlay extends Control:
+	const REFRESH = 1.0 / 30.0
 	var hud
 	var _left = -1.0
 	var _dim = false
 	var _on = false # Schalter eingeschaltet: heller Rahmen (SNOTIFY_SWITCHON)
+	var _t = REFRESH
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		clip_contents = true
-	func _process(_delta: float) -> void:
+	func _process(delta: float) -> void:
+		_t += delta
+		if _t < REFRESH or not is_visible_in_tree():
+			return
+		_t = 0.0
 		var id = int(get_parent().get_meta("skill", 0))
 		var f = hud.cool_fraction(id) if id != 0 else 0.0
 		if absf(f - _left) > 0.002 or (f == 0.0 and _left != 0.0):
