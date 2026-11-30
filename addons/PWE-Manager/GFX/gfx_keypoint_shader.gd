@@ -20,6 +20,36 @@ const CurvePath = preload("gfx_curve_path.gd")
 const CTRL_TYPES = ["100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111"]
 const INFINITE_SPAN_SEC = "4294967.295" # TimeSpan -1 = 0xFFFFFFFF ms
 
+# ====================================================
+# UNIVERSAL-SHADER (Performance-Fahrplan P1-e)
+# ====================================================
+# Jeder verschiedene Shader-Text kostet unter Vulkan ~5 MB Treiber-Speicher und ~11 ms (gemessen 30.11.: 400 GFX-Shader
+# +2,0 - 2,7 GB, ein gemeinsamer +20 MB). Im Universal-Modus hängt der Text nur noch vom Element-Typ und der Render-Variante
+# ab (Blend, Tiefentest, Warp, TileMode): Keypoints und CtrlMethods stehen in einer Datentextur je Element (GFX_Data,
+# RGBA32F, gelesen mit texelFetch), die Haupt-Parameter des Typs sind Uniforms ohne Standardwert im Text - Werte, die die
+# Datei nicht hat, setzt das Material (die Ersatzwerte, die u() sonst in den Text schrieb).
+# Aufbau der Datentextur (DATA_W Texel je Zeile, Index i -> (i % DATA_W, i / DATA_W)):
+#   0                     (Keypoints, erster CtrlMethod-Texel, erster Zusatz-Texel, Version)
+#   1 + k * KP_TEXELS     Keypoint k: (Position, TimeSpan), Direction, Color, (Scale, Rad_2D, InterpolateMode, 0),
+#                         (erste CtrlMethod, Anzahl CtrlMethods, 0, 0) - mindestens ein Keypoint (Standardwerte)
+#   ctrl + c * CTRL_TEXELS CtrlMethod c: (Typ, StartTime, EndTime, Vel), (Acc, AlphaOnly / CalcDir, Count, Pfad-Texel),
+#                         A, B, 6 Stufenwerte (108 Farben, 111 Scale in .x); Typ 0 = wirkt nicht
+#                         A: 100 Dir, 102 - 104 Pos, 105 ColorDelta (RGBA), 106 ScaleChage, 107 BaseColor,
+#                            108 / 111 TimeSpan 1 - 4, 110 (Pfadpunkte, 0, 0, 0)
+#                         B: 102 / 103 Axis, 107 / 109 (Amplitude, WaveLen, Persistence, OctaveNum),
+#                            108 / 111 (TimeSpan 5, Stufen, 0, 0)
+#   Pfade                 je Punkt (Position, Ratio), Quaternion
+#   Zusatz                Werte des Element-Typs (z.B. die Kurvenpunkte des Blitzes 150), ab gd(0).z
+static var universal = true # false: alter Weg (ausgerollter Code je Element) - nur für den Bildvergleich alt / neu
+const UNIVERSAL_KEY = "__universal" # in declared: Name -> Ersatzwert (u())
+const DATA_W = 64
+const DATA_VERSION = 1
+const KP_TEXELS = 5
+const CTRL_TEXELS = 10
+# Werte je Keypoint / CtrlMethod / PS-Konstante - im Universal-Modus keine Haupt-Uniforms
+const KP_LEVEL_KEYS = ["TimeSpan", "Scale", "Rad_2D", "Position", "Direction", "Color", "InterpolateMode", "CtrlMethodCount",
+	"KEYPOINTCOUNT", "PSConstIndex", "PSConstValue", "PSLoopCount", "PSTargetCount", "PSInterval"]
+
 
 # Uniform-Gruppen der CtrlMethods (CtrlMethod_<i>_<Param>) + Pfad-Arrays für CtrlType 110
 static func declare_ctrl_uniforms(ctrl_methods: Array, declared: Dictionary, uniform_assignments: Dictionary) -> String:
@@ -61,7 +91,7 @@ static func declare_ctrl_uniforms(ctrl_methods: Array, declared: Dictionary, uni
 
 
 # quat_*, srnd-freie Hilfsfunktionen + Rauschen (nur wenn CtrlType 107 / 109 vorkommt)
-static func gen_helper_functions(ctrl_methods: Array) -> String:
+static func gen_helper_functions(ctrl_methods: Array, all: bool = false) -> String:
 	var c = "// --- QUATERNIONEN (A3DQUATERNION a * b == quat_mul(a, b)) ---\n"
 	c += "vec4 quat_mul(vec4 a, vec4 b) {\n"
 	c += "\treturn vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));\n"
@@ -83,7 +113,7 @@ static func gen_helper_functions(ctrl_methods: Array) -> String:
 	c += "\treturn (a * sin((1.0 - f) * th) + b * sin(f * th)) / sin(th);\n"
 	c += "}\n\n"
 
-	var has_noise = false
+	var has_noise = all # Universal-Modus: immer (der Text darf nicht von den CtrlMethods abhängen)
 	for child in ctrl_methods:
 		if str(child.get("CtrlType")) in ["107", "109"]:
 			has_noise = true
@@ -310,6 +340,8 @@ static func kp_u(declared: Dictionary, k: int, param: String) -> String:
 	return u(declared, "KP_" + str(k) + "_" + param, defaults.get(param, "0.0"))
 
 static func u(declared: Dictionary, uniform_name: String, fallback: String) -> String:
+	if declared.has(UNIVERSAL_KEY) and declared.has(uniform_name):
+		declared[UNIVERSAL_KEY][uniform_name] = fallback # Universal-Modus: Wert, falls die Datei den Parameter nicht hat
 	return uniform_name if declared.has(uniform_name) else fallback
 
 static func declare(declared: Dictionary, glsl_type: String, uniform_name: String, hint: String = "") -> String:
@@ -335,3 +367,406 @@ static func godot_type_to_glsl(type: int) -> String:
 		TYPE_VECTOR4: return "vec4"
 		TYPE_COLOR: return "vec4"
 		_: return ""
+
+
+# ====================================================
+# UNIVERSAL-MODUS: UNIFORMS, DATENTEXTUR, GLSL
+# ====================================================
+static func universal_on(declared: Dictionary) -> bool:
+	return declared.has(UNIVERSAL_KEY)
+
+# Haupt-Parameter des Typs (PARAM_TYPES, nicht die Zeilen der Datei) in fester Reihenfolge, ohne Standardwerte; skip(key) ->
+# true lässt einen Parameter aus. Werte: die der Datei (wie bisher parent_node.get), fehlende setzt finish_universal.
+static func declare_main_universal(parent_node: Node, parsed_data: Dictionary, param_types: Dictionary, declared: Dictionary,
+		uniform_assignments: Dictionary, skip: Callable) -> String:
+	declared[UNIVERSAL_KEY] = {}
+	var keys = param_types.keys()
+	keys.sort()
+	var c = ""
+	for key in keys:
+		if key in KP_LEVEL_KEYS or key.begins_with("_") or skip.call(key):
+			continue
+		var glsl_type = godot_type_to_glsl(param_types[key])
+		if glsl_type == "":
+			continue
+		c += declare(declared, glsl_type, key)
+		declared[key] = glsl_type
+		if parsed_data.has(key):
+			uniform_assignments[key] = parent_node.get(key)
+	return c
+
+# Nach dem Erzeugen: Parameter, die die Datei nicht hat, bekommen den Ersatzwert, den der Code für sie nennt (u())
+static func finish_universal(parsed_data: Dictionary, declared: Dictionary, uniform_assignments: Dictionary) -> void:
+	var fallbacks: Dictionary = declared.get(UNIVERSAL_KEY, {})
+	for key in fallbacks:
+		if parsed_data.has(key) or uniform_assignments.has(key):
+			continue
+		var v = _literal(str(fallbacks[key]), str(declared.get(key, "")))
+		if v != null:
+			uniform_assignments[key] = v
+
+static func _literal(lit: String, glsl_type: String):
+	lit = lit.strip_edges()
+	if "(" in lit:
+		return null
+	match glsl_type:
+		"bool": return lit == "true" or lit == "1"
+		"int": return int(float(lit))
+		"float": return float(lit)
+	return null
+
+# Datentextur eines Elements (Aufbau oben). Werte wie im alten Weg: Keypoint-Werte per parent_node.get("KeyPoint k/..."),
+# fehlende Keypoint-Zeilen = Standardwert aus kp_u, CtrlMethods per child.get (nicht gesetzt = 0).
+static func pack_data(parent_node: Node, parsed_data: Dictionary, ctrl_methods: Array, param_types: Dictionary, extra: Array = []) -> ImageTexture:
+	var kps: Array = parsed_data.get("_keypoints", [])
+	var kp_n = kps.size()
+	var kp_count = maxi(kp_n, 1)
+	var ctrl_base = 1 + kp_count * KP_TEXELS
+	# CtrlMethods je Keypoint (CtrlMethodCount, fortlaufend)
+	var kp_ctrls = []
+	var ctrl_idx = 0
+	for k in range(kp_n):
+		var lst = []
+		for i in range(int(kps[k].get("CtrlMethodCount", 0))):
+			if ctrl_idx < ctrl_methods.size():
+				lst.append(ctrl_idx)
+			ctrl_idx += 1
+		kp_ctrls.append(lst)
+	var ctrl_total = 0
+	for lst in kp_ctrls:
+		ctrl_total += lst.size()
+	var path_base = ctrl_base + ctrl_total * CTRL_TEXELS
+	var texels: Array = [] # je Texel ein Vector4
+	texels.resize(path_base)
+	texels.fill(Vector4.ZERO)
+	var paths: Array = [] # Vector4, ab path_base
+	texels[0] = Vector4(kp_n, ctrl_base, 0, DATA_VERSION) # .z: erster Zusatz-Texel (unten)
+
+	var defaults = {"Position": Vector3.ZERO, "Direction": Vector4(0, 0, 0, 1), "Color": Vector4.ONE, "Scale": 1.0,
+		"Rad_2D": 0.0, "TimeSpan": 0.0}
+	var c_slot = 0
+	for k in range(kp_count):
+		var kv = {}
+		for key in defaults:
+			var val = defaults[key]
+			if k < kp_n and kps[k].has(key) and godot_type_to_glsl(param_types.get(key, TYPE_STRING)) != "":
+				val = _vec(parent_node.get("KeyPoint " + str(k) + "/" + key), key)
+			kv[key] = val
+		var b = 1 + k * KP_TEXELS
+		var pos: Vector3 = kv["Position"]
+		texels[b] = Vector4(pos.x, pos.y, pos.z, kv["TimeSpan"])
+		texels[b + 1] = kv["Direction"]
+		texels[b + 2] = kv["Color"]
+		var mode = int(str(kps[k].get("InterpolateMode", "0"))) if k < kp_n else 0
+		texels[b + 3] = Vector4(kv["Scale"], kv["Rad_2D"], mode, 0)
+		var lst = kp_ctrls[k] if k < kp_n else []
+		texels[b + 4] = Vector4(c_slot, lst.size(), 0, 0)
+		for i in lst:
+			var cb = ctrl_base + c_slot * CTRL_TEXELS
+			_pack_ctrl(ctrl_methods[i], texels, cb, paths, path_base)
+			c_slot += 1
+	texels.append_array(paths)
+	texels[0].z = texels.size()
+	texels.append_array(extra)
+
+	var h = maxi(1, ceili(texels.size() / float(DATA_W)))
+	var data = PackedFloat32Array()
+	data.resize(DATA_W * h * 4)
+	for i in texels.size():
+		var t: Vector4 = texels[i]
+		data[i * 4] = t.x
+		data[i * 4 + 1] = t.y
+		data[i * 4 + 2] = t.z
+		data[i * 4 + 3] = t.w
+	var img = Image.create_from_data(DATA_W, h, false, Image.FORMAT_RGBAF, data.to_byte_array())
+	return ImageTexture.create_from_image(img)
+
+static func _vec(v, key: String):
+	if v == null:
+		return Vector4.ZERO if key in ["Direction", "Color"] else (Vector3.ZERO if key == "Position" else 0.0)
+	if v is Color:
+		return Vector4(v.r, v.g, v.b, v.a)
+	if v is Quaternion:
+		return Vector4(v.x, v.y, v.z, v.w)
+	if key == "Position":
+		return v if v is Vector3 else Vector3.ZERO
+	if key in ["Direction", "Color"]:
+		return v if v is Vector4 else Vector4.ZERO
+	return float(v)
+
+static func _num(v) -> float:
+	if v == null:
+		return 0.0
+	if v is bool:
+		return 1.0 if v else 0.0
+	return float(v)
+
+static func _v4(v) -> Vector4:
+	if v is Color:
+		return Vector4(v.r, v.g, v.b, v.a)
+	if v is Vector3:
+		return Vector4(v.x, v.y, v.z, 0.0)
+	if v is Vector4:
+		return v
+	if v is Quaternion:
+		return Vector4(v.x, v.y, v.z, v.w)
+	return Vector4.ZERO
+
+# Eine CtrlMethod (Aufbau oben), Werte wie declare_ctrl_uniforms / _gen_ctrl des alten Wegs
+static func _pack_ctrl(child: Node, texels: Array, cb: int, paths: Array, path_base: int) -> void:
+	var ct = str(child.get("CtrlType"))
+	var params = get_node_params(child)
+	if not ct in CTRL_TYPES or not params.has("StartTime"):
+		return # Typ 0: wirkt nicht
+	var g = func(n): return child.get(n) if params.has(n) else null
+	var type = int(ct)
+	var a = Vector4.ZERO
+	var b = Vector4.ZERO
+	var flag = 0.0
+	var count = 0.0
+	var path_at = 0.0
+	match ct:
+		"100":
+			a = _v4(g.call("Dir"))
+		"102", "103":
+			a = _v4(g.call("Pos"))
+			b = _v4(g.call("Axis"))
+		"104":
+			a = _v4(g.call("Pos"))
+		"105":
+			var cd = _v4(g.call("ColorDelta"))
+			a = Vector4(cd.w, cd.x, cd.y, cd.z) # .argb wie im alten Weg (gfx_ctrl_105 legt R, G, B, A als G, B, A, R ab)
+		"106":
+			var key = "ScaleChage" if params.has("ScaleChage") else "ScaleChange"
+			if not params.has(key):
+				return
+			a = _v4(g.call(key))
+		"107":
+			a = _v4(g.call("BaseColor"))
+			b = Vector4(_num(g.call("Amplitude")), _num(g.call("WaveLen")), _num(g.call("Persistence")), _num(g.call("OctaveNum")))
+		"109":
+			b = Vector4(_num(g.call("Amplitude")), _num(g.call("WaveLen")), _num(g.call("Persistence")), _num(g.call("OctaveNum")))
+		"108", "111":
+			var base = "Color" if ct == "108" else "Scale"
+			var vals = []
+			for k in range(1, 7):
+				var n = base if k == 1 else base + "_" + str(k)
+				if not params.has(n):
+					break
+				vals.append(n)
+			var times = []
+			for k in range(1, vals.size()):
+				var n = "TimeSpan" if k == 1 else "TimeSpan_" + str(k)
+				if not params.has(n):
+					break
+				times.append(n)
+			if vals.is_empty():
+				return
+			var stages = mini(vals.size() - 1, times.size())
+			var tv = []
+			for k in range(5):
+				tv.append(_num(g.call(times[k])) if k < times.size() else 0.0)
+			a = Vector4(tv[0], tv[1], tv[2], tv[3])
+			b = Vector4(tv[4], stages, 0, 0)
+			count = _num(g.call("Count")) if params.has("Count") else 0.0
+			if ct == "108":
+				flag = _num(g.call("AlphaOnly")) if params.has("AlphaOnly") else 0.0
+			for k in range(6):
+				var v = g.call(vals[k]) if k < vals.size() else null
+				texels[cb + 4 + k] = _v4(v) if ct == "108" else Vector4(_num(v), 0, 0, 0)
+		"110":
+			var verts = []
+			var pos_data = g.call("Pos_Array")
+			if typeof(pos_data) == TYPE_ARRAY or typeof(pos_data) == TYPE_PACKED_VECTOR3_ARRAY:
+				for p in pos_data:
+					verts.append(p if typeof(p) == TYPE_VECTOR3 else Vector3.ZERO)
+			var path = CurvePath.gen_path(verts)
+			if path.is_empty():
+				a = Vector4.ZERO # weniger als 3 Pfadpunkte: Process tut nichts (0 Punkte)
+			else:
+				var n = path["points"].size()
+				path_at = path_base + paths.size()
+				for j in n:
+					var pt: Vector3 = path["points"][j]
+					paths.append(Vector4(pt.x, pt.y, pt.z, path["ratios"][j]))
+					var q = path["quats"][j]
+					paths.append(Vector4(q.x, q.y, q.z, q.w))
+				a = Vector4(n, 0, 0, 0)
+			flag = _num(g.call("CalcDir")) if params.has("CalcDir") else 0.0
+	texels[cb] = Vector4(type, _num(g.call("StartTime")), _num(g.call("EndTime")), _num(g.call("Vel")))
+	texels[cb + 1] = Vector4(_num(g.call("Acc")), flag, count, path_at)
+	texels[cb + 2] = a
+	texels[cb + 3] = b
+
+# GLSL: GFX_Data, gd(i), ctrl_apply, kp_state - Schleifen über die Datentextur, Rechnung wie gen_kp_state / _gen_ctrl
+static func gen_universal_kp() -> String:
+	var w = str(DATA_W)
+	var kt = str(KP_TEXELS)
+	var ct = str(CTRL_TEXELS)
+	return """// --- Datentextur des Elements (gfx_keypoint_shader.gd pack_data, Performance-Fahrplan P1-e) ---
+uniform sampler2D GFX_Data : filter_nearest;
+vec4 gd(int i) {
+	return texelFetch(GFX_Data, ivec2(i % %W%, i / %W%), 0);
+}
+
+// Eine CtrlMethod analytisch zwischen StartTime und min(t, EndTime) (t, ts der Keypoint: s / ms)
+void ctrl_apply(int cb, float t, float ts, vec3 axis_off, inout vec3 lin, inout vec3 jump, inout vec3 p_rel,
+		inout vec4 k_dir, inout vec4 k_color, inout float k_scale, inout float k_rad, inout float k_noise) {
+	vec4 c0 = gd(cb);
+	int type = int(c0.x);
+	if (type == 0) return;
+	if (!(t >= c0.y && (c0.z < 0.0 || c0.y <= c0.z))) return;
+	vec4 c1 = gd(cb + 1);
+	vec4 A = gd(cb + 2);
+	vec4 B = gd(cb + 3);
+	float a0 = c0.y;
+	float a1 = c0.z < 0.0 ? t : min(t, c0.z);
+	// CalcDist: v(t) = Vel + Acc * t
+	float dist = c0.w * (a1 - a0) + 0.5 * c1.x * (a1 * a1 - a0 * a0);
+	if (type == 100) {
+		lin += A.xyz * dist;
+	} else if (type == 101) {
+		k_rad += dist;
+	} else if (type == 102 || type == 103) {
+		if (length(B.xyz) > 0.000001) {
+			vec4 q = quat_axis(B.xyz, dist);
+			vec3 ctr = A.xyz + axis_off + jump;
+			p_rel = quat_rot(q, p_rel - ctr) + ctr;
+			if (type == 102) k_dir = normalize(quat_mul(q, k_dir));
+		}
+	} else if (type == 104) {
+		if (c0.w != 0.0) {
+			vec3 ctr = A.xyz + axis_off + jump;
+			vec3 r = p_rel - ctr;
+			float r_len = length(r);
+			if (r_len > 0.000001) p_rel = ctr + r / r_len * max(0.0, r_len + dist);
+		}
+	} else if (type == 105) {
+		k_color = clamp(k_color + A * (a1 - a0), 0.0, 1.0);
+	} else if (type == 106) {
+		k_scale = clamp(k_scale + A.x * (a1 - a0), A.y, A.z);
+	} else if (type == 107) {
+		float n = fbm1D(a1 * 1000.0 / max(1.0, B.y), int(B.w), B.z);
+		k_color = vec4(A.rgb, clamp(A.a + (n * 2.0 - 1.0) * B.x / 255.0, 0.0, 1.0));
+	} else if (type == 108 || type == 111) {
+		// Mehrstufige Übergänge (Zeit in ms)
+		int stage_cnt = int(c1.z);
+		int stages = int(B.y);
+		float t_ms = a1 * 1000.0;
+		vec4 v_out = gd(cb + 4);
+		float stage_t = 0.0;
+		bool stage_done = false;
+		for (int s = 0; s < 5; s++) {
+			if (s >= stages) break;
+			if (!stage_done && stage_cnt >= s + 1) {
+				float st = max(0.0001, s < 4 ? A[s] : B.x);
+				if (t_ms <= stage_t + st) {
+					v_out = mix(gd(cb + 4 + s), gd(cb + 5 + s), clamp((t_ms - stage_t) / st, 0.0, 1.0));
+					stage_done = true;
+				}
+				stage_t += st;
+			}
+		}
+		if (!stage_done && stages > 0) {
+			if (stage_cnt >= 1 && stage_cnt <= stages) v_out = gd(cb + 4 + stage_cnt);
+			if (stage_cnt > stages) v_out = gd(cb + 4 + stages);
+		}
+		if (stage_cnt > 0) {
+			if (type == 111) k_scale = v_out.x;
+			else if (c1.y > 0.5) k_color.a = v_out.a;
+			else k_color = v_out;
+		}
+	} else if (type == 109) {
+		k_noise = fbm1D(a1 * 1000.0 / max(0.001, B.y), int(B.w), B.z) * B.x;
+	} else if (type == 110) {
+		// CurveMove: Position absolut auf den Pfad (Ratio = Zeit / Keypoint-Dauer)
+		int n = int(A.x);
+		if (n > 0) {
+			int po = int(c1.w);
+			int last = n - 1;
+			float ratio = a1 / (ts < 0.0 ? %INF% : max(ts * 0.001, 0.000001));
+			int seg = 0;
+			for (int j = 0; j < last; j++) {
+				if (ratio <= gd(po + (j + 1) * 2).w) break;
+				seg = j + 1;
+			}
+			vec3 new_pos = gd(po + last * 2).xyz;
+			vec4 new_q = gd(po + last * 2 + 1);
+			if (seg < last) {
+				vec4 p0 = gd(po + seg * 2);
+				vec4 p1 = gd(po + seg * 2 + 2);
+				float f = (ratio - p0.w) / max(0.000001, p1.w - p0.w);
+				new_pos = mix(p0.xyz, p1.xyz, f);
+				new_q = quat_slerp(gd(po + seg * 2 + 1), gd(po + seg * 2 + 3), f);
+			}
+			jump += new_pos - (p_rel + lin);
+			p_rel = new_pos - lin;
+			if (c1.y > 0.5) k_dir = new_q;
+		}
+	}
+}
+
+// --- A3DGFXKeyPointSet: Keypoint-Zustand span_ms nach StartTime ---
+void kp_state(float span_ms, out vec3 k_pos, out vec4 k_dir, out vec4 k_color, out float k_scale, out float k_rad) {
+	vec4 hdr = gd(0);
+	int kp_n = int(hdr.x);
+	int ctrl_base = int(hdr.y);
+	// Resume(): m_KPProcess = Keypoint 0
+	k_pos = gd(1).xyz;
+	k_dir = gd(2);
+	k_color = gd(3);
+	k_scale = gd(4).x;
+	k_rad = gd(4).y;
+	float k_noise = 0.0;
+	vec3 axis_off = vec3(0.0);
+	float remaining = span_ms;
+	for (int k = 0; k < kp_n; k++) {
+		int b = 1 + k * %KT%;
+		vec4 t0 = gd(b);
+		vec4 t3 = gd(b + 3);
+		vec4 t4 = gd(b + 4);
+		float ts = t0.w;
+		int mode = int(t3.z);
+		bool is_last = k == kp_n - 1;
+		bool inside = is_last || ts < 0.0 || remaining < ts;
+		float t_in = inside ? remaining : ts;
+		if (mode != 0) {
+			if (is_last) {
+				// Letzter Keypoint im Interpolationsmodus: m_KPProcess = m_KPOrg
+				k_pos = t0.xyz;
+				k_dir = gd(b + 1);
+				k_color = gd(b + 2);
+				k_scale = t3.x;
+				k_rad = t3.y;
+			} else {
+				// A3DGFXKeyPointSet::Interpolate
+				int b2 = b + %KT%;
+				float f = ts < 0.0 ? 0.0 : clamp(t_in / max(ts, 0.001), 0.0, 1.0);
+				vec4 n3 = gd(b2 + 3);
+				k_color = mix(gd(b + 2), gd(b2 + 2), f);
+				k_rad = mix(t3.y, n3.y, f);
+				k_scale = mix(t3.x, n3.x, f);
+				k_pos = mix(t0.xyz, gd(b2).xyz, f);
+				if (mode == 1) k_dir = quat_slerp(gd(b + 1), gd(b2 + 1), f);
+			}
+		} else if (int(t4.y) > 0) {
+			// CtrlMethods über die Keypoint-Zeit (Sekunden)
+			float t = t_in * 0.001;
+			vec3 lin = vec3(0.0);
+			vec3 jump = vec3(0.0);
+			vec3 p_rel = k_pos;
+			for (int ci = 0; ci < int(t4.y); ci++) {
+				ctrl_apply(ctrl_base + (int(t4.x) + ci) * %CT%, t, ts, axis_off, lin, jump, p_rel, k_dir, k_color, k_scale, k_rad, k_noise);
+			}
+			k_pos = p_rel + lin;
+			axis_off += lin + jump;
+		}
+		if (inside) break;
+		remaining -= ts;
+	}
+	// GetCurKeyPoint: Scale + m_fScaleNoise
+	k_scale += k_noise;
+}
+
+""".replace("%W%", w).replace("%KT%", kt).replace("%CT%", ct).replace("%INF%", INFINITE_SPAN_SEC)
+
