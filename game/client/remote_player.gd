@@ -51,6 +51,9 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 		model = p_model
 		add_child(model)
 		anim = model.get_node_or_null("AnimationPlayer")
+		for h in model.find_children("*", "Node3D", true, false): # Modell-Effekte im Freilauf (gfx_data_node.gd)
+			if "free_run" in h:
+				h.free_run = true
 	label = Label3D.new()
 	label.text = p_name
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -92,6 +95,10 @@ func replace_model(p_model: Node3D) -> void:
 	add_child(model)
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
+	# Effekte des Modells (CoGfx, Ausrüstung) laufen endlos: Freilauf ohne Takt je Bild (gfx_data_node.gd)
+	for h in model.find_children("*", "Node3D", true, false):
+		if "free_run" in h:
+			h.free_run = true
 	load(PLAYER_MODEL).place_weapons(model, fighting)
 	_animate()
 

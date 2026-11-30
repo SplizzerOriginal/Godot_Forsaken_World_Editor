@@ -28,6 +28,21 @@ static func clock_ms(time_manual: bool, time_ms: float) -> float:
 	var rollover = float(ProjectSettings.get_setting("rendering/limits/time/time_rollover_secs", 3600.0))
 	return fmod(Time.get_ticks_msec() / 1000.0, rollover) * 1000.0
 
+# Uhr eines Treibers (Licht 130, Modell 160, Container 200, Physik 220): Time_Ms des Kopfs, sonst die eigene Uhr mal Time_Rate
+# (Freilauf der Map-Effekte mit ihrem Tempo, gfx_data_node.gd)
+static func driver_clock_ms(time_manual: bool, time_ms: float, time_rate: float) -> float:
+	return time_ms if time_manual else clock_ms(false, 0.0) * time_rate
+
+# Zeit eines Element-Materials wie im Shader: Time_Manual ? Time : TIME * 1000 * Time_Rate (Time_Rate: Freilauf der
+# Map-Effekte mit ihrem Tempo, gfx_data_node.gd). Nie gesetzte Uniforms liefern null: dann der Standardwert.
+static func material_clock_ms(mat: ShaderMaterial) -> float:
+	var manual = mat.get_shader_parameter("Time_Manual")
+	if manual == true:
+		var t = mat.get_shader_parameter("Time")
+		return float(t) if t != null else 0.0
+	var rate = mat.get_shader_parameter("Time_Rate")
+	return clock_ms(false, 0.0) * (float(rate) if rate != null else 1.0)
+
 # Element-Zeit in ms zur globalen Zeit active_time
 static func element_time(active_time: float, global_loop_time: float, local_start: float, local_total: float, repeat_count: int, repeat_delay: float) -> float:
 	var f_repeat = float(repeat_count)

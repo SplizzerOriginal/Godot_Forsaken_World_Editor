@@ -32,6 +32,7 @@ const MAX_STEPS_PER_FRAME = 600 # längere Sprünge: nur die letzten Partikel-Le
 @export var Time_Manual: bool = false
 ## Manuelle Zeit in ms (entspricht dem Shader-Parameter "Time")
 @export var Time_Ms: float = 0.0
+var Time_Rate = 1.0 # Tempo der eigenen Uhr ohne Time_Manual (Freilauf des Kopfs, gfx_data_node.gd), nicht gespeichert
 @export var GlobalLoopTime: float = 3000.0
 @export var LocalStartTime: float = 0.0
 @export var LocalTotalTime: float = 3000.0
@@ -124,7 +125,7 @@ func _ready() -> void:
 	reset()
 
 func _process(_delta: float) -> void:
-	apply_time(KP.clock_ms(Time_Manual, Time_Ms))
+	apply_time(KP.driver_clock_ms(Time_Manual, Time_Ms, Time_Rate))
 
 func _set_shader(param: String, value) -> void:
 	if material_override is ShaderMaterial:

@@ -113,6 +113,10 @@ func _attach(node: Node3D, scale_factor: float) -> void:
 	model.scale = Vector3.ONE * scale_factor
 	add_child(model)
 	anim = model.get_node_or_null("AnimationPlayer")
+	# Effekte des Modells (CoGfx) laufen endlos: Freilauf ohne Takt je Bild (gfx_data_node.gd)
+	for h in model.find_children("*", "Node3D", true, false):
+		if "free_run" in h:
+			h.free_run = true
 	height = FALLBACK_HEIGHT
 	var aabb = AABB()
 	for mi in model.find_children("*", "MeshInstance3D", true, false):

@@ -42,7 +42,9 @@ const Hold = preload("gfx_hold.gd")
 const CONTAINER_NODE_NAME = "GfxContainer_GFX"
 const SUB_GFX_NODE_NAME = "Sub_GFX"
 const STATIC_DUMMY_IDS = ["100", "101", "110"]
-const ACTIVE_TIME_LINE = "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n"
+# Zeit-Zeile der Element-Shader; die zweite aus Importen vor Time_Rate (Freilauf der Map-Effekte)
+const ACTIVE_TIME_LINES = ["\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);\n",
+	"\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n"]
 const NO_LOOP_MS = 1000000000.0 # wie gfx_container_200.gd: die Kopie läuft einmal durch
 const VARIANT_META = &"dummy_instance_variant"
 const MAX_DUP_PER_FRAME = 4 # neue Node-Kopien je Bild (alle Treiber zusammen)
@@ -292,7 +294,7 @@ func _collect_instanceable(node: Node, root: Node, out: Array) -> bool:
 		return false
 	if node is GeometryInstance3D:
 		var mat = node.material_override
-		if not (mat is ShaderMaterial) or mat.shader == null or not ACTIVE_TIME_LINE in mat.shader.code:
+		if not (mat is ShaderMaterial) or mat.shader == null or not ACTIVE_TIME_LINES.any(func(l): return l in mat.shader.code):
 			return false
 		var mesh: Mesh = null
 		if node is MeshInstance3D:
@@ -342,7 +344,9 @@ static func sprite_mesh(s: Sprite3D) -> Mesh:
 static func _variant(shader: Shader) -> Shader:
 	if shader.has_meta(VARIANT_META):
 		return shader.get_meta(VARIANT_META)
-	var code = shader.code.replace(ACTIVE_TIME_LINE, "\tfloat active_time = INSTANCE_CUSTOM.x;\n\tv_dummy_alpha = INSTANCE_CUSTOM.y;\n")
+	var code = shader.code
+	for l in ACTIVE_TIME_LINES:
+		code = code.replace(l, "\tfloat active_time = INSTANCE_CUSTOM.x;\n\tv_dummy_alpha = INSTANCE_CUSTOM.y;\n")
 	code = code.replace("ALPHA *= GFX_Alpha;", "ALPHA *= GFX_Alpha * v_dummy_alpha;")
 	var at = code.find("void vertex()")
 	code = code.substr(0, at) + "varying float v_dummy_alpha;\n\n" + code.substr(at)
@@ -363,7 +367,7 @@ func _find_dummy(header: Node, element: Node) -> Node:
 # Ein Frame: Partikel zur Header-Zeit, Kopien nachführen (TickDummy)
 func tick() -> void:
 	# nie gesetzte Uniforms liefern null (bool(null) bricht ab: SCRIPT ERROR "Nonexistent 'bool' constructor")
-	var active_time = KP.clock_ms(_mat.get_shader_parameter("Time_Manual") == true, float(_mat.get_shader_parameter("Time") if _mat.get_shader_parameter("Time") != null else 0.0))
+	var active_time = KP.material_clock_ms(_mat)
 	if _off_screen():
 		if not _culled:
 			_culled = true

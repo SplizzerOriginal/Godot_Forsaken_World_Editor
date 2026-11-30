@@ -40,6 +40,7 @@ static func build(parent_node: Node, parsed_data: Dictionary, param_types: Dicti
 
 	c += "group_uniforms Time_Settings;\n"
 	c += "uniform bool Time_Manual = false;\n"
+	c += "uniform float Time_Rate = 1.0; // Tempo der eigenen Zeit (Freilauf der Map-Effekte, gfx_data_node.gd)\n"
 	c += "uniform float Time : hint_range(0.0, %.6f) = 0.0;\n" % TIME_RANGE
 	c += "uniform float GlobalLoopTime;\nuniform float LocalStartTime;\nuniform float LocalTotalTime;\nuniform bool Is_Endless;\n"
 	c += "group_uniforms;\n\n"
@@ -102,6 +103,7 @@ static func build_trail(parent_node: Node, parsed_data: Dictionary, param_types:
 			a[k] = old[k]
 	c += "group_uniforms Time_Settings;\n"
 	c += "uniform bool Time_Manual = false;\n"
+	c += "uniform float Time_Rate = 1.0; // Tempo der eigenen Zeit (Freilauf der Map-Effekte, gfx_data_node.gd)\n"
 	c += "uniform float Time : hint_range(0.0, %.6f) = 0.0;\n" % TIME_RANGE
 	c += "uniform float GlobalLoopTime;\nuniform float LocalStartTime;\nuniform float LocalTotalTime;\nuniform bool Is_Endless;\n"
 	c += "group_uniforms;\n\n"
@@ -319,7 +321,7 @@ vec4 decal_stage(int cb, float t_ms) {
 
 const GLSL_VERTEX = """void vertex() {
 	// --- ZEIT-SYNCHRONISATION ---
-	float active_time = Time_Manual ? Time : (TIME * 1000.0);
+	float active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);
 	v_current_time = 0.0;
 	float f_repeat = float(RepeatCount);
 	float f_delay = float(RepeatDelay);
@@ -736,7 +738,7 @@ const TRAIL_CURVE = """void get_curve_data(float t_elem_local, out vec3 out_pos,
 
 const TRAIL_VERTEX = """void vertex() {
 	// --- ZEIT BERECHNUNG ---
-	float active_time = Time_Manual ? Time : (TIME * 1000.0);
+	float active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);
 	v_current_time = 0.0;
 	float f_repeat = float(RepeatCount);
 	float f_delay = float(RepeatDelay);

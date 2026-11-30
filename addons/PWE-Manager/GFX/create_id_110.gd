@@ -262,6 +262,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 
 	shader_code += "group_uniforms Time_Settings;\n"
 	shader_code += "uniform bool Time_Manual = false;\n"
+	shader_code += "uniform float Time_Rate = 1.0; // Tempo der eigenen Zeit (Freilauf der Map-Effekte, gfx_data_node.gd)\n"
 	shader_code += "uniform float Time : hint_range(0.0, " + str(max_group_time) + ") = 0.0;\n"
 	shader_code += "uniform float GlobalLoopTime = " + str(max_group_time) + ";\n"
 	shader_code += "uniform float LocalStartTime = " + str(start_time) + ";\n"
@@ -673,7 +674,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 	shader_code += "void vertex() {\n"
 	
 	shader_code += "\t// --- ZEIT BERECHNUNG ---\n"
-	shader_code += "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n"
+	shader_code += "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);\n"
 	shader_code += "\tv_current_time = 0.0;\n\n"
 	
 	shader_code += "\tfloat f_repeat = float(RepeatCount);\n"

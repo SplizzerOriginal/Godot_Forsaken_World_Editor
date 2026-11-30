@@ -365,6 +365,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 
 	shader_code += "group_uniforms Time_Settings;\n"
 	shader_code += "uniform bool Time_Manual = false;\n"
+	shader_code += "uniform float Time_Rate = 1.0; // Tempo der eigenen Zeit (Freilauf der Map-Effekte, gfx_data_node.gd)\n"
 	if universal:
 		# Universal-Modus (Performance-Fahrplan P1-e): Werte im Material, nicht im Text
 		shader_code += "uniform float Time : hint_range(0.0, " + _f(UNIVERSAL_TIME_RANGE) + ") = 0.0;\n"
@@ -383,7 +384,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 		shader_code += "uniform float LocalTotalTime = " + _f(local_total_time) + ";\n"
 		shader_code += "uniform bool Is_Endless = " + ("true" if is_endless else "false") + ";\n"
 	shader_code += "group_uniforms;\n\n"
-	for n in ["Time_Manual", "Time", "GlobalLoopTime", "LocalStartTime", "LocalTotalTime", "Is_Endless"]:
+	for n in ["Time_Manual", "Time_Rate", "Time", "GlobalLoopTime", "LocalStartTime", "LocalTotalTime", "Is_Endless"]:
 		declared[n] = true
 
 	# ====================================================
@@ -682,7 +683,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 
 	shader_code += "void vertex() {\n"
 	shader_code += "\t// --- ZEIT-SYNCHRONISATION (identisch zu ID_100) ---\n"
-	shader_code += "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n"
+	shader_code += "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);\n"
 	shader_code += "\tv_current_time = 0.0;\n\n"
 	shader_code += "\tfloat f_repeat = " + b_repeat + ";\n"
 	shader_code += "\tfloat f_delay = " + b_delay + ";\n\n"

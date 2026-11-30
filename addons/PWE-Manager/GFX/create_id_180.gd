@@ -29,7 +29,7 @@ const INNER_TICK_MS = 40.0 # _inner_tick
 const MIN_TICK_MS = 16.0 # kleinstes Tick_Ms, für das das Mesh reicht
 const MAX_ENTRIES = 256 # LTNTRAIL_BUF_SIZE
 const CHAIN_STEPS = 16
-const TIME_LINE = "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n" # aus create_id_140.gd
+const TIME_LINE = "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);\n" # aus create_id_140.gd
 
 var _pairs = 3
 var _hist_slots = 19
@@ -60,7 +60,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	code = code.replace("render_mode ", "render_mode world_vertex_coords, ")
 	# Bind = 0: Uhr des Laufzeit-Skripts, damit Tick und gespeicherte Welt-Lage zusammenpassen
 	# (TIME startet erst mit dem ersten Frame und läuft mit geglättetem Delta)
-	return code.replace(TIME_LINE, "\tfloat active_time = Time_Manual ? Time : (Use_Driver_Time ? Driver_Time : TIME * 1000.0);\n")
+	return code.replace(TIME_LINE, "\tfloat active_time = Time_Manual ? Time : (Use_Driver_Time ? Driver_Time : TIME * 1000.0 * Time_Rate);\n")
 
 
 func _gen_element_uniforms(parent_node: Node, parsed_data: Dictionary, declared: Dictionary, _uniform_assignments: Dictionary, _ctrl_methods: Array) -> String:

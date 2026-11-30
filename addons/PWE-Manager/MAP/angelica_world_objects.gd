@@ -12,6 +12,7 @@ extends Node3D
 # Animate_In_Editor aus: im Editor bleiben alle Objekte stehen (sichtbar, aber ohne Ablauf), der
 # Editor zeichnet dann nur bei Änderungen neu statt jedes Frame.
 # Kamera: im Spiel die aktive, im Editor die des 3D-Viewports.
+# Im Spiel laufen die Effekte im Freilauf (gfx_data_node.gd free_run): ohne Takt ihres Kopfs je Bild.
 # Anhalten über gfx_hold.gd: im Spiel process_mode, im Editor ohne (jede process_mode-Änderung
 # ließ dort den Szenen-Dock alle Einträge neu aufbauen, der Kameraflug über s1 stand dann bis zu
 # 1,3 Sekunden, P4-B).
@@ -90,6 +91,9 @@ func _apply(node: Node, cam_pos) -> void:
 			on = (child as Node3D).global_position.distance_to(cam_pos) <= radius
 		if child is Node3D and child.visible != on:
 			child.visible = on
+		# Effekt im Spiel: endlos ab Laden, sein Kopf darf ohne Takt je Bild laufen (gfx_data_node.gd Freilauf)
+		if on and child.get("free_run") == false and not Engine.is_editor_hint():
+			child.free_run = true
 		_hold.set_running(child, on and (Animate_In_Editor or not Engine.is_editor_hint()))
 		if child is AudioStreamPlayer3D and child.stream_paused == on:
 			child.stream_paused = not on

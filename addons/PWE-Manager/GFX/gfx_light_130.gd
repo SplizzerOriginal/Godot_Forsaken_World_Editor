@@ -21,6 +21,7 @@ const LIGHT_DIRECTIONAL = 3
 @export var Time_Manual: bool = false
 ## Manuelle Zeit in ms (entspricht dem Shader-Parameter "Time")
 @export var Time_Ms: float = 0.0
+var Time_Rate = 1.0 # Tempo der eigenen Uhr ohne Time_Manual (Freilauf des Kopfs, gfx_data_node.gd), nicht gespeichert
 @export var GlobalLoopTime: float = 3000.0
 @export var LocalStartTime: float = 0.0
 @export var LocalTotalTime: float = 3000.0
@@ -44,7 +45,7 @@ func _process(_delta: float) -> void:
 	apply_time(_clock_ms())
 
 func _clock_ms() -> float:
-	return KP.clock_ms(Time_Manual, Time_Ms)
+	return KP.driver_clock_ms(Time_Manual, Time_Ms, Time_Rate)
 
 # Setzt das Licht auf den Zustand zur globalen Zeit active_time (ms)
 func apply_time(active_time: float) -> void:

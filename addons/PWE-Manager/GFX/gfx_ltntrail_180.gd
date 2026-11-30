@@ -43,7 +43,7 @@ func update_history() -> void:
 	mat.set_shader_parameter("Cur_Scale", _scale(xf))
 
 	# Der Shader rechnet mit derselben Uhr (Driver_Time), sonst passen Tick und Slot nicht zusammen
-	var active_time = KP.clock_ms(bool(_param(mat, "Time_Manual", false)), float(_param(mat, "Time", 0.0)))
+	var active_time = KP.material_clock_ms(mat)
 	mat.set_shader_parameter("Use_Driver_Time", true)
 	mat.set_shader_parameter("Driver_Time", active_time)
 	var g = tick_grid(mat, active_time)

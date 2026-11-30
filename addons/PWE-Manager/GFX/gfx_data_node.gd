@@ -21,6 +21,12 @@ extends Node3D
 #    Shake_In_Editor; als h_offset / v_offset (Anteil entlang der Blickrichtung entfällt).
 # Unter einem Container (ID 200) steuert dieser die Unter-GFX, der Header bleibt passiv.
 # Mit Header_Control = aus laufen die Elemente wieder mit ihrer eigenen Zeit.
+# Freilauf (free_run, im Spiel gesetzt von angelica_world_objects.gd für Map-Effekte und vom Client für die Effekte der NPC- und
+# Figuren-Modelle): Ein solcher Effekt läuft endlos ab Laden; es kommt nicht darauf an, wann er beginnt. Braucht er nichts je Bild (kein FaceToViewer, FadeByDist, Kamerawackeln), rechnen seine
+# Shader die Zeit selbst (Time_Manual aus, TIME * 1000 * Time_Rate = Tempo), seine Treiber (Licht, Modell, Container) mit ihrer
+# eigenen Uhr mal Time_Rate. Der Kopf richtet einmal ein (Lage, Alpha) und schläft, bis sich etwas ändert (_wake). Port Kalaires bei voller Sicht: 650 Köpfe
+# schrieben je Bild die Zeit in 2.100 Materialien (~7 ms je Bild). Tempo != 1 nur mit Time_Rate im Shader (Importe ab
+# diesem Stand); ältere Importe takten wie bisher.
 # GFX-Player (Leiste rechts, gfx_player_dock.gd): hält die Zeit an (player_paused) und setzt sie
 # (player_seek); nur zur Laufzeit im Editor, nichts davon wird mit der Szene gespeichert.
 # parsed_data wird mit der Szene gespeichert.
@@ -48,23 +54,52 @@ const HIDE_ALPHA = 0.05 # A3DGFXEx::Render
 		Header_Control = value
 		if not value:
 			_release()
-		_dirty = true
+		mark_dirty()
 ## Zeit läuft (aus = angehalten)
-@export var Playing: bool = true
+@export var Playing: bool = true:
+	set(value):
+		Playing = value
+		_wake()
 ## GFX-Zeit selbst setzen (Time_Ms, bereits mit PlaySpeed)
-@export var Time_Manual: bool = false
+@export var Time_Manual: bool = false:
+	set(value):
+		Time_Manual = value
+		_wake()
 ## GFX-Zeit in ms
 @export var Time_Ms: float = 0.0
 ## SetPlaySpeed des Spiels (zusätzlich zu PlaySpeed der Datei)
-@export var Play_Speed: float = 1.0
+@export var Play_Speed: float = 1.0:
+	set(value):
+		Play_Speed = value
+		_wake()
 ## SetAlpha des Spiels (zusätzlich zu DefaultAlpha der Datei)
-@export var Alpha: float = 1.0
+@export var Alpha: float = 1.0:
+	set(value):
+		Alpha = value
+		_wake()
 ## Kamerawackeln auch mit der Editor-Kamera zeigen
 @export var Shake_In_Editor: bool = false
 @export_tool_button("GFX neu starten", "Reload") var btn_restart = restart
 
 var _t = 0.0
+## Endloser Effekt im Spiel (Map, Modell-CoGfx): Freilauf erlaubt (siehe oben), nicht gespeichert
+var free_run = false:
+	set(value):
+		if free_run != value:
+			free_run = value
+			_dirty = true
+			if is_inside_tree():
+				set_process(true)
+var _free = false # Freilauf greift (in _prepare entschieden): Kopf schläft
 var _cfg = {}
+# aus _cfg (je Bild ohne Dictionary-Zugriffe)
+var _speed = 1.0
+var _def_alpha = 1.0
+var _face = false
+var _fade = false
+var _no_dir = false
+var _shake_type = 0
+var _passive = false # unter einem Container (is_passive), beim Einhängen bestimmt
 var _cfg_dirty = true
 var _dirty = true
 var _controlling = false
@@ -111,7 +146,7 @@ class _TreeWatch:
 		var p = node.get_parent()
 		while p != null:
 			if p.get_script() == header_script:
-				p._dirty = true
+				p.mark_dirty()
 			p = p.get_parent()
 
 static func _watch_tree_changes(tree: SceneTree, script: Script) -> void:
@@ -180,6 +215,11 @@ func _ready() -> void:
 	_rng.seed = hash(str(name))
 	_watch_tree_changes(get_tree(), get_script())
 
+func _enter_tree() -> void:
+	_passive = is_passive()
+	if _free:
+		set_process(true) # neu eingehängt: einmal neu einrichten
+
 func _exit_tree() -> void:
 	_shake_stop()
 	_unclaim()
@@ -188,9 +228,20 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	tick(delta * 1000.0)
 
+# Elemente neu einsammeln (Baum darunter geändert); ein schlafender Kopf im Freilauf wacht dafür auf
+func mark_dirty() -> void:
+	_dirty = true
+	if _free and is_inside_tree():
+		set_process(true)
+
+# Einstellung geändert: im Freilauf neu entscheiden (sonst liest tick sie ohnehin je Bild)
+func _wake() -> void:
+	if _free:
+		mark_dirty()
+
 # Ein Frame mit dt_ms echter Zeit (öffentlich für Tests)
 func tick(dt_ms: float) -> void:
-	if not Header_Control or is_passive():
+	if not Header_Control or _passive:
 		if _controlling:
 			_release()
 		return
@@ -198,15 +249,24 @@ func tick(dt_ms: float) -> void:
 		_read_cfg()
 	if _dirty or not _controlling:
 		_prepare()
-	var step = dt_ms * actual_speed() if (Playing and not Time_Manual and not player_paused) else 0.0
+	if _free: # Freilauf: Lage und Alpha einmal, dann schlafen bis _wake / mark_dirty
+		apply_no_change_dir()
+		_apply_alpha(null)
+		if is_inside_tree() and not Engine.is_editor_hint():
+			set_process(false)
+		return
+	var step = dt_ms * _speed * Play_Speed if (Playing and not Time_Manual and not player_paused) else 0.0
 	_t += step
 	var t = gfx_time()
 	_push_time(t)
-	apply_no_change_dir()
-	var cam = _camera()
-	_apply_face(cam)
+	if _no_dir:
+		apply_no_change_dir()
+	var cam = _camera() if (_face or _fade or _shake_type != 0) else null
+	if _face:
+		_apply_face(cam)
 	_apply_alpha(cam)
-	_apply_shake(step, t, cam)
+	if _shake_type != 0 or _shake_cam != null:
+		_apply_shake(step, t, cam)
 
 # Unter einem Container (ID 200): der steuert Zeit, Lage, Scale und Alpha der Unter-GFX
 func is_passive() -> bool:
@@ -218,7 +278,9 @@ func gfx_time() -> float:
 
 # A3DGFXEx::m_fActualSpeed = PlaySpeed der Datei * SetPlaySpeed
 func actual_speed() -> float:
-	return float(_cfg.get("speed", 1.0)) * Play_Speed
+	if _cfg_dirty:
+		_read_cfg()
+	return _speed * Play_Speed
 
 func restart() -> void:
 	_t = 0.0
@@ -267,6 +329,12 @@ func _read_cfg() -> void:
 		"shake_attenu": f.call("ShakeCamAttenu", DEFAULT_SHAKE_ATTENU),
 		"shake_damp": int(f.call("ShakeDamp", 0.0)),
 	}
+	_speed = float(_cfg["speed"])
+	_def_alpha = float(_cfg["alpha"])
+	_face = bool(_cfg["face"])
+	_fade = bool(_cfg["fade"])
+	_no_dir = bool(_cfg["no_dir"])
+	_shake_type = int(_cfg["shake"])
 
 
 # ====================================================
@@ -286,6 +354,35 @@ func _prepare() -> void:
 		_collect(child)
 	if _loop_ms <= 0.0:
 		_loop_ms = 3000.0
+	var was_free = _free
+	_free = _can_free_run()
+	for mat in _materials:
+		mat.set_shader_parameter("Time_Manual", not _free)
+		if _free:
+			mat.set_shader_parameter("Time_Rate", actual_speed())
+		elif was_free:
+			mat.set_shader_parameter("Time_Rate", 1.0)
+	for d in _drivers: # Treiber: im Freilauf ihre eigene Uhr mit dem Tempo (laufen ohnehin je Bild)
+		d.Time_Manual = not _free
+		if _free:
+			d.Time_Rate = actual_speed()
+		elif was_free:
+			d.Time_Rate = 1.0
+
+# Freilauf möglich (siehe oben): Map-Effekt im Spiel, läuft mit konstantem Tempo, nichts je Bild
+func _can_free_run() -> bool:
+	if not free_run or Engine.is_editor_hint() or not Playing or Time_Manual or player_paused:
+		return false
+	for d in _drivers:
+		if not "Time_Rate" in d:
+			return false
+	if _face or _fade or _shake_type != 0:
+		return false
+	if absf(actual_speed() - 1.0) > 0.0001: # Tempo: nur mit Time_Rate im Shader (ältere Importe ohne)
+		for mat in _materials:
+			if not _has_uniform(mat.shader, "Time_Rate"):
+				return false
+	return true
 
 func _collect(node: Node) -> void:
 	if node is GeometryInstance3D:
@@ -296,12 +393,10 @@ func _collect(node: Node) -> void:
 			if timed or _has_uniform(mat.shader, "GFX_Alpha"):
 				mat = _claim(node, mat)
 				_claimed.append(mat)
-			if timed:
-				mat.set_shader_parameter("Time_Manual", true)
+			if timed: # Time_Manual setzt _prepare (Freilauf oder Takt des Kopfs)
 				_loop_ms = maxf(_loop_ms, _shader_float(mat, "GlobalLoopTime"))
 				_materials.append(mat)
-	if "Time_Manual" in node and "Time_Ms" in node:
-		node.Time_Manual = true
+	if "Time_Manual" in node and "Time_Ms" in node: # Time_Manual setzt _prepare
 		_loop_ms = maxf(_loop_ms, float(node.get("GlobalLoopTime")) if node.get("GlobalLoopTime") != null else 0.0)
 		_drivers.append(node)
 		# Ein Container steuert seinen Teilbaum selbst
@@ -346,9 +441,13 @@ func _release() -> void:
 	for mat in _materials:
 		if is_instance_valid(mat):
 			mat.set_shader_parameter("Time_Manual", false)
+			if _free:
+				mat.set_shader_parameter("Time_Rate", 1.0)
 	for d in _drivers:
 		if is_instance_valid(d):
 			d.Time_Manual = false
+			if _free and "Time_Rate" in d:
+				d.Time_Rate = 1.0
 	for g in _geometries:
 		if is_instance_valid(g):
 			preload("gfx_parser.gd").set_gfx_alpha(g, 1.0)
@@ -359,6 +458,7 @@ func _release() -> void:
 	_drivers.clear()
 	_geometries.clear()
 	_controlling = false
+	_free = false
 
 func _push_time(t: float) -> void:
 	for mat in _materials:
@@ -385,7 +485,7 @@ func _camera() -> Camera3D:
 func apply_no_change_dir() -> void:
 	if _cfg_dirty:
 		_read_cfg()
-	if not _cfg.get("no_dir", false) or not is_inside_tree():
+	if not _no_dir or not is_inside_tree():
 		return
 	var b = global_basis
 	if not b.orthonormalized().is_equal_approx(Basis.IDENTITY):
@@ -393,7 +493,7 @@ func apply_no_change_dir() -> void:
 
 # FaceToViewer: _build_matrix(Kamera - GFX, Pos), Scale bleibt
 func _apply_face(cam: Camera3D) -> void:
-	if not _cfg.get("face", false) or cam == null:
+	if not _face or cam == null:
 		return
 	var view = cam.global_position - global_position
 	if view.length() < 0.000001:
@@ -415,11 +515,11 @@ func _apply_face(cam: Camera3D) -> void:
 # DefaultAlpha * (Ausblenden nach Abstand oder Alpha)
 func actual_alpha(cam: Camera3D) -> float:
 	var a = Alpha
-	if _cfg.get("fade", false) and cam != null:
+	if _fade and cam != null:
 		var dist = cam.global_position.distance_to(global_position)
 		var span = _cfg["fade_end"] - _cfg["fade_start"]
 		a = clampf((_cfg["fade_end"] - dist) / span, 0.0, 1.0) if absf(span) > 0.000001 else (1.0 if dist <= _cfg["fade_end"] else 0.0)
-	return float(_cfg.get("alpha", 1.0)) * a
+	return _def_alpha * a
 
 func _apply_alpha(cam: Camera3D) -> void:
 	var a = actual_alpha(cam)
