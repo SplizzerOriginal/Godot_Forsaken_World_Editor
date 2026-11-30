@@ -7,12 +7,14 @@ extends "client_tables.gd"
 #   gemeinsam   resources/surfaces (Bilder, wenn die Sprache eins nicht hat), resources/interfaces, font/ - die Schriften dazu
 #               als fertige FontFile unter FONT_DIR (angelica_ui_builder.gd lädt sie von dort)
 #   Deu / Eng / Franz   <Sprache>/surfaces und <Sprache>/interfaces als Bytes, dazu jeder Dialog (.xml), jede Texttabelle
-#               (.stf) und Dialog-Liste (.dcf) fertig gelesen (angelica_ui.gd parse_*, Pfade relativ: map_paths)
+#               (.stf) und Dialog-Liste (.dcf) fertig gelesen (angelica_ui.gd parse_*, Pfade relativ: map_paths); dazu die
+#               Weltkarte ohne die rote Zerstörung (client_worldmap.gd, Teleportfenster)
 # Bilder bleiben ihre Original-Bytes: fertige Texturen (PortableCompressedTexture2D) luden nicht schneller (HUD 20 Dialoge
 # 583 statt 541 ms), das Dekodieren der 484 HUD-Bilder kostet zusammen ~12 ms. Gleiche Bilder der Sprachen liegen einmal.
 # ====================================================
 
 const UI = preload("../UI-XML/angelica_ui.gd")
+const Worldmap = preload("client_worldmap.gd")
 const FONT_DIR = "res://ECM_Import/font" # wie angelica_ui_builder.gd FONT_DIR
 const PARTS = ["gemeinsam", "Deu", "Eng", "Franz"]
 const PARSED = {"xml": "dialog", "stf": "stf", "dcf": "dcf"}
@@ -44,11 +46,16 @@ func convert_part(data_root: String, part: String) -> Dictionary:
 				var kind = PARSED.get(p.get_extension().to_lower(), "")
 				if sub == "interfaces" and kind != "":
 					_parsed_entry(ui, p, kind)
+	var wm_note = ""
+	if part != "gemeinsam":
+		var wm = Worldmap.new()
+		var wm_err = wm.restore(_root, part)
+		wm_note = ", Weltkarte " + ("fehlt (%s)" % wm_err if wm_err != "" else "ohne Zerstörung")
 	var err = _finish()
 	if err != "":
 		return {"error": err}
-	return {"text": "%s: %d Dateien (%d unverändert, %d gleichen Inhalts), %d gelesen, %d Schriften, %.0f MB geschrieben" % [
-		part, n, _kept, _shared, _parsed, _fonts, _bytes_written / 1048576.0]}
+	return {"text": "%s: %d Dateien (%d unverändert, %d gleichen Inhalts), %d gelesen, %d Schriften, %.0f MB geschrieben%s" % [
+		part, n, _kept, _shared, _parsed, _fonts, _bytes_written / 1048576.0, wm_note]}
 
 # Fertig gelesenes Ergebnis einer Oberflächen-Datei (Dialog, Texttabelle, Dialog-Liste)
 func _parsed_entry(ui, path: String, kind: String) -> void:
