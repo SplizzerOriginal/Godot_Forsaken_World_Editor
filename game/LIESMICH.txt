@@ -122,6 +122,8 @@ Aufbau
                           Stelle; zweite Anmeldung desselben Kontos (braucht die importierte s9)
   tests/load_test.gd      Lasttest (16 Prüfungen) mit eigenem Server: 25 Bots (--bots=N) melden sich
                           gleichzeitig an und spielen 60 s (--seconds=N): laufen, kämpfen, Chat
+  tests/walk_test.gd      Lauf-Test (B12): Runde über s9 per Autoroute, misst Bildzeiten, Knoten, Speicher, Nachladen;
+                          --frame-limit=<ms> prüft das längste Bild (run_all: 150 ms ohne Fenster)
   tests/run_all.gd        alle Tests nacheinander mit Bericht (siehe "Alle Tests")
   tests/smoke.gd          Rauchtest des exportierten Programms (Rolle --smoke von main.gd: Konto, Figur, Welt s9, NPCs
                           mit Modell; 6 Prüfungen), braucht einen Server

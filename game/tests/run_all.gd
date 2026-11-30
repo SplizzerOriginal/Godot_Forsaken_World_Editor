@@ -10,8 +10,9 @@ extends SceneTree
 # --expect-existing (Konten und Figuren bleiben); Neustart-, Wiederverbinden- und Lasttest (je mit
 # eigenem Server). --full: Login-, Figuren-, Welt- und Wiederverbinden-Test zusätzlich mit Vulkan
 # und GL (Fenster) sowie auf Englisch und Französisch - die ganze Test-Routine, gut 1 h.
-# --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, bot, login, figuren, welt, neustart, wiederverbinden, last,
-# klassen: Startfertigkeiten aller Klassen und Stadtportal mit eigenem Server).
+# --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, bot, login, figuren, welt, lauf, neustart,
+# wiederverbinden, last, klassen: Startfertigkeiten aller Klassen und Stadtportal mit eigenem Server). lauf: Lauf-Test über s9 (B12,
+# ohne Fenster) mit WALK_FRAME_LIMIT als Grenze für das längste Bild - fängt Hänger des Hauptthreads (z.B. Wegsuchen am Stück).
 # Jede Ausgabe (auch die der Server) wird nach "SCRIPT ERROR", "SHADER ERROR" und "ERROR:"
 # durchsucht; ein Fund zählt als Fehler, auch wenn der Test selbst OK meldet. Welt- und
 # Wiederverbinden-Test brauchen die importierte s9 (sonst übersprungen).
@@ -31,6 +32,7 @@ const SETTINGS_FILE = "user://settings.cfg"
 const VARIANTS = {"ohne Fenster": ["--headless"], "Vulkan": ["--rendering-driver", "vulkan"],
 	"GL": ["--rendering-method", "gl_compatibility"]}
 const ERROR_MARKS = ["SCRIPT ERROR", "SHADER ERROR", "ERROR:"]
+const WALK_FRAME_LIMIT = 150 # ms: längstes Bild im Lauf-Test (ohne Fenster)
 # Test -> [Skript bzw. "bot", Erfolgszeile, Zeitlimit s, braucht den gemeinsamen Server, braucht s9]
 const TESTS = {
 	"npc": ["res://game/tests/npc_test.gd", "NPC-TEST OK", 300, false, false],
@@ -43,6 +45,7 @@ const TESTS = {
 	"login": ["res://game/tests/login_test.gd", "LOGIN-TEST OK", 300, true, false],
 	"figuren": ["res://game/tests/char_test.gd", "FIGUREN-TEST OK", 300, true, false],
 	"welt": ["res://game/tests/world_test.gd", "WELT-TEST OK", 1200, true, true],
+	"lauf": ["res://game/tests/walk_test.gd", "LAUF-TEST OK", 500, true, true],
 	"neustart": ["res://game/tests/restart_test.gd", "NEUSTART-TEST OK", 400, false, false],
 	"wiederverbinden": ["res://game/tests/reconnect_test.gd", "WIEDERVERBINDEN-TEST OK", 400, false, true],
 	"last": ["res://game/tests/load_test.gd", "LAST-TEST OK", 500, false, false],
@@ -129,7 +132,7 @@ func _run() -> void:
 	await _test("kollision", "ohne Fenster", [])
 
 	# gemeinsamer Server: Bot und die Client-Tests
-	if _wanted_any(["bot", "login", "figuren", "welt"]):
+	if _wanted_any(["bot", "login", "figuren", "welt", "lauf"]):
 		if await _start_server(true):
 			await _test("bot", "ohne Fenster", [])
 			for name in ["login", "figuren", "welt"]:
@@ -140,6 +143,10 @@ func _run() -> void:
 					await _test(name, v, [])
 				for lang in langs.slice(1):
 					await _test(name, "ohne Fenster", ["--language=" + lang])
+			if has_s9:
+				await _test("lauf", "ohne Fenster", ["--frame-limit=%d" % WALK_FRAME_LIMIT])
+			else:
+				_skip("lauf", "s9 nicht importiert")
 			await _stop_server("Server (Tests)")
 			if _wanted("bot") and await _start_server(false):
 				await _test("bot", "ohne Fenster", ["--expect-existing"], "nach Server-Neustart")

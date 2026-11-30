@@ -1043,7 +1043,10 @@ func _process(delta: float) -> void:
 	if _route_thread != null and not _route_thread.is_alive():
 		var res: Array = _route_thread.wait_to_finish()
 		_route_thread = null
-		_on_path(res[0], res[1])
+		if res.size() > 2: # Ausweichschritt (Wegsuchen im Thread, _try_escape)
+			_on_escape(res[2])
+		else:
+			_on_path(res[0], res[1])
 	_radar_t += delta
 	if ready_in_world and hud != null and player != null:
 		_update_gather()
@@ -1670,7 +1673,10 @@ func _on_route_stuck() -> void:
 		return
 	if int(route["replans"]) < ROUTE_REPLANS and _try_escape():
 		return
+	_stuck_fallback()
 
+# Kein Ausweichschritt: Felder vor der Figur sperren und neu suchen bzw. nach ROUTE_REPLANS aufgeben
+func _stuck_fallback() -> void:
 	_block_ahead()
 	if int(route["replans"]) >= ROUTE_REPLANS:
 		if hud != null:
@@ -1701,7 +1707,8 @@ func _block_ahead() -> void:
 
 # Steht die Figur an der Gebäude-Kollision (Wand gegen die Laufrichtung, Balken über ihr): Ausweichschritt mit der echten
 # Kollision und neue Route von dort (route_escape.gd), statt Felder zu sperren - das endete z.B. in der Bude am
-# Wiederbelebungspunkt von s9 in "kein Weg". -> true, wenn die Figur einer neuen Route folgt
+# Wiederbelebungspunkt von s9 in "kein Weg". Freie Richtungen hier (Kollision), die Wegsuchen von dort im Routen-Thread (B12: am
+# Stück hielten sie das Spiel ~220 ms an), Auswahl in _on_escape. -> true, wenn die Suche läuft
 func _try_escape() -> bool:
 	if movemap == null or player == null or not player.target is Vector3:
 		return false
@@ -1712,14 +1719,33 @@ func _try_escape() -> bool:
 	var goal: Vector3 = route["goal"]
 	var gy_from = _ground_y(p)
 	var gy_to = _ground_y(goal) if route["exact"] else NAN
-	var esc: Dictionary = RouteEscape.find(player, movemap, goal, maxf(0.0, p.y - gy_from) if not is_nan(gy_from) else 0.0,
-		is_nan(gy_to), 0.0 if is_nan(gy_to) else maxf(0.0, goal.y - gy_to))
-	if esc.is_empty():
+	var cands = RouteEscape.candidates(player)
+	if cands.is_empty():
 		return false
+	var dh_from = maxf(0.0, p.y - gy_from) if not is_nan(gy_from) else 0.0
+	var any = is_nan(gy_to)
+	var dh_to = 0.0 if any else maxf(0.0, goal.y - gy_to)
+	var mm = movemap
+	_route_thread = Thread.new()
+	_route_thread.start(func(): return [null, "", RouteEscape.paths(mm, cands, goal, dh_from, any, dh_to)])
+	return true
+
+# Wegsuchen des Ausweichschritts fertig: erstes Stück frei, kürzeste (route_escape.gd pick); sonst wie ohne Ausweichschritt
+func _on_escape(results: Array) -> void:
+	if not _route_next.is_empty(): # inzwischen ein neues Ziel
+		var req = _route_next
+		_route_next = {}
+		_search(req)
+		return
+	if route.is_empty() or player == null:
+		return
+	var esc = RouteEscape.pick(player, results)
+	if esc.is_empty():
+		_stuck_fallback()
+		return
 	route["replans"] = int(route["replans"]) + 1
 	escapes += 1
 	player.follow_path(esc["path"], float(route["stop"]))
-	return true
 
 # Stößt die Figur in Laufrichtung dir an die Gebäude-Kollision? (Kontakte des letzten move_and_slide: Wand mit Normale gegen
 # die Laufrichtung oder Fläche über ihr mit Normale nach unten; der Boden zählt nicht)
