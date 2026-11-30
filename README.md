@@ -26,12 +26,17 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Settings window from the system menu: music and effects on/off, volume sliders for music, effects and ambience,
   Vulkan / OpenGL (restarts the client on request).
 - Login music, area music and day/night ambient sounds like the original.
+- Resource monitor (on/off under "Graphics" in the settings window): VRAM, RAM, CPU and GPU load and FPS in the top-left
+  corner.
 
 **Fog & view distance**
 - Distance fog like the original: each area of a map (e.g. caves) has its own fog start, end and colour for day and night,
   with a smooth transition when you walk into another area.
 - The view distance slider in the settings window works (5 levels like the original): buildings, effects and models
   fade out at the original distances, the fog adapts.
+- Six more view distance levels for stronger PCs: the last one loads the map within 2 km around you – the size of
+  Port Kalaires – with the fog moved back accordingly; every slider step now counts (before, only the first few percent
+  of the slider did anything).
 - World changes free the previous map: memory no longer grows with every teleport (test: 5.2 GB instead of 6.0 GB after
   s9 → s31 → Port Kalaires and back), and a world change no longer hangs for 30 s when a monster walks out of sight
   during loading.
