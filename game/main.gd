@@ -37,6 +37,9 @@ static func role() -> int:
 
 func _ready() -> void:
 	load_data_packs()
+	# Globaler Nebelwert der GFX-Shader (gfx_parser.gd fog_black), bevor eine Map ihre Shader lädt
+	if ResourceLoader.exists("res://addons/PWE-Manager/GFX/gfx_parser.gd"):
+		load("res://addons/PWE-Manager/GFX/gfx_parser.gd").ensure_fog_global()
 	match role():
 		Role.SERVER:
 			Engine.max_fps = 60 # ohne Fenster sonst Dauerlast

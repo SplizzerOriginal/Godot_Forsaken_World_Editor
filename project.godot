@@ -27,3 +27,10 @@ enabled=PackedStringArray("res://addons/PWE-Manager/plugin.cfg")
 
 rendering_device/driver.windows="d3d12"
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[shader_globals]
+
+gfx_fog={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}

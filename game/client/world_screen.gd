@@ -3388,6 +3388,8 @@ func stop_sounds() -> void:
 
 func _exit_tree() -> void:
 	stop_sounds()
+	if _gfx_parser != null:
+		_gfx_parser.set_fog(0.0, 0.0, false) # kein Weltnebel mehr für die additiven GFX (Figurenauswahl, Login)
 	if _quest_thread != null and _quest_thread.is_started():
 		_quest_thread.wait_to_finish()
 	if _skill_thread != null and _skill_thread.is_started():

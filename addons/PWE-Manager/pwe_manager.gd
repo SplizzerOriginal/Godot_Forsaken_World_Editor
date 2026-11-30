@@ -47,6 +47,7 @@ const ITEMS_PER_ROW: int = 30
 # ---------------------
 
 func _enter_tree():
+	preload("GFX/gfx_parser.gd").ensure_fog_global() # globaler Nebelwert der GFX-Shader (fog_black)
 	add_tool_menu_item("GFX Ausführen", _on_ausfuehren_pressed)
 	_ecm_panel = EcmPanel.new()
 	add_dock(_ecm_panel)

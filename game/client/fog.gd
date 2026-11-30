@@ -12,6 +12,7 @@ extends RefCounted
 
 var areas: Array = []
 var fog_times = 0.8 # Sichtfaktor der Sichtstufe
+const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd"
 var area_key = "" # Bereich + Tag / Nacht + Wasser, dessen Werte das Ziel sind
 var _cur: Array = [] # [Start, Ende, Farbe] wie angewendet
 var _from: Array = []
@@ -93,6 +94,9 @@ func apply(env: Environment, force: bool = false) -> void:
 	env.fog_aerial_perspective = 0.0
 	env.fog_sky_affect = 0.0
 	env.background_color = _cur[2]
+	# Additive GFX verblassen im Nebel nach Schwarz (gfx_parser.gd fog_black, Performance-Fahrplan P1-e U4)
+	if ResourceLoader.exists(GFX_PARSER):
+		load(GFX_PARSER).set_fog(start, end, true)
 
 # Aktueller Nebel (Test): [Start, Ende, Farbe] nach Sichtfaktor
 func current() -> Array:

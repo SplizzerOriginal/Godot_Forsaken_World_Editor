@@ -82,6 +82,7 @@ static var _shader_pool = {} # Text -> Shader
 
 # Shader mit diesem Text aus dem Vorrat (neu angelegt, wenn es ihn noch nicht gibt)
 static func shared_shader(code: String) -> Shader:
+	ensure_fog_global()
 	var sh = _shader_pool.get(code)
 	if sh == null:
 		sh = Shader.new()
@@ -144,7 +145,45 @@ static func add_gfx_alpha(code: String) -> String:
 	if end < 0:
 		return code
 	code = code.substr(0, end + 1) + "\tALPHA *= GFX_Alpha;\n" + code.substr(end + 1)
-	return srgb_blend(code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n\n" + code.substr(at))
+	return fog_black(srgb_blend(code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n\n" + code.substr(at)))
+
+# Nebel der additiven Elemente wie das Original (Bug "Rahmen der GFX im Nebel", Performance-Fahrplan P1-e U4): Angelica zeichnet
+# sie in schwarzen Nebel - im Nebel verblassen sie. Godot mischt jedes Durchsichtige zur Nebelfarbe; bei blend_add addiert das
+# die Nebelfarbe über die ganze Fläche des Elements (helle Vierecke in Port Kalaires). Additive Shader setzen ihren Nebel deshalb
+# selbst (FOG): dieselbe Menge wie Godots Tiefennebel (smoothstep Beginn -> Ende, fog.gd), aber nach Schwarz. Die Werte kommen
+# aus dem globalen Shader-Wert gfx_fog (Beginn, Ende, an = 1, 0), den fog.gd mit dem Nebel der Welt setzt.
+const FOG_GLOBAL = "gfx_fog"
+const FOG_MARK = "U4 Nebel nach Schwarz"
+static var _fog_global_ok = false
+
+static func fog_black(code: String) -> String:
+	var at = code.find("void fragment()")
+	if at < 0 or FOG_MARK in code:
+		return code
+	var r = code.find("render_mode ")
+	if r < 0 or not "blend_add" in code.substr(r, code.find(";", r) - r):
+		return code
+	var end = code.find("\n}", at)
+	if end < 0:
+		return code
+	var line = "\t// %s (gfx_parser.gd fog_black)\n" % FOG_MARK
+	line += "\tFOG = vec4(0.0, 0.0, 0.0, gfx_fog.z > 0.0 ? gfx_fog.z * smoothstep(gfx_fog.x, gfx_fog.y, length(VERTEX)) : 0.0);\n"
+	code = code.substr(0, end + 1) + line + code.substr(end + 1)
+	return code.substr(0, at) + "global uniform vec4 " + FOG_GLOBAL + ";\n\n" + code.substr(at)
+
+# Den globalen Wert gibt es, sobald ihn die project.godot nennt ([shader_globals]); sonst hier anlegen - vor dem ersten
+# GFX-Shader, sonst übersetzt der nicht
+static func ensure_fog_global() -> void:
+	if _fog_global_ok:
+		return
+	_fog_global_ok = true
+	if not ProjectSettings.has_setting("shader_globals/" + FOG_GLOBAL):
+		RenderingServer.global_shader_parameter_add(FOG_GLOBAL, RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4.ZERO)
+
+# Nebel der Welt für die additiven Elemente (fog.gd): Beginn, Ende in m; on = false -> kein Nebel
+static func set_fog(begin: float, end: float, on: bool) -> void:
+	ensure_fog_global()
+	RenderingServer.global_shader_parameter_set(FOG_GLOBAL, Vector4(begin, maxf(end, begin + 0.1), 1.0 if on else 0.0, 0.0))
 
 # Ausgabe wie das Original (Bug-Fahrplan B29). Die GFX rechnen mit Gamma-Werten wie D3D (Texturen ohne source_color, Farben
 # der .gfx unverändert) und das Original mischt sie in Bildschirmfarben. Compatibility (OpenGL) zeigt ALBEDO eines
