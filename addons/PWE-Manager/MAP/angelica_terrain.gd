@@ -29,6 +29,8 @@ const TILES_NODE = "Kacheln"
 const COLLISION_BLOCK = 64.0 # m: Gebäude-Kollision einer Kachel in Stücken dieser Größe (4 x 4 je Kachel)
 const BUILDING_COLLISION = "KollisionGebaeude" # Körper der Gebäude-Kollision einer Kachel
 const OCCLUDERS = preload("angelica_occluders.gd") # Verdecker je Kachel (Performance-Fahrplan P6 E)
+# Gebäude einer Kachel je Block dieser Größe und Material zu einem Netz (Performance-Fahrplan P6 D); 0 = einzeln lassen
+const BUILDING_BLOCK = 64.0
 const T2BK_ID = 0x54424B42 # "TBKB"
 const T2MK_ID = 0x544D4B42 # "TMKB"
 const T2LM_ID = 0x54324C4D # "T2LM"
@@ -391,7 +393,7 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 # KACHELN (Performance-Fahrplan P5-C)
 # ====================================================
 # Gelände, Gebäude, Objekte und Kollision je Kachel (angelica_tiles.gd TILE_SIZE = ein Bereich des Geländes) als eigene Szene
-# <out_dir>/tiles/<map>_<Spalte>_<Zeile>.scn: Knoten Terrain (Bereich), Buildings (Gruppen wie in <map>_buildings.scn),
+# <out_dir>/tiles/<map>_<Spalte>_<Zeile>.scn: Knoten Terrain (Bereich), Buildings (je 64-m-Block und Material ein Netz, Block_<x>_<z>/Netz_<n>; die einzelnen Gebäude in <map>_buildings.scn),
 # Objects (angelica_world_objects.gd mit Effects / Models / Sounds), Kollision (StaticBody3D: Gelände als Dreiecksnetz) und
 # KollisionGebaeude (die Gebäude-Flächen der Kachel nach dem Schwerpunkt) - der Client rechnet keine Kollision mehr. Die Map-Szene behält Licht,
 # Umgebung, Wasser, Spawns und den Knoten Kacheln (angelica_tiles.gd) mit dem Verzeichnis. -> Anzahl Kacheln (0: nichts geteilt)
@@ -492,6 +494,11 @@ func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: Pa
 	print("Verdecker %s: Dreiecke Gebäude %d, Gelände %d; ausgelassen: zweiseitig %d, mit Alpha %d Flächen, kleine Netze %d, kleine Dreiecke %d" % [
 		map_name, occ.stats["tris_buildings"], occ.stats["tris_terrain"], occ.stats["skip_two_sided"], occ.stats["skip_alpha"],
 		occ.stats["skip_small"], occ.stats["skip_tiny_tris"]])
+	# Gebäude zusammenlegen (nach den Verdeckern: die wählen nach der Größe der einzelnen Gebäude)
+	var merged = Vector2i.ZERO
+	for key in t["tiles"]:
+		merged += _merge_buildings(t["tiles"][key])
+	print("Gebäude %s: %d Netze -> %d (je %.0f-m-Block und Material)" % [map_name, merged.x, merged.y, BUILDING_BLOCK])
 	# speichern, Verzeichnis an den Knoten Kacheln
 	var index = {}
 	for key in t["tiles"]:
@@ -517,6 +524,76 @@ func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: Pa
 	root.add_child(node)
 	node.owner = root
 	return index.size()
+
+# Gebäude der Kachel je Block (BUILDING_BLOCK m, nach der Mitte des Gebäudes) und Material zu einem Netz (Performance-Fahrplan
+# P6 D): Port Kalaires hatte ~2.450 Gebäude-Netze mit je mehreren Flächen, jede ein Draw-Call samt Verwaltung je Bild (Sicht,
+# Lage, Befehl). Das Original lädt Gebäude ebenso in 64-m-Blöcken. Die Sichtweite (visibility_range) misst Godot zur Mitte
+# des Netzes: jedes Netz trägt als Meta RANGE_EXTRA_META den größten Abstand der Mitte eines seiner Gebäude zu seiner eigenen
+# Mitte, angelica_tiles.gd zählt ihn zur Weite dazu - so ist das Netz sichtbar, sobald eines seiner Gebäude es einzeln wäre
+# (ohne ihn verschwand bei Sicht 3 ein Turm am Rand der Sicht). Die einzelnen Gebäude bleiben in <map>_buildings.scn.
+# Danach: Buildings/Block_<x>_<z>/Netz_<n> -> [Netze vorher, nachher]
+func _merge_buildings(tile: Dictionary) -> Vector2i:
+	var root: Node3D = tile["root"]
+	var b: Node3D = root.get_node_or_null("Buildings")
+	if b == null or BUILDING_BLOCK <= 0.0:
+		return Vector2i.ZERO
+	var r: Rect2 = tile["rect"]
+	var n = ceili(r.size.x / BUILDING_BLOCK)
+	var blocks = {} # "x_z" -> {Material-ID -> [Material, SurfaceTool]}
+	var count = 0
+	for mi in b.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		var x = _xform_to(mi, root)
+		var c = x * mi.mesh.get_aabb().get_center()
+		var bk = "%d_%d" % [clampi(floori((c.x - r.position.x) / BUILDING_BLOCK), 0, n - 1),
+			clampi(floori((c.z - r.position.y) / BUILDING_BLOCK), 0, n - 1)]
+		if not blocks.has(bk):
+			blocks[bk] = {}
+		for s in mi.mesh.get_surface_count():
+			var mat = mi.get_surface_override_material(s)
+			if mat == null:
+				mat = mi.mesh.surface_get_material(s)
+			var mk = mat.get_instance_id() if mat != null else 0
+			if not blocks[bk].has(mk):
+				var st = SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				blocks[bk][mk] = [mat, st, PackedVector3Array()]
+			blocks[bk][mk][1].append_from(mi.mesh, s, x)
+			blocks[bk][mk][2].append(c)
+		count += 1
+	if count == 0:
+		return Vector2i.ZERO
+	for g in b.get_children():
+		b.remove_child(g)
+		g.free()
+	var out = 0
+	var keys = blocks.keys()
+	keys.sort()
+	for bk in keys:
+		var block = Node3D.new()
+		block.name = "Block_" + bk
+		b.add_child(block)
+		block.owner = root
+		var i = 0
+		for mk in blocks[bk]:
+			var mesh: ArrayMesh = blocks[bk][mk][1].commit()
+			if mesh == null or mesh.get_surface_count() == 0:
+				continue
+			mesh.surface_set_material(0, blocks[bk][mk][0])
+			var nm = MeshInstance3D.new()
+			nm.name = "Netz_%d" % i
+			nm.mesh = mesh
+			var mid = mesh.get_aabb().get_center()
+			var extra = 0.0
+			for bc in blocks[bk][mk][2]:
+				extra = maxf(extra, bc.distance_to(mid))
+			nm.set_meta(TILES.RANGE_EXTRA_META, snappedf(extra, 0.01))
+			block.add_child(nm)
+			nm.owner = root
+			i += 1
+			out += 1
+	return Vector2i(count, out)
 
 func _key(t: Dictionary, p: Vector3) -> String:
 	var g: Vector2i = t["grid"]

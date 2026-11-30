@@ -1227,7 +1227,7 @@ func _fog_and_sight(w) -> void:
 		gis.append_array(b.find_children("*", "GeometryInstance3D", true, false))
 	var all_objs: Array = w.map_nodes("Objects")
 	var objs = all_objs[0] if not all_objs.is_empty() else null
-	var ranges_ok = not gis.is_empty() and gis.all(func(g): return absf(g.visibility_range_end - 184.0) < 0.01)
+	var ranges_ok = not gis.is_empty() and gis.all(func(g): return absf(g.visibility_range_end - 184.0 - float(g.get_meta("range_extra", 0.0))) < 0.01)
 	var load_r = float(objs.Load_Radius) if objs != null and all_objs.all(func(o): return absf(o.Load_Radius - objs.Load_Radius) < 0.01) else -1.0
 	_check("Nebel am Start von s9: Bereich %s, Nebel %s, an %s, Hintergrund %s; Sichtstufe %d, Kamera %.0f m, Gebäude bis 184 m %s (%d Netze), Objekte bis %.0f m" % [
 		w.fog.area_key if w.fog != null else "-", str(f), str(env.fog_enabled if env != null else false), env.background_color.to_html(false) if env != null else "-",
@@ -1245,7 +1245,7 @@ func _fog_and_sight(w) -> void:
 	d.item("Slider_Range").value = 4
 	await _frames(2)
 	var f4: Array = w.fog.current().duplicate()
-	var r4 = gis[0].visibility_range_end if not gis.is_empty() else 0.0
+	var r4 = gis[0].visibility_range_end - float(gis[0].get_meta("range_extra", 0.0)) if not gis.is_empty() else 0.0
 	var l4 = float(objs.Load_Radius)
 	var editable = d.item("Slider_Range").editable
 	_press(d, "Btn_Exit")

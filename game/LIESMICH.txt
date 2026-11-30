@@ -214,6 +214,8 @@ In der Welt
   Kacheln im Umkreis von 2.048 m - so groß wie Port Kalaires (2.048 x 1.024 m), also dort alles, in späteren
   zusammengefügten Maps aber nicht die ganze Welt. Ab Stufe 5 ist die Verdeckung an (Occlusion Culling, P6 E): was hinter
   Gebäuden oder Hügeln liegt, zeichnet der Client nicht (Verdecker der Kacheln aus der Umwandlung, angelica_occluders.gd).
+  Die Gebäude liegen in den Kacheln je 64-m-Block und Material zu einem Netz zusammengelegt (P6 D, weniger Draw-Calls);
+  die Sichtweite gilt je Netz mit einem Zuschlag, damit kein Gebäude früher verschwindet als einzeln.
   Nebel (P5-B) wie das Original: der Box-Bereich der Map am Ort der Figur (.ecbsd: Standardbereich, darin Bereiche wie
   Höhlen) gibt Beginn, Ende und Farbe vor (Tag / Nacht), beim Bereichswechsel gleiten die Werte über die Übergangszeit
   des Bereichs; Hintergrund = Nebelfarbe. Additive Effekte verblassen wie im Original in schwarzem Nebel (ihre Shader

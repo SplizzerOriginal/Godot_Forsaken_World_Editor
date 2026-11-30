@@ -24,6 +24,7 @@ const TILE_SIZE = 256.0 # m: ein Bereich des Geländes (Masken-Bereich, angelica
 const UNLOAD_MARGIN = 64.0 # m: frei erst so viel weiter (ein Szenen-Block des Originals)
 const UPDATE_INTERVAL = 0.2 # s zwischen zwei Prüfungen
 const Loader = preload("angelica_tile_loader.gd")
+const RANGE_EXTRA_META = &"range_extra" # zusammengelegte Gebäude (angelica_terrain.gd): Zuschlag zu Building_Range in m
 const Occluders = preload("angelica_occluders.gd") # Verdecker der Kachel (P6 E): angelegt erst hier auf dem Hauptthread
 const TILE_PARTS = ["Kollision", "KollisionGebaeude", "Terrain", "Buildings", "Objects"] # Reihenfolge beim Einhängen
 const FLAT_PARTS = ["Kollision", "KollisionGebaeude", "Terrain"] # Teile, deren Kinder einzeln eingehängt werden (sonst Enkel)
@@ -368,5 +369,5 @@ func _apply_buildings(tile: Node) -> void:
 	if b == null:
 		return
 	for gi in b.find_children("*", "GeometryInstance3D", true, false):
-		gi.visibility_range_end = Building_Range
+		gi.visibility_range_end = Building_Range + float(gi.get_meta(RANGE_EXTRA_META, 0.0)) if Building_Range > 0.0 else 0.0
 		gi.visibility_range_end_margin = Building_Margin if Building_Range > 0.0 else 0.0
