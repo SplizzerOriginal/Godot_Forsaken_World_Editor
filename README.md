@@ -27,6 +27,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
   Vulkan / OpenGL (restarts the client on request).
 - Login music, area music and day/night ambient sounds like the original.
 
+**Fog & view distance**
+- Distance fog like the original: each area of a map (e.g. caves) has its own fog start, end and colour for day and night,
+  with a smooth transition when you walk into another area.
+- The view distance slider in the settings window works (5 levels like the original): buildings, effects and models
+  fade out at the original distances, the fog adapts.
+- World changes free the previous map: memory no longer grows with every teleport (test: 5.2 GB instead of 6.0 GB after
+  s9 → s31 → Port Kalaires and back), and a world change no longer hangs for 30 s when a monster walks out of sight
+  during loading.
+
 **Skills & effects**
 - Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
 - Effects with hundreds of particles no longer drag the frame rate down.
@@ -172,7 +181,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
 - Werewolf: Moon Mist and transformation.
-- Map loading in chunks with distance fog (faster map loading and world changes, less memory).
+- Map loading in chunks (faster map loading and world changes, less memory); additive effects fading out in the fog.
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
 - Separate quest bag in the inventory.
