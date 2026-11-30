@@ -125,7 +125,9 @@ Aufbau
   tests/walk_test.gd      Lauf-Test (B12): Runde über s9 per Autoroute, misst Bildzeiten, Knoten, Speicher, Nachladen;
                           --wechsel=s31,s1,s9 (P5-A): danach Weltwechsel (Server-Befehl debug_world), je Wechsel Dauer,
                           Ladezeiten, RSS / statischer Speicher / Grafik, Wiederbesuch höchstens +200 MB statisch und
-                          +10 % Ressourcen gegenüber dem ersten Besuch; --ohne-runde nur Betreten und Wechsel
+                          +10 % Ressourcen gegenüber dem ersten Besuch; --ohne-runde nur Betreten und Wechsel;
+                          --flug=s1 (P5-D): Figur ohne Physik 60 s quer über die Map, Kacheln laden nach / werden frei,
+                          misst Bildzeiten und die teuersten eingehängten Teile
                           --frame-limit=<ms> prüft das längste Bild (run_all: 150 ms ohne Fenster)
   tests/run_all.gd        alle Tests nacheinander mit Bericht (siehe "Alle Tests")
   tests/smoke.gd          Rauchtest des exportierten Programms (Rolle --smoke von main.gd: Konto, Figur, Welt s9, NPCs
@@ -189,6 +191,12 @@ In der Welt
   Renderer als der laufende, startet sich der Client beim Start einmal neu (nicht ohne Fenster und nicht, wenn die
   Kommandozeile --rendering-method / --rendering-driver nennt). Musik: Login-Musik bis zur Welt, dort die Musik und
   der Umgebungsklang des Gebiets am Ort der Figur (precinct.clt, alle 0,5 s nachgeführt, Musik der Map vorab geladen).
+  Kacheln (Performance-Fahrplan P5-C / D): der Map-Import speichert eine Map in Kacheln von 256 m (Gelände, Gebäude,
+  Objekte, Gelände- und Gebäude-Kollision je Kachel, maps/<Map>/tiles/); der Client lädt nur die Kacheln um die Figur
+  (Radius nach der Sichtweite, Stufe 3: 184 m) in zwei Lade-Threads nach (nur mit Vulkan; mit OpenGL und ohne Fenster lädt
+  der Hauptthread je Bild eine), hängt sie Stück für Stück ein (4 ms je Bild) und gibt ferne frei.
+  Der Ladebildschirm wartet nur auf die Kacheln um den Startpunkt; nach einem Teleport in derselben Welt hält die Figur,
+  bis die Kacheln am Ziel da sind. Im Editor zeigt die Map alle Kacheln. Ältere Importe ohne Kacheln laden wie bisher.
   Regler "Sichtweite" (Performance-Fahrplan P5-B, Stufe 0 - 4 wie das Original, Vorgabe 3, Einstellung sight; wirkt
   sofort): Gebäude, Effekte und Modelle bis 60 / 80 / 100 / 120 / 160 m (+ 64 m, das Original lädt ganze 64-m-Blöcke),
   Nebel mal 0,5 / 0,6 / 0,7 / 0,8 / 1,0; Kamera bis 1.000 m.
