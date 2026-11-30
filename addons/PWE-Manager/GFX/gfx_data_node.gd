@@ -92,6 +92,32 @@ var player_paused = false
 # Welcher Header welches Material steuert (Material-ID -> Header-ID). Nur zur Laufzeit:
 # Instanz-IDs gelten nur in einer Sitzung und dürfen nicht mit der Szene gespeichert werden.
 static var _material_owners: Dictionary = {}
+# Ein einziger Empfänger für node_added / node_removed des Baums (B30): vorher hing jeder Kopf selbst daran, und jeder irgendwo
+# eingehängte Knoten rief alle Köpfe der Welt auf (s31: 258 Köpfe, 751 Knoten ein- bzw. aushängen je 19,7 ms nur dafür - der
+# Frost des Eispfeils hing im Spiel deshalb doppelt so lange). Der Empfänger geht vom Knoten die Eltern hinauf und markiert nur
+# die Köpfe darüber (wie vorher is_ancestor_of).
+static var _watch = null # _TreeWatch
+static var _watch_tree = null # SceneTree, an dem er hängt
+
+class _TreeWatch:
+	extends RefCounted
+	var header_script: Script
+
+	func changed(node: Node) -> void:
+		var p = node.get_parent()
+		while p != null:
+			if p.get_script() == header_script:
+				p._dirty = true
+			p = p.get_parent()
+
+static func _watch_tree_changes(tree: SceneTree, script: Script) -> void:
+	if _watch != null and is_instance_valid(_watch_tree) and _watch_tree == tree:
+		return
+	_watch = _TreeWatch.new()
+	_watch.header_script = script
+	_watch_tree = tree
+	tree.node_added.connect(_watch.changed)
+	tree.node_removed.connect(_watch.changed)
 
 
 # 1. Bekannte Parameter (Array gibt die genaue REIHENFOLGE im Inspektor vor!)
@@ -148,21 +174,12 @@ const PARAM_TYPES: Dictionary = {
 # ====================================================
 func _ready() -> void:
 	_rng.seed = hash(str(name))
-	if not get_tree().node_added.is_connected(_on_tree_changed):
-		get_tree().node_added.connect(_on_tree_changed)
-		get_tree().node_removed.connect(_on_tree_changed)
+	_watch_tree_changes(get_tree(), get_script())
 
 func _exit_tree() -> void:
 	_shake_stop()
 	_unclaim()
 	_dirty = true
-	if get_tree().node_added.is_connected(_on_tree_changed):
-		get_tree().node_added.disconnect(_on_tree_changed)
-		get_tree().node_removed.disconnect(_on_tree_changed)
-
-func _on_tree_changed(node: Node) -> void:
-	if is_ancestor_of(node):
-		_dirty = true
 
 func _process(delta: float) -> void:
 	tick(delta * 1000.0)

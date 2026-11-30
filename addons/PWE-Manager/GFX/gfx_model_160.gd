@@ -79,7 +79,11 @@ var _model: Node = null
 var _player: AnimationPlayer = null
 var _anim_name: StringName = &""
 var _alpha_geometries: Array = [] # Geometrie mit fremdem Material (ShaderMaterial): Alpha über transparency
-var _materials: Array = [] # {mat, albedo, emission}
+var _materials: Array = [] # {mat, albedo, emission, srgb: Alpha unter Forward+ umgerechnet (B29)}
+# Je Material-Art (Quelle + Zustand der .gfx) bleibt das erste benutzte Material (B30): Godot gibt den Shader eines BaseMaterial3D frei,
+# sobald kein Material derselben Art mehr lebt - endete die letzte GFX mit diesem Modell, übersetzte die nächste ihn neu
+# (~7 ms je Material; Eingefroren 冰冻.gfx des Eispfeils: 16 - 21 ms bei jedem Treffer, so 1,5 ms)
+static var _shader_keep = {}
 var _needs_alpha = false
 var _last_color = null
 var _last_span = -1.0
@@ -220,7 +224,15 @@ func _prepare_material(src: Material) -> Material:
 		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS if Z_Write else BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.no_depth_test = not Z_Test
-	_materials.append({"mat": mat, "albedo": mat.albedo_color, "emission": mat.emission})
+	if not Engine.is_editor_hint():
+		var key = "%d|%s|%s|%s|%s|%s" % [src.get_instance_id() if src != null else 0, Blend_Add, Z_Write, Z_Test, _needs_alpha, Alpha_Compare]
+		if not _shader_keep.has(key):
+			_shader_keep[key] = mat # das benutzte Material selbst (eine bloße Kopie hält nur die Hälfte, gemessen 8,8 statt 1,4 ms)
+	var albedo = mat.albedo_color
+	var srgb = mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+	if srgb: # Vulkan (Forward+): Material-Alpha wie gfx_parser.gd srgb_blend (B29), GL unverändert
+		mat.albedo_color.a = GfxParser.srgb_alpha(albedo.a, Blend_Add)
+	_materials.append({"mat": mat, "albedo": albedo, "emission": mat.emission, "srgb": srgb})
 	return mat
 
 

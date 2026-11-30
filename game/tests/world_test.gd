@@ -941,6 +941,7 @@ func _combat(w) -> void:
 	_dual_daggers(w)
 	await _mage_projectile(w)
 	await _mage_fireball(w)
+	await _frost_pool(w)
 	# Tod: ohne Ausrüstung bei den Giftjagdhunden
 	for slot in [0, 3]:
 		h.unequip_requested.emit(slot, -1)
@@ -1467,6 +1468,7 @@ func _skill_cast(w) -> void:
 	await _until(func(): return w.target_id == bid, 3.0)
 	var mp0 = int(h.stats.get("mp", 0))
 	_sk_mp = [mp0, -1]
+	var shots0 = [w.attack_fx.launched, w.attack_fx.resolved_shots]
 	ls.session.net.pushed.connect(_skill_push)
 	var hit = {}
 	ls.session.net.pushed.connect(func(what, d): if what == "hit" and int(d["src"]) == me and int(d.get("skill", 0)) == 122 and hit.is_empty(): hit.merge(d))
@@ -1502,6 +1504,12 @@ func _skill_cast(w) -> void:
 	await _until(func(): return h.cool_fraction(122) == 0.0, 5.0)
 	await _frames(2)
 	_check("nach 3 s ist Hieb wieder bereit (Uhr weg)", h.cool_fraction(122) == 0.0 and cool != null and cool._left <= 0.0)
+	# Abschuss mit der Bewegung (attack_fx.gd launch beim Zaubern, das Stocken beim Eispfeil): der Treffer des Servers wird
+	# an den schon laufenden Angriff gebunden, nicht neu gestartet
+	var hieb_pts = w.attack_fx.points_of(w.player.model, "战士_斩击")
+	_check("Hieb: Angriff startet mit der Aktion (Angriffspunkte %s, gestartet %d, Treffer gebunden %d)" % [str(hieb_pts),
+		w.attack_fx.launched - shots0[0], w.attack_fx.resolved_shots - shots0[1]], not hieb_pts.is_empty()
+		and w.attack_fx.launched - shots0[0] == 1 and w.attack_fx.resolved_shots - shots0[1] == 1)
 	# B26: die Aktion einer Fertigkeit läuft einmal (nachgeladene Aktionen der umgewandelten Figur liefen als Schleife weiter)
 	var slash = w.player.anim.get_animation("战士_斩击") if w.player.anim.has_animation("战士_斩击") else null
 	_check("Hieb-Aktion lief einmal (Schleife %s, jetzt '%s')" % [str(slash.loop_mode) if slash != null else "-",
@@ -2212,7 +2220,43 @@ func _mage_fireball(w) -> void:
 	_check("Feuer in der Hand (%d am Haken), Feuerball fliegt nach %d ms ab (Treffer 750 ms nach Beginn), Einschlag nach %d ms" % [bound.size(),
 		fly_ms, hit_at[0] - t0], bound.size() == 1 and flew and fly_ms < 300 and hit_at[0] > t0)
 	await _shot("20_fireball")
+	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
+	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
+	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
+	anim.play(act)
+	var impact_at = [0]
+	var t1 = Time.get_ticks_msec()
+	var started = w.attack_fx.launch(holder, mage, act, target, 154)
+	var flew2 = await _until_ok(func(): return not w.attack_fx._flying.is_empty(), 1.5)
+	var fly2 = Time.get_ticks_msec() - t1
+	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
+	await _frames(5)
+	var waiting = impact_at[0] == 0 and w.attack_fx.pending(target) > 0
+	var bound2 = w.attack_fx.resolve(holder, 154, target, func(): impact_at[0] = Time.get_ticks_msec())
+	_check("Feuerball mit der Bewegung: gestartet %s, fliegt nach %d ms ab (Angriffspunkt 675 ms), eingeschlagen und wartet auf die Meldung %s, Wirkung mit ihr %s" % [
+		str(started), fly2, str(waiting), str(bound2 and impact_at[0] > 0)], started and flew2 and fly2 >= 600 and fly2 < 1000
+		and waiting and bound2 and impact_at[0] > 0)
 	holder.queue_free()
+
+# B30: Frost des Eispfeils (寒冰.gfx: Dummy-Container, je Partikel eine Kopie des Unter-GFX mit Modellen) an der Figur wie ein
+# Statuseffekt (attack_fx.attach): die Kopien entstehen erst mit ihren Partikeln, nach dem Ende kommen sie in den Vorrat und das
+# zweite Mal von dort (keine neuen); am Szenenbaum hängt für alle GFX-Köpfe nur ein Empfänger von node_added
+func _frost_pool(w) -> void:
+	var D = load("res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd")
+	var target = w.player # immer im Bild (außerhalb rechnen die Dummy-Partikel nicht)
+	var counts = []
+	for rep in 2:
+		var made0 = D.copies_made
+		var reused0 = D.copies_reused
+		var n = w.attack_fx.attach(target, target.get("model"), "策划联入/寒冰.gfx", "")
+		await _frames(60)
+		counts.append([D.copies_made - made0, D.copies_reused - reused0])
+		if n != null:
+			n.queue_free()
+		await _frames(3)
+	var watchers = get_root().get_tree().node_added.get_connections().size()
+	_check("Frost als Statuseffekt: erstes Mal %d Kopien neu, zweites Mal %d neu / %d aus dem Vorrat; Empfänger von node_added %d" % [
+		counts[0][0], counts[1][0], counts[1][1], watchers], counts[0][0] > 0 and counts[1][0] == 0 and counts[1][1] > 0 and watchers <= 4)
 
 # Assassine (Mensch, Klasse 3) mit der Novizen-Assassinenklinge: zwei Dolche (models[] file_model_male_l),
 # in Ruhe am Gürtel, im Kampf in beiden Händen; der linke wirbelt im ersten Normalangriff (Knochen 左武器)

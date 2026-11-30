@@ -20,6 +20,12 @@ extends Node3D
 # Fertigkeiten: der Treffer kommt erst nach dem Zaubern (Meldung hit mit elapsed ms seit Beginn der Aktion),
 # die Angriffspunkte zählen ab dem Beginn der Aktion; play_events zeigt die GFX- und Klang-Ereignisse
 # der Aktion (z.B. Feuer in der Hand beim Zaubern, Zauber-Klang).
+# Fertigkeiten mit Zauberzeit wie das Original (CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect mit der Seriennummer
+# beim Zaubern): launch() plant die Angriffspunkte schon mit der Aktion - das Geschoss verlässt die Hand mit der Bewegung
+# (Eispfeil 675 ms), nicht erst mit der Meldung des Servers, die nach Prozedur-Zeit und 10-Hz-Takt 75 - 225 ms später kommt
+# (das Stocken vor dem Abfeuern); resolve() bindet den Treffer an das fliegende Geschoss: die Wirkung kommt beim Einschlag,
+# frühestens mit der Meldung. Abgebrochen vor dem Abschuss (stop_events) fliegt nichts; bleibt die Meldung aus, gibt der
+# Abschuss nach SHOT_WAIT s frei (Tod des Ziels sichtbar).
 # attach: Dauer-GFX eines Statuseffekts am Haken eines Modells bzw. an der Figur (world_screen.gd gibt es frei).
 # pending(Ziel) zählt noch nicht eingeschlagene Treffer: ein Monster stirbt erst danach sichtbar
 # (after_impacts).
@@ -37,6 +43,7 @@ const DEFAULT_HEIGHT = 1.8
 const MOVE_PARABOLIC = 1
 const ON_TARGET = [7, 13] # Treffer am Ziel, kein Flug
 const MAX_EVENT_LIFE = 10.0 # s: GFX eines Aktions-Ereignisses höchstens
+const SHOT_WAIT = 1.0 # s: so lange wartet ein eingeschlagener Abschuss (launch) auf seine Treffer-Meldung
 const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd") # ungebundene Partikel bleiben in der Welt (B10)
 
 var importer = null # ecm_importer.gd (runtime)
@@ -53,6 +60,9 @@ var _snd = {} # Klang (sfx\) -> AudioStream oder null
 var _prewarming = false
 var _event_nodes = {} # Instanz-ID der Figur -> [Node] der laufenden Aktions-Ereignisse (stop_events)
 var _event_gen = {} # Instanz-ID der Figur -> Zähler: stop_events verwirft noch ausstehende Ereignisse
+var _shots = {} # Instanz-ID des Angreifers -> [Abschuss {skill, key, fired, landed, resolved, done, impact}] (launch)
+var launched = 0 # Abschüsse mit der Aktion (Test)
+var resolved_shots = 0 # Treffer, die an einen solchen Abschuss gebunden wurden (Test)
 
 
 func setup(data_root: String) -> String:
@@ -128,6 +138,68 @@ func play(attacker: Node3D, model: Node, action: String, target: Node3D, impact:
 		var cb = impact if i == 0 else Callable()
 		get_tree().create_timer(maxf(0.0, (int(pts[i][0]) - elapsed) / 1000.0)).timeout.connect(_fire.bind(attacker, model, str(pts[i][1]), target, key, cb))
 
+# Fertigkeit skill mit Zauberzeit beim Zaubern: Angriffspunkte der Aktion ab jetzt (Abschuss mit der Bewegung), die Wirkung
+# bringt resolve() -> false ohne Angriffspunkt (dann wie bisher play mit dem Treffer)
+func launch(attacker: Node3D, model: Node, action: String, target: Node3D, skill: int) -> bool:
+	if skill == 0 or not is_instance_valid(attacker) or not is_instance_valid(target):
+		return false
+	var pts = points_of(model, action)
+	if pts.is_empty():
+		return false
+	var key = target.get_instance_id()
+	_pending[key] = int(_pending.get(key, 0)) + 1
+	var shot = {"skill": skill, "key": key, "fired": false, "landed": false, "resolved": false, "done": false, "impact": Callable(),
+		"attacker": attacker.get_instance_id()}
+	var list: Array = _shots.get(shot["attacker"], [])
+	list.append(shot)
+	_shots[shot["attacker"]] = list
+	for i in pts.size():
+		get_tree().create_timer(int(pts[i][0]) / 1000.0).timeout.connect(_fire_shot.bind(attacker, model, str(pts[i][1]), target, shot, i == 0))
+	launched += 1
+	return true
+
+# Treffer der Fertigkeit skill von attacker auf target an dessen Abschuss binden -> true; false: kein Abschuss (play wie bisher)
+func resolve(attacker: Node3D, skill: int, target: Node3D, impact: Callable) -> bool:
+	if not is_instance_valid(attacker) or not is_instance_valid(target):
+		return false
+	for shot in _shots.get(attacker.get_instance_id(), []):
+		if shot["done"] or shot["resolved"] or int(shot["skill"]) != skill or int(shot["key"]) != target.get_instance_id():
+			continue
+		shot["resolved"] = true
+		shot["impact"] = impact
+		resolved_shots += 1
+		if shot["landed"]:
+			_finish_shot(shot)
+		return true
+	return false
+
+func _fire_shot(attacker, model, att_path: String, target, shot: Dictionary, first: bool) -> void:
+	if shot["done"]:
+		return # abgebrochen
+	if not first:
+		_fire(attacker, model, att_path, target, int(shot["key"]), Callable())
+		return
+	shot["fired"] = true
+	_fire(attacker, model, att_path, target, int(shot["key"]), Callable(), shot)
+
+# Geschoss bzw. Treffer-GFX ist da: mit Meldung die Wirkung, sonst höchstens SHOT_WAIT s auf sie warten
+func _shot_landed(shot: Dictionary) -> void:
+	shot["landed"] = true
+	if shot["resolved"]:
+		_finish_shot(shot)
+	else:
+		get_tree().create_timer(SHOT_WAIT).timeout.connect(_finish_shot.bind(shot))
+
+func _finish_shot(shot: Dictionary) -> void:
+	if shot["done"]:
+		return
+	shot["done"] = true
+	var list: Array = _shots.get(shot["attacker"], [])
+	list.erase(shot)
+	if list.is_empty():
+		_shots.erase(shot["attacker"])
+	_impact(int(shot["key"]), shot["impact"])
+
 # GFX- und Klang-Ereignisse einer Aktion (Ereignis 100 / 101 der .ecm, Meta action_events der Figur), z.B.
 # der Feuerball in der Hand beim Zaubern: GFX am Haken (BindParent: folgt ihm), TimeSpan ms (-1 = bis die
 # Aktion endet), GfxScale; Klang (sfx\) am Ort der Figur, hörbar bis MaxDist m
@@ -158,6 +230,9 @@ func stop_events(fig: Node) -> void:
 		return
 	var key = fig.get_instance_id()
 	_event_gen[key] = int(_event_gen.get(key, 0)) + 1
+	for shot in _shots.get(key, []).duplicate():
+		if not shot["fired"]:
+			_finish_shot(shot) # vor dem Abschuss abgebrochen: nichts fliegt, die Wirkung (falls schon da) sofort
 	for n in _event_nodes.get(key, []):
 		if is_instance_valid(n):
 			n.queue_free()
@@ -271,9 +346,11 @@ func after_impacts(target: Node, cb: Callable) -> void:
 # ABLAUF
 # ====================================================
 # Figuren als Variant: sie können inzwischen freigegeben sein
-func _fire(attacker, model, att_path: String, target, key: int, impact: Callable) -> void:
+func _fire(attacker, model, att_path: String, target, key: int, impact: Callable, shot: Dictionary = {}) -> void:
 	if not is_instance_valid(target) or not is_instance_valid(attacker) or not target.is_inside_tree():
-		if impact.is_valid():
+		if not shot.is_empty():
+			_shot_landed(shot)
+		elif impact.is_valid():
 			_impact(key, impact)
 		return
 	var att = _att_of(att_path)
@@ -281,7 +358,7 @@ func _fire(attacker, model, att_path: String, target, key: int, impact: Callable
 	var mode = int(att.get("move_mode", 7))
 	var scene = _scene(fly.get("gfx", "")) if not mode in ON_TARGET else null
 	if scene == null:
-		_hit(att, attacker, target, key, impact)
+		_hit(att, attacker, target, key, impact, shot)
 		return
 	var from = _pos_of(attacker, model if is_instance_valid(model) else null, fly.get("pos", {}))
 	var to = _pos_of(target, target.get("model"), att.get("hit", {}).get("pos", {}))
@@ -289,7 +366,7 @@ func _fire(attacker, model, att_path: String, target, key: int, impact: Callable
 	add_child(node)
 	node.global_position = from
 	node.scale = Vector3.ONE * float(fly.get("scale", 1.0))
-	var f = {"node": node, "att": att, "attacker": attacker, "target": target, "key": key, "impact": impact, "from": from, "t": 0.0,
+	var f = {"node": node, "att": att, "attacker": attacker, "target": target, "key": key, "impact": impact, "shot": shot, "from": from, "t": 0.0,
 		"mode": mode, "speed": maxf(0.1, float(att.get("fly_speed", 20.0))), "max": maxf(0.1, int(att.get("fly_time", 0)) / 1000.0)}
 	if mode == MOVE_PARABOLIC:
 		var flat = Vector3(to.x - from.x, 0, to.z - from.z)
@@ -329,12 +406,14 @@ func _process(delta: float) -> void:
 			_flying.erase(f)
 			node.queue_free()
 			if alive:
-				_hit(f["att"], f["attacker"], target, f["key"], f["impact"])
+				_hit(f["att"], f["attacker"], target, f["key"], f["impact"], f["shot"])
+			elif not f["shot"].is_empty():
+				_shot_landed(f["shot"])
 			elif f["impact"].is_valid():
 				_impact(f["key"], f["impact"])
 
-# Treffer-GFX am Ziel, dann die Wirkung
-func _hit(att: Dictionary, attacker, target, key: int, impact: Callable) -> void:
+# Treffer-GFX am Ziel, dann die Wirkung (Abschuss mit der Aktion: sobald die Meldung da ist)
+func _hit(att: Dictionary, attacker, target, key: int, impact: Callable, shot: Dictionary = {}) -> void:
 	var hit: Dictionary = att.get("hit", {})
 	var scene = _scene(hit.get("gfx", ""))
 	if scene != null and is_instance_valid(target) and target.is_inside_tree():
@@ -357,7 +436,9 @@ func _hit(att: Dictionary, attacker, target, key: int, impact: Callable) -> void
 		if node.has_method("player_length_ms"):
 			life = clampf(node.player_length_ms() / 1000.0, 0.2, MAX_LIFE)
 		get_tree().create_timer(life).timeout.connect(node.queue_free)
-	if impact.is_valid():
+	if not shot.is_empty():
+		_shot_landed(shot)
+	elif impact.is_valid():
 		_impact(key, impact)
 
 func _impact(key: int, impact: Callable) -> void:
