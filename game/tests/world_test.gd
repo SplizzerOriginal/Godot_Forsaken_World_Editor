@@ -80,6 +80,8 @@ extends SceneTree
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
 # mit Namen in NPC-Farbe, alle stehen auf dem Boden des Clients, der zweite Spieler kennt sie an
 # derselben Stelle, ein umherlaufendes Monster kommt genau am Ziel des Servers an.
+# Nebel und Sichtweite (P5-B): Nebel des Bereichs am Start (40 - 160 m bei Sichtstufe 3), Hintergrund, Kamera-Weite, Weiten
+# von Gebäuden und Effekten; Regler Sichtweite wirkt sofort, Verwerfen stellt zurück;
 # Einstellungen und Musik (B28): Login-Musik in der Figurenauswahl, Gebietsmusik und Umgebungsklang am Start (precinct.clt)
 # auf ihren Bussen, Klangpunkte der Map auf "Umgebung", kein Klang mehr auf "Master"; Systemmenü -> Einstellung öffnet
 # Win_SettingSystem mit den gespeicherten Werten, "Spielsounds" aus macht die Musik stumm und sperrt ihren Regler, der
@@ -188,6 +190,7 @@ func _run(game: Node) -> void:
 	await _npcs(w)
 	_gfx_refresh(w)
 	_shader_pool(w)
+	await _fog_and_sight(w)
 	await _settings_and_music(w)
 	await _midmap(w)
 	_check("Gebäude-Kollision vorab beim Map-Import gespeichert und geladen (P2b): %s" % str(w.collision_info),
@@ -1203,13 +1206,52 @@ func _mage_projectile(w) -> void:
 # nur das verschobene Bild (Formel des Originals, ohne Mip-Wahl), nie die Farbe der Textur; Partikel-Größe mit dem GFX-Maßstab
 # Alte Importe (B10 Teil 4): beim Laden neu gebaute Modelle / Karten-Effekte zählen, Warteschlange leer; dazu der Weg selbst
 # an einer künstlich veralteten Modell-Szene (Stempel entfernt: CoGfx neu, Stempel aktuell) und einem getauschten Karten-Effekt
+# Nebel und Sichtweite (Performance-Fahrplan P5-B): am Start von s9 der Standardbereich (Tag 50 - 200 m, #66b5c6), Sichtstufe 3
+# (Faktor 0,8): Tiefennebel 40 - 160 m, Hintergrund = Nebelfarbe, Kamera 1.000 m, Gebäude und Effekte / Modelle bis 120 + 64 m;
+# der Regler Sichtweite auf 4 wirkt sofort (Nebel 50 - 200 m, Weiten 160 + 64 m), Verwerfen stellt Stufe 3 wieder her
+func _fog_and_sight(w) -> void:
+	var h = w.hud
+	var env: Environment = w._environment()
+	var f: Array = w.fog.current().duplicate() if w.fog != null else []
+	var bld = w.map_root.get_node_or_null("Buildings")
+	var gis: Array = bld.find_children("*", "GeometryInstance3D", true, false) if bld != null else []
+	var objs = w.map_root.get_node_or_null("Objects")
+	var ranges_ok = not gis.is_empty() and gis.all(func(g): return absf(g.visibility_range_end - 184.0) < 0.01)
+	var load_r = float(objs.Load_Radius) if objs != null else -1.0
+	_check("Nebel am Start von s9: Bereich %s, Nebel %s, an %s, Hintergrund %s; Sichtstufe %d, Kamera %.0f m, Gebäude bis 184 m %s (%d Netze), Objekte bis %.0f m" % [
+		w.fog.area_key if w.fog != null else "-", str(f), str(env.fog_enabled if env != null else false), env.background_color.to_html(false) if env != null else "-",
+		w.sight_level, w.player.camera.far, str(ranges_ok), gis.size(), load_r],
+		w.fog != null and env != null and env.fog_enabled and env.fog_mode == Environment.FOG_MODE_DEPTH and f.size() == 3
+		and absf(float(f[0]) - 40.0) < 0.1 and absf(float(f[1]) - 160.0) < 0.1 and (f[2] as Color).to_html(false) == "66b5c6"
+		and env.background_color.is_equal_approx(f[2]) and w.sight_level == 3 and absf(w.player.camera.far - 1000.0) < 0.1 and ranges_ok
+		and absf(load_r - 184.0) < 0.1)
+	h.open_settings()
+	await _frames(1)
+	var d = h.dlg(h.SETTINGS)
+	if d == null or d.item("Slider_Range") == null:
+		_check("Regler Sichtweite im Einstellungsfenster", false)
+		return
+	d.item("Slider_Range").value = 4
+	await _frames(2)
+	var f4: Array = w.fog.current().duplicate()
+	var r4 = gis[0].visibility_range_end if not gis.is_empty() else 0.0
+	var l4 = float(objs.Load_Radius)
+	var editable = d.item("Slider_Range").editable
+	_press(d, "Btn_Exit")
+	await _frames(2)
+	var f3: Array = w.fog.current()
+	_check("Regler Sichtweite (frei %s) 3 -> 4: Nebel %.0f - %.0f m, Gebäude bis %.0f m, Objekte bis %.0f m; Verwerfen: Stufe %d, Nebel bis %.0f m, Objekte bis %.0f m" % [
+		str(editable), f4[0], f4[1], r4, l4, w.sight_level, f3[1], float(objs.Load_Radius)],
+		editable and absf(float(f4[0]) - 50.0) < 0.1 and absf(float(f4[1]) - 200.0) < 0.1 and absf(r4 - 224.0) < 0.1 and absf(l4 - 224.0) < 0.1
+		and w.sight_level == 3 and absf(float(f3[1]) - 160.0) < 0.1 and absf(float(objs.Load_Radius) - 184.0) < 0.1)
+
 # B28: Musik, Klang-Busse, Einstellungsfenster, Neustart-Argumente
 func _settings_and_music(w) -> void:
 	var h = w.hud
 	var m = ls.music
 	var keep = Settings.new("client")
 	var orig = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight"]:
 		orig[k] = keep.value(k)
 	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
 	var pos = w.player.global_position
