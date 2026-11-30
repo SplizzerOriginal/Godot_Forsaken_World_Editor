@@ -26,6 +26,7 @@ const DEFAULTS = {
 		"music_vol": 50, # 0 - 99 wie die Regler des Originals (Standard 50, EC_Configs DefaultUserSettings)
 		"sound_vol": 50,
 		"env_vol": 50,
+		"sight": 3, # Sichtweite 0 - 4 wie der Regler des Originals (Sight, Standard 3; world_screen.gd SIGHT, P5-B)
 	},
 	"server": {
 		"port": 29000,

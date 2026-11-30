@@ -102,6 +102,13 @@ const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GF
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
+# Sichtweite wie CECSceneBlock::SetResLoadDists (Stufe = Einstellung sight + 1, Regler "Sichtweite"; Performance-Fahrplan
+# P5-B): [Ladeweite Gebäude, Ladeweite Effekte / Modelle (m), Nebel-Faktor]. Das Spiel lädt ganze 64-m-Szenen-Blöcke bis zu
+# dieser Weite (Abstand zum Blockrand), hier zählt der Abstand zum Objekt: + SIGHT_BLOCK, aus erst SIGHT_MARGIN weiter
+const SIGHT = [[60.0, 60.0, 0.5], [80.0, 80.0, 0.6], [100.0, 100.0, 0.7], [120.0, 120.0, 0.8], [160.0, 160.0, 1.0]]
+const SIGHT_BLOCK = 64.0
+const SIGHT_MARGIN = 16.0
+const CAMERA_FAR = 1000.0 # Kamera-Weite aller Spiel-Sichtstufen (SetProjectionParam)
 const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "release_pool",
 	"res://addons/PWE-Manager/GFX/gfx_model_160.gd": "release_kept_materials",
 	"res://addons/PWE-Manager/GFX/gfx_data_node.gd": "release_material_owners"}
@@ -192,6 +199,7 @@ var map_name = ""
 var map_root: Node3D
 var player: LocalPlayer
 var fog = null # fog.gd: Nebel nach dem Bereich am Ort der Figur (P5-B), null ohne Nebel-Bereiche
+var sight_level = -1 # angewendete Sichtweite (SIGHT)
 var hud: Hud
 var my_id = 0 # Figuren-ID (world_ready)
 var _npc_seen_ms = 0 # letzte npc_enter-Meldung (Ticks), für _wait_npcs
@@ -592,6 +600,7 @@ func _load() -> String:
 	add_child(player)
 	player.setup(factory.detach(), height)
 	player.suffix = _suffix(own_equip)
+	apply_sight(int(login.settings.value("sight")))
 	attack_fx = AttackFx.new()
 	attack_fx.name = "Angriffe"
 	add_child(attack_fx)
@@ -746,6 +755,7 @@ func _make_hud() -> void:
 	hud.skin_requested.connect(_switch_skin)
 	hud.settings = login.settings # dieselbe Datei wie der Login (sonst überschriebe der eine die Werte des anderen)
 	hud.restart_requested.connect(_restart_renderer)
+	hud.sight_changed.connect(apply_sight)
 
 # "Fenster wechseln": HUD im anderen Skin neu bauen (Chat und Ziel bleiben)
 func _switch_skin(skin: int) -> void:
@@ -788,6 +798,27 @@ func _setup_fog() -> void:
 		return
 	fog = Fog.new()
 	fog.setup(areas)
+
+# Sichtweite anwenden (Einstellung sight, Regler im Einstellungsfenster wirkt sofort): Kamera-Weite, Nebel-Faktor, Weite
+# der Gebäude (visibility_range der Netze) und der Effekte / Modelle (angelica_world_objects.gd Load_Radius)
+func apply_sight(level: int) -> void:
+	sight_level = clampi(level, 0, SIGHT.size() - 1)
+	var s: Array = SIGHT[sight_level]
+	if player != null and player.camera != null:
+		player.camera.far = CAMERA_FAR
+	if fog != null:
+		fog.fog_times = s[2]
+		fog.apply(_environment())
+	if map_root == null:
+		return
+	var b = map_root.get_node_or_null("Buildings")
+	if b != null:
+		for gi in b.find_children("*", "GeometryInstance3D", true, false):
+			gi.visibility_range_end = s[0] + SIGHT_BLOCK
+			gi.visibility_range_end_margin = SIGHT_MARGIN
+	var objects = map_root.get_node_or_null("Objects")
+	if objects != null and "Load_Radius" in objects:
+		objects.Load_Radius = s[1] + SIGHT_BLOCK
 
 func _environment() -> Environment:
 	var we = map_root.get_node_or_null("Environment") if map_root != null else null

@@ -111,11 +111,12 @@ const QUEST = "Quest"
 const QUEST_DES = "QuestMinionDes"
 const SETTINGS = "setting_system" # Win_SettingSystem (Datei <Skin>setting_system.xml): Einstellungen Grafik und Audio (B28)
 # noch nicht umgesetzte Grafik-Einstellungen im Fenster (ausgegraut)
-const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Range", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
+const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
 	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Shadow", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
 	"Chk_Sunflare", "Chk_FullGlow", "Chk_Mipmap", "Chk_VerticalSync", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
 	"Rdo_1", "Rdo_2"]
-const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol"}
+const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol",
+	"Slider_Range": "sight"} # Sichtweite 0 - 4 (TotalLevels 4; P5-B)
 const RENDERERS = ["vulkan", "opengl"] # Einträge im Auswahlfeld der Grafik-Schnittstelle
 const MIDMAP = "midmap" # Win_MidMap (M, Datei <Skin>midmap.xml): Gebietskarte (Bug-Fahrplan B31a)
 # noch nicht umgesetzt: eigene Markierungen (ausgegraut; DEFAULT_Txt_Name nähme sonst beim Öffnen den Tastaturfokus)
@@ -401,6 +402,7 @@ signal leave_requested
 signal quit_requested
 signal skin_requested(skin: int)
 signal restart_requested(renderer: String) # Einstellungen: andere Grafik-Schnittstelle, jetzt neu starten (B28)
+signal sight_changed(level: int) # Einstellungen: Regler Sichtweite bewegt bzw. verworfen (wirkt sofort, P5-B)
 signal npc_option(command: int, task: int) # NPC_GIVE_TASK / NPC_COMPLETE_TASK / TALK_GIVEUP_TASK
 signal npc_closed
 signal npc_service_requested(kind: String, id: int) # Dienst im NPC-Fenster ("transmit" = Teleport-Dienst, B31b)
@@ -1290,7 +1292,7 @@ func open_settings() -> void:
 		return
 	var s = _settings()
 	_settings_saved = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight"]:
 		_settings_saved[k] = s.value(k)
 	_settings_show(_settings_saved)
 	var b = d.item("Btn_System")
@@ -1302,6 +1304,7 @@ func open_settings() -> void:
 func close_settings(revert: bool) -> void:
 	if revert and not _settings_saved.is_empty():
 		_apply_audio(_settings_saved)
+		sight_changed.emit(int(_settings_saved.get("sight", Settings.DEFAULTS["client"]["sight"])))
 	if dialogs.has(SETTINGS):
 		aui.hide_dialog(dialogs[SETTINGS])
 
@@ -1340,6 +1343,8 @@ func _on_settings_command(cmd: String) -> void:
 		"Chk_Music", "Chk_Ambience", "music", "ambience", "environment":
 			_settings_enable()
 			_apply_audio(settings_values()) # wirkt sofort (MakeChangeNow), gespeichert erst mit Übernehmen
+		"range", "Slider_Range":
+			sight_changed.emit(settings_values()["sight"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"default", "Btn_Default":
 			var v = {}
 			for k in _settings_saved:
