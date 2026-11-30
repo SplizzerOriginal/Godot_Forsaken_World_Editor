@@ -7,7 +7,8 @@ extends SceneTree
 # Legt ein Konto an, meldet sich an und prüft: leere Liste, Erstellung Phase 1 (Elf, weiblich,
 # Barde; Vorschau gebaut), Phase 2 (Gesicht, Haut, Haarfarbe; Kopf groß), Esc zurück, Phase 3
 # (ungültiger Name, gültiger Name), Figur in der Liste mit Vorschau, Welt betreten (Startmap
-# s10; ohne Import Meldung und zurück), Löschen mit Rückfrage, "Beenden". Mit --shots ein Bild je Schritt (nur mit Fenster).
+# s10; ohne Import Meldung und zurück), Löschen mit Rückfrage, "Beenden"; Knochen-Maßstäbe der .ecm (B9). Mit --shots ein Bild je
+# Schritt (nur mit Fenster).
 # Ende: "FIGUREN-TEST OK" (Exit 0) oder "FIGUREN-TEST FEHLER" (Exit 1), nach 150 s Abbruch (Exit 2).
 # ====================================================
 
@@ -135,7 +136,57 @@ func _run(game: Node) -> void:
 	cs.dlg_line.item("Btn_CharReturn").pressed.emit()
 	await _until(func(): return ls.state == LoginScreen.State.LOGIN and not ls._busy)
 	_check("Beenden -> Login", ls.state == LoginScreen.State.LOGIN and ls.dlg_login.visible and not cs.dlg_list.visible)
+	await _bone_scales()
 	_end(0 if failures == 0 else 1)
+
+# Knochen-Maßstäbe der .ecm (Bug-Fahrplan B9, angelica_model_builder.gd): Faktor in der Ruhelage, bleibt beim Abspielen einer
+# Aktion, die Aktionen selbst ohne ihn (der Import teilt sie je .smd zwischen .ecm mit verschiedenen Faktoren: der Wilde Eber
+# 0,3 bekam so die Spur 2,0 einer anderen Variante), Füße am Boden
+func _bone_scales() -> void:
+	var imp = load("res://addons/PWE-Manager/ECM/ecm_importer.gd").new(str(ls.settings.value("data_root")))
+	imp.runtime = true
+	var cases = [["resources/models/npcs/怪物/boss/库尔坎/库尔坎.ecm", {0: 2.5, 1: 1.3}],
+		["resources/models/场景动画模型/黄金白银青铜问号/白银问号.ecm", {0: 0.03}],
+		["resources/models/npcs/怪物/动物/石化牛/巨石牛.ecm", {}]] # NewScale 1 mit Zeile im alten Format: ohne Maßstab
+	for c in cases: # vor dem Bauen auflösen: build_ecm setzt files.root auf den Spielordner des Modells
+		c.append(imp.files.resolve(c[0]))
+	for c in cases:
+		var path: String = c[2]
+		var res = imp.build_ecm(path) if path != "" else {"error": "fehlt"}
+		if res.has("error"):
+			_check("Knochen-Maßstab %s: %s" % [c[0].get_file(), res["error"]], false)
+			continue
+		var root: Node3D = res["root"]
+		var sk: Skeleton3D = root.get_node("Skeleton3D")
+		var want: Dictionary = c[1]
+		var got: Dictionary = root.get_meta("bone_scale", {})
+		var low = INF
+		for i in sk.get_bone_count():
+			var bn = sk.get_bone_name(i)
+			if not (bn.begins_with("HH_") or bn.begins_with("CC_") or bn == "Skeleton_Root"):
+				low = minf(low, sk.get_bone_global_rest(i).origin.y + sk.position.y)
+		var w0 = float(want.get(0, 1.0))
+		var in_tracks = false # ein Faktor der .ecm in den (geteilten) Aktionen
+		var ap: AnimationPlayer = root.get_node("AnimationPlayer")
+		for an in ap.get_animation_list():
+			var a: Animation = ap.get_animation(an)
+			for ti in a.get_track_count():
+				if a.track_get_type(ti) == Animation.TYPE_SCALE_3D:
+					var v: Vector3 = a.track_get_key_value(ti, 0)
+					in_tracks = in_tracks or not (v.abs().is_equal_approx(Vector3.ONE))
+		get_root().add_child(root)
+		var names = ap.get_animation_list()
+		if not names.is_empty():
+			ap.play(names[0])
+		await _frames(3)
+		var played = sk.get_bone_pose_scale(0)
+		var same = got.size() == want.size() and want.keys().all(func(k): return is_equal_approx(float(got.get(k, 0.0)), float(want[k])))
+		_check("Knochen-Maßstab %s: %s (erwartet %s), Knochen 0 Ruhe %s / beim Abspielen %s, Faktor in den Aktionen %s, tiefster Knochen %.3f, Höhe x%.3f" % [
+			c[0].get_file(), str(got), str(want), str(sk.get_bone_rest(0).basis.get_scale().snappedf(0.001)), str(played.snappedf(0.001)),
+			str(in_tracks), low, float(root.get_meta("bone_scale_height", 1.0))], same
+			and sk.get_bone_rest(0).basis.get_scale().is_equal_approx(Vector3.ONE * w0) and played.abs().is_equal_approx(Vector3.ONE * w0)
+			and not in_tracks and low > -0.15 and low < 0.2)
+		root.queue_free()
 
 
 # ====================================================

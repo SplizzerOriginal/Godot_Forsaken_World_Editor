@@ -13,6 +13,8 @@ extends RefCounted
 #   AnimationPlayer eine AnimationLibrary, je Aktion der .smd eine Animation, abgetastet im Takt
 #                   der Spur wie A3DTrackData::GetKeyValue_OV; gespiegelte Bones (FLAG_FLIPPED)
 #                   bekommen Scale (-1, 1, 1) wie A3DBone::Update
+#   Knochen-Maßstäbe der .ecm (build(..., ecm), B9): Ganz-Faktor in der Ruhelage, Fuß-Ausgleich; Meta bone_scale
+#                   {Knochen: Faktor} und bone_scale_height am Modell (siehe _apply_bone_scales)
 #   Materialien     StandardMaterial3D mit der .dds (wird kopiert, Godot lädt .dds direkt; .dds,
 #                   die Godot nicht liest, DXT1 mit 1-Bit-Alpha und .tga & Co. werden ImageTexture-.res),
 #                   2Sided -> ohne Culling, Textur mit Alpha -> Alpha-Test 84 / 255;
@@ -20,6 +22,7 @@ extends RefCounted
 # ====================================================
 
 const ROOT_BONE = "Skeleton_Root"
+const HIDDEN_SCALE = 0.001 # Ganz-Faktor 0 der .ecm (blendet im Spiel den Teil aus): fast null statt einer entarteten Matrix
 const ALPHA_REF = 84.0 / 255.0
 const ALPHA_FORMATS = [Image.FORMAT_DXT3, Image.FORMAT_DXT5, Image.FORMAT_RGBA8, Image.FORMAT_RGBA4444]
 const BAD_NAME_CHARS = [":", "/", ",", "[", "]", "\""]
@@ -81,7 +84,7 @@ func _warn(msg: String) -> void:
 # ====================================================
 # smd: read_smd(), skins: read_ski()-Ergebnisse -> {"root": Node3D, "meshes": [ArrayMesh],
 # "actions": AnimationLibrary} oder {"error": ...}
-func build(model_name: String, smd: Dictionary, skins: Array) -> Dictionary:
+func build(model_name: String, smd: Dictionary, skins: Array, ecm: Dictionary = {}) -> Dictionary:
 	var bon_path = files.resolve(smd["bon"], smd["path"].get_base_dir())
 	if bon_path == "":
 		return {"error": "Skelett " + smd["bon"] + " nicht gefunden"}
@@ -101,6 +104,7 @@ func build(model_name: String, smd: Dictionary, skins: Array) -> Dictionary:
 		sk.add_child(mi)
 		mi.owner = root
 		meshes.append(mi.mesh)
+	_apply_bone_scales(root, sk, bon, ecm)
 	var player = AnimationPlayer.new()
 	player.name = "AnimationPlayer"
 	var lib = build_actions(smd, bon, sk)
@@ -169,6 +173,63 @@ func _clean_name(wanted: String, fallback: String) -> String:
 	for c in BAD_NAME_CHARS:
 		n = n.replace(c, "_")
 	return n if n != "" else fallback
+
+# ====================================================
+# KNOCHEN-MAßSTÄBE DER .ecm (Bug-Fahrplan B9: Monster teils viel zu groß / zu klein)
+# ====================================================
+# 880 der 5788 .ecm haben sie, fast alle nur am Knochen 0 (Faktoren 0,065 - 4). Wie CECModel::UpdateBoneScaleEx mit der
+# neuen Knochen-Skalierung (A3DBone): der Ganz-Faktor eines Knochens wirkt auf ihn und alles, was an ihm hängt, auch auf
+# die Abstände der Kinder - in Godot genau ein Maßstab in seiner Ruhelage. Die Aktionen bleiben ohne ihn: der Import teilt sie
+# je .smd (<smd>_actions.res) zwischen allen .ecm mit diesem Skelett, die verschiedene Faktoren haben können (Wilder Eber 0,3,
+# andere Varianten 2) - ein Knochen ohne Maßstab-Spur behält beim Abspielen den Maßstab seiner Ruhelage (der AnimationPlayer
+# setzt nicht nachgefragte Werte nicht zurück). Länge / Dicke strecken im Spiel nur zum Kind hin und am Wurzel-Knochen gar nicht
+# (an anderen Knochen nur in 2 .ecm): nicht umgesetzt. Dann wie A3DSkeleton::CalcFootOffset: der Bodenpunkt unter dem
+# Fuß-Knochen (ScaleBaseBone, sonst der tiefste Knochen der Ruhelage) bleibt am Boden, das Skelett rückt um seinen neuen
+# Abstand hinunter. Der Maßstab einer Monster-Vorlage (scale_model) kommt im Spiel als Faktor des Wurzel-Knochens dazu
+# (CECModel::ScaleAllRootBonesAndGfx), hier als Maßstab des ganzen Modells (world_npc.gd) - die GFX der Hooks bekommen im
+# Spiel nur diesen, nicht den der Knochen (ecm_cogfx.gd gleicht aus).
+var bone_whole = {} # Knochen -> Ganz-Faktor (aus der zuletzt gebauten .ecm; build_actions rechnet ihn aus der Ruhelage heraus)
+
+func _apply_bone_scales(root: Node3D, sk: Skeleton3D, bon: Dictionary, ecm: Dictionary) -> void:
+	bone_whole.clear()
+	var bones: Array = bon["bones"]
+	var n = bones.size()
+	for e in ecm.get("bone_scales", []):
+		var i = int(e["index"])
+		var w = float(e["whole"])
+		if i >= 0 and i < n and not is_equal_approx(w, 1.0):
+			bone_whole[i] = maxf(w, HIDDEN_SCALE)
+	if bone_whole.is_empty():
+		return
+	var before = []
+	for i in n:
+		before.append(sk.get_bone_global_rest(i))
+	for i in bone_whole:
+		var r = sk.get_bone_rest(i)
+		sk.set_bone_rest(i, Transform3D(r.basis * Basis.from_scale(Vector3.ONE * float(bone_whole[i])), r.origin))
+	sk.reset_bone_poses()
+	var foot = -1
+	var base = str(ecm.get("scale_base_bone", "")).strip_edges()
+	for i in n:
+		if base != "" and str(bones[i]["name"]).nocasecmp_to(base) == 0:
+			foot = i
+			break
+	if foot < 0:
+		for i in n:
+			if foot < 0 or before[i].origin.y < before[foot].origin.y:
+				foot = i
+	var ground = before[foot].origin
+	ground.y = 0.0
+	var on_foot = before[foot].affine_inverse() * ground
+	sk.position.y -= (sk.get_bone_global_rest(foot) * on_foot).y
+	var top_before = 0.0
+	var top_after = 0.0
+	for i in n:
+		top_before = maxf(top_before, before[i].origin.y)
+		top_after = maxf(top_after, sk.get_bone_global_rest(i).origin.y + sk.position.y)
+	root.set_meta("bone_scale", bone_whole.duplicate())
+	# Höhe des Modells gegenüber der Netze (für den Namen darüber; die Netze kennen den Maßstab der Knochen nicht)
+	root.set_meta("bone_scale_height", top_after / top_before if top_before > 0.01 else float(bone_whole.get(0, 1.0)))
 
 # Das Skelett selbst als Bone (Skin-Index = Anzahl Skin-Bones, siehe A3DSkin::BindSkeleton)
 func _root_bone(sk: Skeleton3D) -> int:
@@ -546,7 +607,8 @@ func _build_action(act: Dictionary, st: Dictionary, fps: int, bon: Dictionary, s
 		_add_track(anim, Animation.TYPE_ROTATION_3D, path, track["rot"], times, t0)
 		var flipped = (bones[b]["flags"] & reader.BONE_FLAG_FLIPPED) != 0
 		var scale = Vector3(-1.0, 1.0, 1.0) if flipped else Vector3.ONE
-		if flipped or not sk.get_bone_rest(b).basis.get_scale().is_equal_approx(Vector3.ONE):
+		# Ruhelage ohne den Knochen-Maßstab der .ecm (die Aktionen gelten für alle .ecm dieses Skeletts)
+		if flipped or not (sk.get_bone_rest(b).basis.get_scale() / float(bone_whole.get(b, 1.0))).is_equal_approx(Vector3.ONE):
 			var ti = anim.add_track(Animation.TYPE_SCALE_3D)
 			anim.track_set_path(ti, path)
 			anim.scale_track_insert_key(ti, 0.0, scale)

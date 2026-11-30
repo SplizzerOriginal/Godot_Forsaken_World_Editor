@@ -118,7 +118,8 @@ func _attach(node: Node3D, scale_factor: float) -> void:
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		aabb = aabb.merge(mi.get_aabb())
 	if aabb.size.y > 0.1:
-		height = aabb.end.y * scale_factor
+		# Knochen-Maßstab der .ecm (B9, angelica_model_builder.gd): die Netze kennen ihn nicht, das Modell schon
+		height = aabb.end.y * scale_factor * float(model.get_meta("bone_scale_height", 1.0))
 
 # Quest-Symbol (null = keins)
 func set_quest_icon(tex: Texture2D) -> void:

@@ -191,10 +191,12 @@ func read_ecm(path: String) -> Dictionary:
 	# [FxFilePath], "hook": HookName, "atk": AtkPath (relativ zu gfx\SkillAttack\), dazu die übrigen
 	# Schlüssel als Text (erster Wert): TimeSpan, HookOffset, BindParent, FadeOut, GfxScale, VolMin ...}
 	var out = {"path": path, "skin_model": "", "addi_skins": [], "cogfx": [], "actions": []}
+	var lines = files.read_lines(path)
+	out.merge(read_bone_scales(lines))
 	var cogfx_num = 0
 	var ev = null
 	var aev = null # Ereignis der laufenden kombinierten Aktion
-	for line in files.read_lines(path):
+	for line in lines:
 		var colon = line.find(":")
 		if colon < 0:
 			continue
@@ -285,6 +287,43 @@ static func action_events(ecm: Dictionary) -> Dictionary:
 	return out
 
 
+# Knochen-Maßstäbe der .ecm (Bug-Fahrplan B9; CECModelStaticData::LoadData, Version >= 28): nach den OuterNum-Werten
+# "NewScale: 1", "BoneNum: n", je Eintrag "BoneIndex" + "BoneScale: Länge, Dicke, Ganz", ab Version 29 dann eine Zeile mit
+# dem Fuß-Knochen (ScaleBaseBone). Das Spiel liest Zeile für Zeile, hier ebenso. Altes Format (NewScale 0 bzw. Version < 28:
+# BoneSclType + Vektor) verwendet das Spiel nicht (es rechnet mit der neuen Knochen-Skalierung) -> leer. Eine Zeile, die
+# nicht passt (z.B. BoneSclType in einer .ecm mit NewScale 1), lässt im Spiel die Werte offen: hier ohne Maßstab.
+# -> {"bone_scales": [{index, len, thick, whole}], "scale_base_bone": Name oder ""}
+static func read_bone_scales(lines: PackedStringArray) -> Dictionary:
+	var out = {"bone_scales": [], "scale_base_bone": ""}
+	var version = lines[0].get_slice(":", 1).strip_edges().to_int() if not lines.is_empty() and lines[0].contains("Version:") else 0
+	var at = -1
+	for i in lines.size():
+		var s = lines[i].strip_edges()
+		if s.begins_with("NewScale:"):
+			at = i
+			break
+		if s.begins_with("DefSpeed:") or s.begins_with("CoGfxNum:") or s.begins_with("ComActCount:"):
+			break
+	if version < 28 or at < 0 or lines[at].get_slice(":", 1).strip_edges().to_int() == 0:
+		return out
+	if at + 1 >= lines.size() or not lines[at + 1].strip_edges().begins_with("BoneNum:"):
+		return out
+	var i = at + 2
+	for _k in lines[at + 1].get_slice(":", 1).strip_edges().to_int():
+		if i + 1 >= lines.size():
+			break
+		var idx_line = lines[i].strip_edges()
+		var scl = lines[i + 1].strip_edges()
+		i += 2
+		var v = scl.get_slice(":", 1).split(",")
+		if idx_line.begins_with("BoneIndex:") and scl.begins_with("BoneScale:") and v.size() >= 3:
+			out["bone_scales"].append({"index": idx_line.get_slice(":", 1).strip_edges().to_int(), "len": v[0].strip_edges().to_float(),
+				"thick": v[1].strip_edges().to_float(), "whole": v[2].strip_edges().to_float()})
+	if version >= 29 and i < lines.size():
+		out["scale_base_bone"] = lines[i].strip_edges()
+	return out
+
+
 # ====================================================
 # IMPORT
 # ====================================================
@@ -306,7 +345,7 @@ func _import_ecm(ecm_path: String) -> Dictionary:
 	if model.has("error"):
 		return model
 	var smd_path = model["smd"]["path"]
-	var built = builder.build(_node_name(ecm_path.get_file().get_basename()), model["smd"], model["skins"])
+	var built = builder.build(_node_name(ecm_path.get_file().get_basename()), model["smd"], model["skins"], model["ecm"])
 	_take_warnings(builder)
 	if built.has("error"):
 		return built
@@ -334,7 +373,7 @@ func build_ecm(ecm_path: String) -> Dictionary:
 	var model = prepare(ecm_path, builder.warnings)
 	if model.has("error"):
 		return model
-	var built = builder.build(_node_name(ecm_path.get_file().get_basename()), model["smd"], model["skins"])
+	var built = builder.build(_node_name(ecm_path.get_file().get_basename()), model["smd"], model["skins"], model["ecm"])
 	_take_warnings(builder)
 	if built.has("error"):
 		return built

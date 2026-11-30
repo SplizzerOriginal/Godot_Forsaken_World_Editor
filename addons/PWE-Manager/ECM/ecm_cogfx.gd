@@ -78,7 +78,14 @@ func build(root: Node3D, sk: Skeleton3D, hook_bones: Dictionary, cogfx: Array, g
 		node.transform = tran_matrix(info, node.scale.x * _float(info, "GfxScale", 1.0))
 		node.Play_Speed = _float(info, "GfxSpeed", 1.0)
 		node.Alpha = _float(info, "GfxAlpha", 1.0)
-		_parent(info, root, sk, hook_bones).add_child(node, true)
+		var parent = _parent(info, root, sk, hook_bones)
+		if parent is BoneAttachment3D:
+			# Knochen-Maßstab der .ecm (B9): der Hook folgt dem vergrößerten Knochen, die GFX behält ihre Größe (im Spiel nur
+			# der Maßstab des Modells, SetGfxScale)
+			var k = bone_scale_at(root, sk, sk.find_bone((parent as BoneAttachment3D).bone_name))
+			if not is_equal_approx(k, 1.0):
+				node.transform = Transform3D(Basis.from_scale(Vector3.ONE / k), Vector3.ZERO) * node.transform
+		parent.add_child(node, true)
 		_set_owner(node, root)
 		count += 1
 		_link_params(info.get("params", []), node, root, sk, hook_bones, gfx_file.get_file())
@@ -100,6 +107,15 @@ static func tran_matrix(info: Dictionary, scale: float) -> Transform3D:
 	var o = str(info.get("HookOffset", "")).split(",")
 	var offset = Vector3(o[0].to_float(), o[1].to_float(), o[2].to_float()) if o.size() >= 3 else Vector3.ZERO
 	return Transform3D(Basis(q).scaled(Vector3.ONE * scale), offset)
+
+# Produkt der Ganz-Faktoren (Meta bone_scale, angelica_model_builder.gd) des Knochens bone und seiner Eltern
+static func bone_scale_at(root: Node3D, sk: Skeleton3D, bone: int) -> float:
+	var scales: Dictionary = root.get_meta("bone_scale", {})
+	var k = 1.0
+	while bone >= 0 and not scales.is_empty():
+		k *= float(scales.get(bone, 1.0))
+		bone = sk.get_bone_parent(bone)
+	return k
 
 # GetGfxBindHookTransMat: Hook des Skeletts, sonst das Modell selbst
 func _parent(info: Dictionary, root: Node3D, sk: Skeleton3D, hook_bones: Dictionary) -> Node3D:
