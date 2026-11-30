@@ -118,6 +118,10 @@ const SIGHT = [[60.0, 60.0, 0.5], [80.0, 80.0, 0.6], [100.0, 100.0, 0.7], [120.0
 	[256.0, 200.0, 1.28], [384.0, 240.0, 1.92], [576.0, 280.0, 2.88], [864.0, 320.0, 4.32], [1296.0, 360.0, 6.48], [1984.0, 400.0, 9.92]]
 const SIGHT_BLOCK = 64.0
 const SIGHT_MARGIN = 16.0
+# Verdeckung (Occlusion Culling, Verdecker der Kacheln aus angelica_occluders.gd) ab dieser Sichtstufe: bei den Stufen des
+# Originals begrenzt der Nebel die Sicht schon, die Prüfung kostete dort mehr (~0,5 ms) als sie sparte; bei Sicht 10 in Port
+# Kalaires im dichtesten Blick 12,0 -> 5,7 ms je Bild (Performance-Fahrplan P6 E)
+const OCCLUSION_FROM = 5
 const CAMERA_FAR = 1000.0 # Kamera-Weite aller Spiel-Sichtstufen (SetProjectionParam)
 const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "release_pool",
 	"res://addons/PWE-Manager/GFX/gfx_model_160.gd": "release_kept_materials",
@@ -818,6 +822,7 @@ func apply_sight(level: int) -> void:
 	if map_root == null:
 		return
 	if tiles != null: # Kacheln: Weiten an den Kachel-Knoten (gilt auch für nachgeladene), Kacheln bis zur größeren Weite
+		get_viewport().use_occlusion_culling = sight_level >= OCCLUSION_FROM
 		tiles.Building_Margin = SIGHT_MARGIN
 		tiles.Building_Range = s[0] + SIGHT_BLOCK
 		tiles.Object_Radius = s[1] + SIGHT_BLOCK
@@ -3401,6 +3406,7 @@ func stop_sounds() -> void:
 
 func _exit_tree() -> void:
 	stop_sounds()
+	get_viewport().use_occlusion_culling = false # Figurenauswahl / Login ohne Verdecker
 	if _gfx_parser != null:
 		_gfx_parser.set_fog(0.0, 0.0, false) # kein Weltnebel mehr für die additiven GFX (Figurenauswahl, Login)
 	if _quest_thread != null and _quest_thread.is_started():

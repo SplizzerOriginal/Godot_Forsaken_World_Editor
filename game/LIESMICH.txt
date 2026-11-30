@@ -212,7 +212,8 @@ In der Welt
   mit der Weite nach hinten (Faktor 1,28 - 9,92 für Beginn und Ende, das Ende höchstens bis zum Kachel-Radius), Kamera
   bis hinter die Ladeweite. Die oberste lädt
   Kacheln im Umkreis von 2.048 m - so groß wie Port Kalaires (2.048 x 1.024 m), also dort alles, in späteren
-  zusammengefügten Maps aber nicht die ganze Welt.
+  zusammengefügten Maps aber nicht die ganze Welt. Ab Stufe 5 ist die Verdeckung an (Occlusion Culling, P6 E): was hinter
+  Gebäuden oder Hügeln liegt, zeichnet der Client nicht (Verdecker der Kacheln aus der Umwandlung, angelica_occluders.gd).
   Nebel (P5-B) wie das Original: der Box-Bereich der Map am Ort der Figur (.ecbsd: Standardbereich, darin Bereiche wie
   Höhlen) gibt Beginn, Ende und Farbe vor (Tag / Nacht), beim Bereichswechsel gleiten die Werte über die Übergangszeit
   des Bereichs; Hintergrund = Nebelfarbe. Additive Effekte verblassen wie im Original in schwarzem Nebel (ihre Shader

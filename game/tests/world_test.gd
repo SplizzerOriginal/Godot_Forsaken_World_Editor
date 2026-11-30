@@ -1264,6 +1264,14 @@ func _fog_and_sight(w) -> void:
 	await _frames(2)
 	var tiles_r = float(w.tiles.Load_Radius) if w.tiles != null else -1.0
 	var far_max = w.player.camera.far
+	# Verdeckung ab Stufe 5 (P6 E): Viewport an, die Kacheln mit Verdeckern aus der Umwandlung (angelica_occluders.gd)
+	var occ_on = get_root().use_occlusion_culling
+	var occ_tiles = 0
+	for t in (w.tiles.loaded.values() if w.tiles != null else []):
+		var oi = t.get_node_or_null("Verdecker")
+		if oi is OccluderInstance3D and oi.occluder != null:
+			occ_tiles += 1
+	var tile_n = w.tiles.loaded.size() if w.tiles != null else 0
 	var f10: Array = w.fog.current().duplicate()
 	var chk = d.item("Chk_ResMon")
 	if chk is BaseButton:
@@ -1287,11 +1295,13 @@ func _fog_and_sight(w) -> void:
 	_check("V-Sync: Kästchen frei und an %s, aus -> Wert %s, Fenster ohne V-Sync %s; Verwerfen -> wieder an %s (mit Fenster: %s)" % [
 		str(vs_free), str(vs_val), str(vs_off), str(vs_back), str(windowed)],
 		vs_free and vs_val == false and (vs_off or not windowed) and (vs_back or not windowed) and Settings.new("client").value("vsync") == true)
-	_check("Sichtweite %d Stufen, oberste: Kachel-Radius %.0f m (Port Kalaires 2048 m), Kamera %.0f m, Nebel %.0f - %.0f m; Ressourcenmonitor (Kästchen %s) an %s: '%s'; Verwerfen: Stufe %d, Kamera %.0f m, Monitor aus %s" % [
-		steps, tiles_r, far_max, f10[0], f10[1], str(chk != null), str(mon_on), mon_text, w.sight_level, w.player.camera.far, str(not ResourceMonitor.shown())],
+	_check("Sichtweite %d Stufen, oberste: Kachel-Radius %.0f m (Port Kalaires 2048 m), Kamera %.0f m, Nebel %.0f - %.0f m, Verdeckung %s (Kacheln mit Verdeckern %d von %d); Ressourcenmonitor (Kästchen %s) an %s: '%s'; Verwerfen: Stufe %d, Kamera %.0f m, Verdeckung %s, Monitor aus %s" % [
+		steps, tiles_r, far_max, f10[0], f10[1], str(occ_on), occ_tiles, tile_n, str(chk != null), str(mon_on), mon_text, w.sight_level, w.player.camera.far,
+		str(get_root().use_occlusion_culling), str(not ResourceMonitor.shown())],
 		steps == 11 and (w.tiles == null or absf(tiles_r - 2048.0) < 0.1) and far_max >= 2048.0 and float(f10[1]) > 1500.0
 		and float(f10[1]) <= tiles_r + 0.1 and chk != null and mon_on and mon_text.contains("RAM") and mon_text.contains("GPU")
-		and not mon_text.contains("CPU -")
+		and not mon_text.contains("CPU -") and (w.tiles == null or (occ_on and occ_tiles > 0))
+		and not get_root().use_occlusion_culling
 		and w.sight_level == 3 and absf(w.player.camera.far - 1000.0) < 0.1 and not ResourceMonitor.shown())
 
 # B28: Musik, Klang-Busse, Einstellungsfenster, Neustart-Argumente
