@@ -69,6 +69,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Occlusion culling from view distance 5 on: what lies behind buildings or hills is not drawn at all. The occluders are
   built per map tile during conversion from solid building walls and a coarse terrain grid (Port Kalaires at view
   distance 10, densest view: 12.0 → 5.9 ms per frame, draw calls 5,469 → 2,378).
+- Buildings are merged per 64 m block and texture during conversion (fewer draw calls); the picture stays the same,
+  and no building disappears earlier than before at the edge of the view distance. Port Kalaires at the highest view
+  distance: about 200 FPS in the densest view (at the start of the day: 45 FPS).
 - Note: with V-Sync on, a 60 Hz screen shows at most 60 FPS (and 30 FPS as soon as a frame takes a little longer than
   16.7 ms).
 
