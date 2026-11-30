@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-11-30</b> – world map and teleporters, settings and music, multi-core export</summary>
+<summary><b>2026-11-30</b> – world map and teleporters, map streaming, fog, settings and music, multi-core export</summary>
 
 **World map & travel**
 - **M** opens the area map like the original: zone image, marks, monsters with levels, your own cursor;
@@ -35,6 +35,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - World changes free the previous map: memory no longer grows with every teleport (test: 5.2 GB instead of 6.0 GB after
   s9 → s31 → Port Kalaires and back), and a world change no longer hangs for 30 s when a monster walks out of sight
   during loading.
+
+**Map streaming**
+- Maps are split into 256 m tiles during conversion; like the original, the client only loads the tiles around your
+  character and frees the ones far away.
+- Faster world changes (Port Kalaires 8–10 s instead of 16 s, s31 7–10 s instead of 12 s), and memory stays at about
+  4.5 GB over seven world changes (before: up to 5.2 GB).
+- Under Vulkan the tiles load in background threads and appear piece by piece while you walk; after a teleport within
+  the same map your character waits until the ground at the target is there.
+- Still open: short hitches when a large tile appears.
 
 **Skills & effects**
 - Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
@@ -181,7 +190,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
 - Werewolf: Moon Mist and transformation.
-- Map loading in chunks (faster map loading and world changes, less memory); additive effects fading out in the fog.
+- Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original; additive
+  effects fading out in the fog.
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
 - Separate quest bag in the inventory.
