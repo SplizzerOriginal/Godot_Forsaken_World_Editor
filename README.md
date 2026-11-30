@@ -35,6 +35,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - World changes free the previous map: memory no longer grows with every teleport (test: 5.2 GB instead of 6.0 GB after
   s9 → s31 → Port Kalaires and back), and a world change no longer hangs for 30 s when a monster walks out of sight
   during loading.
+- Additive effects (glows, light beams, sparks) fade out in the distance fog like in the original instead of showing
+  bright fog-coloured squares around them.
 
 **Map streaming**
 - Maps are split into 256 m tiles during conversion; like the original, the client only loads the tiles around your
@@ -197,7 +199,6 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
 - Werewolf: Moon Mist and transformation.
-- Additive effects fading out in the fog instead of showing their square frames.
 - Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original.
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
