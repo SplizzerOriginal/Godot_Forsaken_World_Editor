@@ -14,10 +14,20 @@ extends EditorDock
 # gefüllt. Doppelklick oder "Importieren" baut die Datei als Szene unter res://ECM_Import/ und
 # öffnet sie; eine GFX läuft dann im Editor, steuerbar mit der Leiste GFX-Player. Eine Map wird
 # vorerst als Terrain importiert (angelica_terrain.gd).
+# Maps (Performance-Fahrplan P4) wandelt ein eigener Godot-Prozess um wie die Leiste EXPORT (export_job.gd --job=map): im
+# Editor-Prozess legte die Umwandlung von s1 mit Fenster 12,5 GB an, die nicht mehr frei wurden (eigener Prozess 1,6 GB, danach
+# ganz frei). Speicher wie die Leiste EXPORT (P4-C): startet, wenn die Schätzung aus dem letzten Lauf dieser Map über der
+# Untergrenze Platz hat, endet bei zu wenig freiem Speicher; die Map-Szene ist binär (<map>.scn), Fortschritt hier,
+# "Abbrechen" beendet den Prozess, Protokoll res://Export/logs/<Map>.log; die Map gilt danach für den Export als aktuell.
+# Danach ein Datei-Scan wie beim Start des Editors (EditorFileSystem.scan) statt update_file je Datei: update_file lud jede
+# neue Szene (s1: 465 Szenen, +5,9 GB, blieben belegt), der Scan 0,9 s ohne Mehrbedarf.
 # ====================================================
 
 const DEFAULT_ROOT = "res://Stock-PWE-Client"
 const Files = preload("../Data/angelica_files.gd")
+const ExportRun = preload("../Export/client_export.gd")
+const MAP_JOB = "res://addons/PWE-Manager/Export/export_job.gd"
+const MAP_POLL = 0.25 # s zwischen zwei Blicken auf den Umwandlungs-Prozess
 const CACHE_FILE = "ecm_gfx_index3.txt"
 const META_SECTION = "ecm_gfx_panel"
 const EXTENSIONS = ["ecm", "gfx", "trn2"]
@@ -48,6 +58,8 @@ var _import_btn: Button
 var _status: Label
 var _tree: Tree
 var _search_timer: Timer
+var _job_pid = -1 # laufender Umwandlungs-Prozess einer Map
+var _job_cancel = false
 
 
 func _init() -> void:
@@ -345,6 +357,9 @@ func _on_item_activated() -> void:
 	if item.get_metadata(0) is Dictionary:
 		item.collapsed = not item.collapsed
 		return
+	if _job_pid > 0:
+		_set_status("Eine Map wird noch umgewandelt - erst warten oder \"Abbrechen\"")
+		return
 	import_selected()
 
 # Pfad der gewählten Datei, "" bei Ordnern
@@ -360,6 +375,9 @@ func selected_file() -> String:
 # IMPORT
 # ====================================================
 func import_selected() -> void:
+	if _job_pid > 0: # der Knopf heißt während einer Map-Umwandlung "Abbrechen"
+		_job_cancel = true
+		return
 	var path = selected_file()
 	if path != "":
 		import_file(path)
@@ -379,7 +397,7 @@ func import_file(path: String) -> Dictionary:
 	var res: Dictionary
 	match ext:
 		"gfx": res = importer.import_gfx(path)
-		"trn2": res = importer.import_map(path)
+		"trn2": res = await _import_map_process(path)
 		_: res = importer.import_ecm(path)
 	if res.has("error"):
 		_set_status("Import fehlgeschlagen: " + res["error"])
@@ -387,7 +405,18 @@ func import_file(path: String) -> Dictionary:
 		return res
 	for w in res["warnings"]:
 		print(kind, "-Import ", path.get_file(), ": ", w)
-	_refresh_filesystem(res.get("written", [res["scene"]]))
+	if res.has("peak"): # Map aus dem eigenen Prozess: ein Scan (P4)
+		_set_status("Map: Editor liest die neuen Dateien ...")
+		await _scan_filesystem()
+	else:
+		_refresh_filesystem(res.get("written", [res["scene"]]))
+	# Die Map ist seit P4-C binär (<map>.scn), die ältere <map>.tscn hat der Import in den Papierkorb gelegt: ihren Tab schließen
+	var old_text = str(res["scene"]).get_basename() + ".tscn"
+	if old_text != res["scene"] and old_text in EditorInterface.get_open_scenes():
+		EditorInterface.open_scene_from_path(old_text) # nur Tab wechseln (sie ist schon offen)
+		await get_tree().process_frame
+		EditorInterface.close_scene()
+		await get_tree().process_frame
 	# Offene Szene neu laden; reload_scene_from_path bleibt beim aktiven Tab, also danach wechseln
 	if res["scene"] in EditorInterface.get_open_scenes():
 		EditorInterface.reload_scene_from_path(res["scene"])
@@ -395,8 +424,119 @@ func import_file(path: String) -> Dictionary:
 		await get_tree().process_frame
 	EditorInterface.open_scene_from_path(res["scene"])
 	var n = res["warnings"].size()
-	_set_status("Importiert: " + res["scene"] + ((" (%d Hinweise in der Ausgabe)" % n) if n > 0 else ""))
+	var proc = (", eigener Prozess %.0f s, Spitze %.1f GB" % [float(res["ms"]) / 1000.0, float(res["peak"]) / 1073741824.0]) if res.has("peak") else ""
+	_set_status("Importiert: " + res["scene"] + ((" (%d Hinweise in der Ausgabe%s)" % [n, proc]) if n > 0 or proc != "" else ""))
 	return res
+
+# Map in einem eigenen Godot-Prozess umwandeln (export_job.gd --job=map, wie die Leiste EXPORT) -> wie import_map:
+# {"scene", "written", "warnings"} samt "ms" / "peak" (Bytes) oder {"error"}
+func _import_map_process(path: String) -> Dictionary:
+	var map_name = path.get_file().get_basename()
+	# Speicher wie die Leiste EXPORT (P4-C): Schätzung aus dem letzten Lauf dieser Map, Puffer der Leiste (auto / eingestellt)
+	var est = ExportRun.estimate_map_bytes(map_name)
+	var reserve = ExportRun.reserve_setting(float(EditorInterface.get_editor_settings().get_project_metadata("export", "puffer_gb", -1.0)))
+	var floor_bytes = ExportRun.memory_floor(reserve)
+	_job_cancel = false
+	_job_pid = 0 # belegt (Knopf "Abbrechen"), Prozess folgt
+	_import_btn.text = "Abbrechen"
+	_import_btn.disabled = false
+	var res = await _run_map_job(path, map_name, est, floor_bytes)
+	_job_pid = -1
+	_job_cancel = false
+	_import_btn.text = "Importieren"
+	_import_btn.disabled = selected_file() == ""
+	return res
+
+func _run_map_job(path: String, map_name: String, est: int, floor_bytes: int) -> Dictionary:
+	while not ExportRun.lone_fits(est, floor_bytes):
+		if _job_cancel:
+			return {"error": "abgebrochen"}
+		_set_status("Map %s wartet auf freien Speicher: %.1f GB frei, geschätzt %.1f GB nötig, Untergrenze %.1f GB" % [map_name,
+			ExportRun.available_memory() / 1073741824.0, est / 1073741824.0, floor_bytes / 1073741824.0])
+		await get_tree().create_timer(2.0).timeout
+	DirAccess.make_dir_recursive_absolute(ExportRun.LOG_DIR)
+	var written_path = ProjectSettings.globalize_path(ExportRun.LOG_DIR.path_join("map_%s_dateien.txt" % map_name))
+	if FileAccess.file_exists(written_path):
+		DirAccess.remove_absolute(written_path)
+	ExportRun.forget_map(map_name)
+	var args = PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", MAP_JOB, "--", "--job=map",
+		"--src=" + path, "--root=" + _root, "--written=" + written_path])
+	var info = ExportRun.start_process(Array(args))
+	if info.is_empty():
+		return {"error": "Umwandlungs-Prozess ließ sich nicht starten"}
+	var pid = int(info["pid"])
+	_job_pid = pid
+	var pipes = [info["stdio"], info["stderr"]]
+	var log_file = FileAccess.open(ExportRun.LOG_DIR.path_join("%s.log" % map_name), FileAccess.WRITE)
+	var out = ""
+	var peak = 0
+	var t0 = Time.get_ticks_msec()
+	var stop = ""
+	while true:
+		out += _pump(pipes, log_file)
+		var rss = ExportRun._rss(pid)
+		peak = maxi(peak, rss)
+		if _job_cancel:
+			stop = "abgebrochen"
+		elif ExportRun.available_memory() < floor_bytes:
+			stop = "zu wenig freier Speicher (%.1f GB frei, Untergrenze %.1f GB; Puffer in der Leiste EXPORT)" % [
+				ExportRun.available_memory() / 1073741824.0, floor_bytes / 1073741824.0]
+		if stop != "":
+			OS.kill(pid)
+			break
+		if not OS.is_process_running(pid):
+			break
+		_set_status("Map %s wird in eigenem Prozess umgewandelt: %.0f s, %.1f GB" % [map_name, (Time.get_ticks_msec() - t0) / 1000.0,
+			rss / 1073741824.0])
+		await get_tree().create_timer(MAP_POLL).timeout
+	out += _pump(pipes, log_file)
+	if log_file != null:
+		log_file.flush()
+	var ms = Time.get_ticks_msec() - t0
+	if stop != "":
+		return {"error": stop}
+	var result = ""
+	for l in out.split("\n"):
+		if l.begins_with("EXPORT-JOB OK ") or l.begins_with("EXPORT-JOB FEHLER "):
+			result = l
+	var code = OS.get_process_exit_code(pid)
+	if code != 0 or not result.begins_with("EXPORT-JOB OK "):
+		return {"error": result.trim_prefix("EXPORT-JOB FEHLER ") if result != "" else "Prozess endete mit %d (siehe %s)" % [code,
+			ExportRun.LOG_DIR.path_join("%s.log" % map_name)]}
+	var written = []
+	var f = FileAccess.open(written_path, FileAccess.READ)
+	while f != null and not f.eof_reached():
+		var w = f.get_line().strip_edges()
+		if w != "":
+			written.append(w)
+	var scene = ""
+	for w in written:
+		if w.ends_with("/%s.scn" % map_name) or w.ends_with("/%s.tscn" % map_name):
+			scene = w
+	if scene == "":
+		return {"error": "Umwandlung ohne Map-Szene (siehe %s)" % ExportRun.LOG_DIR.path_join("%s.log" % map_name)}
+	var warnings = []
+	for l in out.split("\n"):
+		if l.begins_with("Hinweis: "):
+			warnings.append(l.trim_prefix("Hinweis: "))
+	ExportRun.record_map(map_name, ms, peak, _root)
+	return {"scene": scene, "written": written, "warnings": warnings, "ms": ms, "peak": peak}
+
+# Ausgaben des Prozesses lesen (ohne zu warten) und ins Protokoll schreiben -> neuer Text
+static func _pump(pipes: Array, log_file: FileAccess) -> String:
+	var got = ""
+	for pipe in pipes:
+		if pipe == null:
+			continue
+		while true:
+			var b: PackedByteArray = pipe.get_buffer(65536)
+			if b.is_empty():
+				break
+			var t = b.get_string_from_utf8()
+			got += t
+			if log_file != null:
+				log_file.store_string(t)
+	return got
 
 # Alter Name (Tests, Aufrufer von früher)
 func import_ecm(path: String) -> Dictionary:
@@ -410,6 +550,16 @@ func _refresh_filesystem(files: Array) -> void:
 	var fs = EditorInterface.get_resource_filesystem()
 	for f in files:
 		fs.update_file(f)
+
+# Ein Scan des Dateisystems wie beim Start des Editors (wartet auf einen laufenden und auf das Ende)
+func _scan_filesystem() -> void:
+	var fs = EditorInterface.get_resource_filesystem()
+	while fs.is_scanning():
+		await get_tree().process_frame
+	fs.scan()
+	await get_tree().process_frame
+	while fs.is_scanning():
+		await get_tree().process_frame
 
 func _set_status(text: String) -> void:
 	_status.text = text
