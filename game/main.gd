@@ -53,6 +53,7 @@ func _ready() -> void:
 			if Renderer.switch_at_start(Settings.new("client").value("renderer")):
 				get_tree().quit() # der neue Start mit dem gewählten Renderer übernimmt
 				return
+			Renderer.apply_vsync(bool(Settings.new("client").value("vsync")))
 			_add(Audio.new(), "Klang")
 			_add(ResourceMonitor.new(), "Ressourcenmonitor") # an / aus im Einstellungsfenster (Einstellung resmon)
 			_add(Net.new(), "Net")

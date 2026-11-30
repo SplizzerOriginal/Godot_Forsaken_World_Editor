@@ -23,6 +23,7 @@ const DEFAULTS = {
 		# Einstellungen des Spiels (Systemmenü -> Einstellung, Win_SettingSystem; Bug-Fahrplan B28)
 		"renderer": "vulkan", # vulkan (Forward+) / opengl (Kompatibilität), gilt ab dem nächsten Start (client/renderer.gd)
 		"resmon": false, # Ressourcenmonitor oben links: VRAM / RAM / CPU / GPU (client/resource_monitor.gd)
+		"vsync": true, # V-Sync: höchstens so viele Bilder je Sekunde wie der Bildschirm zeigt; aus = so viele wie möglich
 		"music": true, # "Spielsounds": Hintergrundmusik an
 		"sound": true, # "Effekte": Klangeffekte und Umgebungsklang an
 		"music_vol": 50, # 0 - 99 wie die Regler des Originals (Standard 50, EC_Configs DefaultUserSettings)

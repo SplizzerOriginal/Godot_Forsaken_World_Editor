@@ -114,7 +114,7 @@ const SETTINGS = "setting_system" # Win_SettingSystem (Datei <Skin>setting_syste
 # noch nicht umgesetzte Grafik-Einstellungen im Fenster (ausgegraut)
 const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
 	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Shadow", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
-	"Chk_Sunflare", "Chk_FullGlow", "Chk_Mipmap", "Chk_VerticalSync", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
+	"Chk_Sunflare", "Chk_FullGlow", "Chk_Mipmap", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
 	"Rdo_1", "Rdo_2"]
 const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol",
 	"Slider_Range": "sight"} # Sichtweite 0 - 4 (TotalLevels 4; P5-B)
@@ -1284,10 +1284,11 @@ func _setup_settings() -> void:
 		c2.add_item("Vulkan")
 		c2.add_item("OpenGL")
 		d._items["Combo_Renderer"] = c2
-		# darunter: Ressourcenmonitor an / aus - Kästchen wie die des Fensters (Vorlage das ausgegraute Chk_VerticalSync: nur
-		# das Quadrat, der Text steht wie bei "V-Sync" als eigene Beschriftung daneben; ein Klick darauf schaltet auch)
+		# darunter: Ressourcenmonitor an / aus - Kästchen wie die des Fensters (Vorlage Chk_VerticalSync: nur das Quadrat, der
+		# Text steht wie bei "V-Sync" als eigene Beschriftung daneben; ein Klick darauf schaltet auch)
 		var chk = d.item("Chk_VerticalSync")
 		if chk is BaseButton:
+			chk.toggled.connect(func(_on): _on_settings_command("Chk_VerticalSync")) # V-Sync (Einstellung vsync)
 			var c3: BaseButton = chk.duplicate(0) # ohne die Verbindungen der Vorlage
 			c3.name = "Chk_ResMon"
 			c3.disabled = false
@@ -1325,7 +1326,7 @@ func open_settings() -> void:
 		return
 	var s = _settings()
 	_settings_saved = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon", "vsync"]:
 		_settings_saved[k] = s.value(k)
 	_settings_show(_settings_saved)
 	var b = d.item("Btn_System")
@@ -1339,6 +1340,7 @@ func close_settings(revert: bool) -> void:
 		_apply_audio(_settings_saved)
 		sight_changed.emit(int(_settings_saved.get("sight", Settings.DEFAULTS["client"]["sight"])))
 		ResourceMonitor.show_monitor(bool(_settings_saved.get("resmon", false)))
+		Renderer.apply_vsync(bool(_settings_saved.get("vsync", true)))
 	if dialogs.has(SETTINGS):
 		aui.hide_dialog(dialogs[SETTINGS])
 
@@ -1352,6 +1354,7 @@ func _settings_show(v: Dictionary) -> void:
 	if c is OptionButton:
 		c.select(maxi(0, RENDERERS.find(str(v["renderer"]))))
 	d.check_item("Chk_ResMon", bool(v.get("resmon", false)))
+	d.check_item("Chk_VerticalSync", bool(v.get("vsync", true)))
 	_settings_enable()
 
 # Häkchen geben ihre Regler frei (CDlgSettingSystem::OnTick)
@@ -1369,6 +1372,7 @@ func settings_values() -> Dictionary:
 	var c = d.item("Combo_Renderer")
 	v["renderer"] = RENDERERS[clampi(c.selected, 0, RENDERERS.size() - 1)] if c is OptionButton else str(_settings_saved.get("renderer", "vulkan"))
 	v["resmon"] = d.is_checked("Chk_ResMon") if d.item("Chk_ResMon") != null else bool(_settings_saved.get("resmon", false))
+	v["vsync"] = d.is_checked("Chk_VerticalSync") if d.item("Chk_VerticalSync") != null else bool(_settings_saved.get("vsync", true))
 	return v
 
 static func _apply_audio(v: Dictionary) -> void:
@@ -1383,6 +1387,8 @@ func _on_settings_command(cmd: String) -> void:
 			sight_changed.emit(settings_values()["sight"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"Chk_ResMon":
 			ResourceMonitor.show_monitor(settings_values()["resmon"]) # wirkt sofort, gespeichert erst mit Übernehmen
+		"Chk_VerticalSync":
+			Renderer.apply_vsync(settings_values()["vsync"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"default", "Btn_Default":
 			var v = {}
 			for k in _settings_saved:
@@ -1390,6 +1396,7 @@ func _on_settings_command(cmd: String) -> void:
 			_settings_show(v)
 			_apply_audio(v)
 			ResourceMonitor.show_monitor(bool(v.get("resmon", false)))
+			Renderer.apply_vsync(bool(v.get("vsync", true)))
 		"apply", "Btn_Apply":
 			save_settings(false)
 		"confirm", "Btn_Decide":
@@ -1417,6 +1424,7 @@ func save_settings(close: bool) -> void:
 	s.save()
 	_apply_audio(v)
 	ResourceMonitor.show_monitor(bool(v["resmon"]))
+	Renderer.apply_vsync(bool(v["vsync"]))
 	_settings_saved = v
 	if close:
 		close_settings(false)

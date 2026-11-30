@@ -12,6 +12,7 @@ extends RefCounted
 # Die Argumente kommen aus /proc/self/cmdline: Godot nimmt seine eigenen Optionen (--path, --rendering-method, --headless ...)
 # nicht in OS.get_cmdline_args auf (ohne /proc: get_cmdline_args und --path des Projekts).
 #   relaunch(Renderer)              Einstellungsfenster "Jetzt neu starten"
+#   apply_vsync(an)                 V-Sync (Einstellung vsync): main.gd beim Start, das Kästchen im Einstellungsfenster sofort
 # ====================================================
 
 const MODES = {"vulkan": ["forward_plus", "vulkan"], "opengl": ["gl_compatibility", "opengl3"]}
@@ -19,6 +20,16 @@ const SWITCHED = "--renderer-switched"
 # Argumente, die nicht in den neuen Start gehören (mit ihrem Wert): Renderer und die Verbindung zum Editor (Lauf aus dem Editor)
 const DROP_WITH_VALUE = ["--rendering-method", "--rendering-driver", "--remote-debug", "--editor-pid", "--breakpoints"]
 
+
+# V-Sync an: höchstens so viele Bilder je Sekunde wie der Bildschirm zeigt (60-Hz-Bildschirm: 60 FPS, ein Bild knapp über
+# 16,7 ms: 30 FPS); aus: so viele wie möglich. Ohne Fenster nichts.
+static func apply_vsync(on: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if on else DisplayServer.VSYNC_DISABLED)
+
+static func vsync_on() -> bool:
+	return DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
 
 static func current() -> String:
 	return "opengl" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "vulkan"

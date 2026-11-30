@@ -1271,9 +1271,22 @@ func _fog_and_sight(w) -> void:
 	await _until(func(): return ResourceMonitor.text().contains("VRAM"), 3.0)
 	var mon_on = ResourceMonitor.shown()
 	var mon_text = ResourceMonitor.text()
+	# V-Sync: Kästchen frei, aus wirkt sofort (mit Fenster), Verwerfen schaltet wieder ein
+	var windowed = DisplayServer.get_name() != "headless"
+	var vs = d.item("Chk_VerticalSync")
+	var vs_free = vs is BaseButton and not vs.disabled and vs.button_pressed
+	if vs is BaseButton:
+		vs.button_pressed = false
+	await _frames(2)
+	var vs_off = not Renderer.vsync_on()
+	var vs_val = h.settings_values().get("vsync", true)
 	await _shot("7_settings")
 	_press(d, "Btn_Exit")
 	await _frames(2)
+	var vs_back = Renderer.vsync_on()
+	_check("V-Sync: Kästchen frei und an %s, aus -> Wert %s, Fenster ohne V-Sync %s; Verwerfen -> wieder an %s (mit Fenster: %s)" % [
+		str(vs_free), str(vs_val), str(vs_off), str(vs_back), str(windowed)],
+		vs_free and vs_val == false and (vs_off or not windowed) and (vs_back or not windowed) and Settings.new("client").value("vsync") == true)
 	_check("Sichtweite %d Stufen, oberste: Kachel-Radius %.0f m (Port Kalaires 2048 m), Kamera %.0f m, Nebel %.0f - %.0f m; Ressourcenmonitor (Kästchen %s) an %s: '%s'; Verwerfen: Stufe %d, Kamera %.0f m, Monitor aus %s" % [
 		steps, tiles_r, far_max, f10[0], f10[1], str(chk != null), str(mon_on), mon_text, w.sight_level, w.player.camera.far, str(not ResourceMonitor.shown())],
 		steps == 11 and (w.tiles == null or absf(tiles_r - 2048.0) < 0.1) and far_max >= 2048.0 and float(f10[1]) > 1500.0
@@ -1287,7 +1300,7 @@ func _settings_and_music(w) -> void:
 	var m = ls.music
 	var keep = Settings.new("client")
 	var orig = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon", "vsync"]:
 		orig[k] = keep.value(k)
 	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
 	var pos = w.player.global_position

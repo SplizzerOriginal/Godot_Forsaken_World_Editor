@@ -64,7 +64,8 @@ Aufbau
                           Klang-Spieler von "Master" auf "Effekte" bzw. die Klangpunkte der Map auf "Umgebung"
   client/music.gd         Hintergrundmusik und Umgebungsklang (CELBackMusic): Login-Musik, Gebietsmusik aus
                           precinct.clt mit Schleifen-Art, Überblenden
-  client/renderer.gd      Grafik-Schnittstelle Vulkan / OpenGL: Neustart mit --rendering-method / --rendering-driver
+  client/renderer.gd      Grafik-Schnittstelle Vulkan / OpenGL: Neustart mit --rendering-method / --rendering-driver;
+                          V-Sync an / aus (Einstellung vsync)
   client/resource_monitor.gd Ressourcenmonitor oben links (Einstellung resmon): VRAM (Godot), RAM des Prozesses, CPU des
                           Prozesses über alle Kerne, GPU-Auslastung (AMD: gpu_busy_percent, sonst GPU-Zeit je Bild), FPS
   client/attack_fx.gd     Angriffs-Effekte: Angriffspunkte der Aktionen, Flug- und Treffer-GFX (.att), Wirkung
@@ -193,6 +194,7 @@ In der Welt
   Einstellung = Win_SettingSystem (Bug-Fahrplan B28): "Spielsounds" (Musik) und "Effekte" an / aus, Regler für Musik-,
   Effekt- und Umgebungslautstärke (wirken sofort), Grafik Vulkan / OpenGL (gilt ab dem nächsten Start, Frage "Jetzt
   neu starten?"), darunter Ressourcenmonitor an / aus (wirkt sofort; oben links VRAM / RAM / CPU / GPU / FPS);
+  V-Sync an / aus (wirkt sofort; aus = mehr Bilder je Sekunde als der Bildschirm zeigt);
   Übernehmen / Bestätigen speichern in settings.cfg, Verwerfen stellt zurück. Steht dort ein anderer
   Renderer als der laufende, startet sich der Client beim Start einmal neu (nicht ohne Fenster und nicht, wenn die
   Kommandozeile --rendering-method / --rendering-driver nennt). Musik: Login-Musik bis zur Welt, dort die Musik und
