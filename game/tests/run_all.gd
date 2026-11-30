@@ -27,7 +27,7 @@ const DIR = "user://test_server/alle"
 const SERVER_DIR = "user://test_server/alle/server"
 const DEFAULT_PORT = 29100
 const GAME_MAIN = "res://game/main.tscn"
-const MAP_S9 = "res://ECM_Import/maps/s9/s9.tscn"
+const MAP_S9 = "res://ECM_Import/maps/s9/s9.scn" # binär seit P4-C, ältere Importe .tscn
 const SETTINGS_FILE = "user://settings.cfg"
 const VARIANTS = {"ohne Fenster": ["--headless"], "Vulkan": ["--rendering-driver", "vulkan"],
 	"GL": ["--rendering-method", "gl_compatibility"]}
@@ -121,7 +121,7 @@ func _run() -> void:
 	if not only_variants.is_empty(): # --variant=Vulkan,GL: nur diese Fenster-Varianten (zum Nachprüfen)
 		variants = variants.filter(func(v): return v in only_variants)
 		langs = ["Deu"]
-	var has_s9 = ResourceLoader.exists(MAP_S9)
+	var has_s9 = ResourceLoader.exists(MAP_S9) or ResourceLoader.exists(MAP_S9.get_basename() + ".tscn")
 	if not has_s9:
 		_say("s9 ist nicht importiert (%s): Welt- und Wiederverbinden-Test werden übersprungen" % MAP_S9)
 	await _test("npc", "ohne Fenster", [])

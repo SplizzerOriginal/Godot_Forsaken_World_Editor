@@ -93,6 +93,22 @@ func scene_of(src: String) -> String:
 	var text = out_path(src, ".tscn")
 	return text if ResourceLoader.exists(text) else bin
 
+# Szene einer umgewandelten Map unter maps_dir (z.B. res://ECM_Import/maps): <map>.scn, sonst eine ältere <map>.tscn,
+# sonst der Pfad, unter dem ein Import sie anlegt
+static func map_scene(maps_dir: String, map_name: String) -> String:
+	var bin = maps_dir.path_join(map_name).path_join(map_name + SCENE_EXT)
+	if ResourceLoader.exists(bin):
+		return bin
+	var text = maps_dir.path_join(map_name).path_join(map_name + ".tscn")
+	return text if ResourceLoader.exists(text) else bin
+
+# Ältere Text-Szene einer Map nach dem Speichern der binären in den Papierkorb (sonst gälte sie im Export weiter)
+func _drop_text_scene(path: String) -> void:
+	if runtime or path == "" or not FileAccess.file_exists(path):
+		return
+	if OS.move_to_trash(ProjectSettings.globalize_path(path)) != OK:
+		DirAccess.remove_absolute(path)
+
 # Spielordner einer Datei: der Ordner über dem ersten Eintrag aus ROOT_MARKERS in ihrem Pfad, sonst der
 # Datenordner (fallback = false: ""). "" auch außerhalb der Daten.
 func root_of(path: String, fallback: bool = true) -> String:
@@ -531,9 +547,11 @@ func import_action_assets(ecm: Dictionary) -> int:
 			warn(err)
 	return gfx.size()
 
-# Terrain einer Map (.trn2 in maps\<map>\) -> Szene <map>.tscn
+# Terrain einer Map (.trn2 in maps\<map>\) -> Szene <map>.scn (binär wie Modelle und GFX, Performance-Fahrplan P4-C: eine
+# Text-Szene wandelt der Godot-Export selbst um und behält dabei die ganze Map im Speicher - bei 46 Maps über 12 GB). Eine
+# ältere <map>.tscn daneben kommt nach dem Speichern in den Papierkorb.
 func import_map(trn2_path: String) -> Dictionary:
-	var scene_path = out_path(trn2_path, ".tscn")
+	var scene_path = out_path(trn2_path, SCENE_EXT)
 	if scene_path == "":
 		return {"error": trn2_path + " liegt nicht in den Spieldaten " + data_root}
 	if not files.file_exists(trn2_path):
@@ -542,6 +560,7 @@ func import_map(trn2_path: String) -> Dictionary:
 	var res = preload("../MAP/angelica_terrain.gd").new(self).build(trn2_path, scene_path)
 	if not res.has("error"):
 		_save_collision(trn2_path.get_file().get_basename(), scene_path.get_base_dir())
+		_drop_text_scene(out_path(trn2_path, ".tscn"))
 	_leave()
 	if res.has("error"):
 		return res

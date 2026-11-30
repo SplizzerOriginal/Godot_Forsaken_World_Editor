@@ -469,7 +469,7 @@ func _progress(f: float) -> void:
 # ====================================================
 func _load() -> String:
 	var root_dir = str(login.settings.value("maps_root"))
-	var path = root_dir.path_join(map_name).path_join(map_name + ".tscn")
+	var path = map_scene_path(root_dir, map_name)
 	if not ResourceLoader.exists(path):
 		return _texts()["map_missing"] % [map_name, path]
 	_progress(0.05)
