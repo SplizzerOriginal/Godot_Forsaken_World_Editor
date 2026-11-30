@@ -1253,7 +1253,7 @@ func _setup_settings() -> void:
 		if off is CanvasItem:
 			off.modulate.a = 0.5
 	for n in SETTINGS_SLIDERS:
-		d.set_total(n, 100)
+		d.set_total(n, Settings.SIGHT_LEVELS if n == "Slider_Range" else 100) # Lautstärken 0 - 99, Sichtweite je Stufe
 	# Grafik-Schnittstelle: das Original kennt nur DirectX - Beschriftung und Auswahlfeld wie "Auflösung:" / Combo_Full
 	var lab = d.item("Control_412802433")
 	var combo = d.item("Combo_Full")

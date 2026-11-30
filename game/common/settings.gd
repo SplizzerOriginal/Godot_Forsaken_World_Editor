@@ -7,6 +7,7 @@ extends RefCounted
 # ====================================================
 
 const FILE = "user://settings.cfg"
+const SIGHT_LEVELS = 11 # Stufen des Reglers Sichtweite: 0 - 4 wie das Original, 5 - 10 weiter (world_screen.gd SIGHT)
 const DEFAULTS = {
 	"client": {
 		"host": "127.0.0.1",
@@ -21,13 +22,13 @@ const DEFAULTS = {
 		"ui_skin": 2, # Spiel-Oberfläche: 2 = <2>gameui (neuer), 1 = 1gameui ("Fenster wechseln" im Systemmenü)
 		# Einstellungen des Spiels (Systemmenü -> Einstellung, Win_SettingSystem; Bug-Fahrplan B28)
 		"renderer": "vulkan", # vulkan (Forward+) / opengl (Kompatibilität), gilt ab dem nächsten Start (client/renderer.gd)
-		"music": true, # "Spielsounds": Hintergrundmusik an
 		"resmon": false, # Ressourcenmonitor oben links: VRAM / RAM / CPU / GPU (client/resource_monitor.gd)
+		"music": true, # "Spielsounds": Hintergrundmusik an
 		"sound": true, # "Effekte": Klangeffekte und Umgebungsklang an
 		"music_vol": 50, # 0 - 99 wie die Regler des Originals (Standard 50, EC_Configs DefaultUserSettings)
 		"sound_vol": 50,
 		"env_vol": 50,
-		"sight": 3, # Sichtweite 0 - 4 wie der Regler des Originals (Sight, Standard 3; world_screen.gd SIGHT, P5-B)
+		"sight": 3, # Sichtweite 0 - 4 wie der Regler des Originals (Sight, Standard 3), darüber weiter (world_screen.gd SIGHT)
 	},
 	"server": {
 		"port": 29000,

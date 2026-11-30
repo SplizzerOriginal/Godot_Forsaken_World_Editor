@@ -1255,6 +1255,31 @@ func _fog_and_sight(w) -> void:
 		str(editable), f4[0], f4[1], r4, l4, w.sight_level, f3[1], float(objs.Load_Radius)],
 		editable and absf(float(f4[0]) - 50.0) < 0.1 and absf(float(f4[1]) - 200.0) < 0.1 and absf(r4 - 224.0) < 0.1 and absf(l4 - 224.0) < 0.1
 		and w.sight_level == 3 and absf(float(f3[1]) - 160.0) < 0.1 and absf(float(objs.Load_Radius) - 184.0) < 0.1)
+	# Über das Original hinaus (30.11.): 11 Stufen, die oberste mit einem Kachel-Radius so groß wie Port Kalaires (2048 m);
+	# Ressourcenmonitor unter "Grafik:" (Vorschau sofort, Verwerfen schaltet zurück)
+	h.open_settings()
+	await _frames(1)
+	var steps = int(d.item("Slider_Range").max_value) + 1
+	d.item("Slider_Range").value = steps - 1
+	await _frames(2)
+	var tiles_r = float(w.tiles.Load_Radius) if w.tiles != null else -1.0
+	var far_max = w.player.camera.far
+	var f10: Array = w.fog.current().duplicate()
+	var chk = d.item("Chk_ResMon")
+	if chk is BaseButton:
+		chk.button_pressed = true
+	await _until(func(): return ResourceMonitor.text().contains("VRAM"), 3.0)
+	var mon_on = ResourceMonitor.shown()
+	var mon_text = ResourceMonitor.text()
+	await _shot("7_settings")
+	_press(d, "Btn_Exit")
+	await _frames(2)
+	_check("Sichtweite %d Stufen, oberste: Kachel-Radius %.0f m (Port Kalaires 2048 m), Kamera %.0f m, Nebel %.0f - %.0f m; Ressourcenmonitor (Kästchen %s) an %s: '%s'; Verwerfen: Stufe %d, Kamera %.0f m, Monitor aus %s" % [
+		steps, tiles_r, far_max, f10[0], f10[1], str(chk != null), str(mon_on), mon_text, w.sight_level, w.player.camera.far, str(not ResourceMonitor.shown())],
+		steps == 11 and (w.tiles == null or absf(tiles_r - 2048.0) < 0.1) and far_max >= 2048.0 and float(f10[1]) > 1500.0
+		and float(f10[1]) <= tiles_r + 0.1 and chk != null and mon_on and mon_text.contains("RAM") and mon_text.contains("GPU")
+		and not mon_text.contains("CPU -")
+		and w.sight_level == 3 and absf(w.player.camera.far - 1000.0) < 0.1 and not ResourceMonitor.shown())
 
 # B28: Musik, Klang-Busse, Einstellungsfenster, Neustart-Argumente
 func _settings_and_music(w) -> void:

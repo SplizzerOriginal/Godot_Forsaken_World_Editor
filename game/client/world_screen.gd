@@ -108,7 +108,13 @@ const TILE_STAGE_US = 4000 # µs je Bild für das Einhängen nachgeladener Kache
 # Sichtweite wie CECSceneBlock::SetResLoadDists (Stufe = Einstellung sight + 1, Regler "Sichtweite"; Performance-Fahrplan
 # P5-B): [Ladeweite Gebäude, Ladeweite Effekte / Modelle (m), Nebel-Faktor]. Das Spiel lädt ganze 64-m-Szenen-Blöcke bis zu
 # dieser Weite (Abstand zum Blockrand), hier zählt der Abstand zum Objekt: + SIGHT_BLOCK, aus erst SIGHT_MARGIN weiter
-const SIGHT = [[60.0, 60.0, 0.5], [80.0, 80.0, 0.6], [100.0, 100.0, 0.7], [120.0, 120.0, 0.8], [160.0, 160.0, 1.0]]
+# Stufen 5 - 10 gehen über das Original hinaus (stärkere Rechner, Wunsch des Spielers 30.11.): Gebäude / Gelände je Stufe mal 1,5
+# bis zur letzten mit 1984 + 64 = 2048 m Kachel-Radius - so groß wie Port Kalaires (s1, 2048 x 1024 m): dort alles geladen, in
+# späteren zusammengefügten Maps aber nicht die ganze Welt; Effekte / Modelle langsamer (200 - 400 m), der Nebel mit der
+# Weite nach hinten (Faktor = Gebäude-Weite / 200, die übliche Nebelweite eines Bereichs bei Faktor 1,0; fog.gd begrenzt
+# das Nebelende auf den Kachel-Radius, sonst sähe man dessen Kante)
+const SIGHT = [[60.0, 60.0, 0.5], [80.0, 80.0, 0.6], [100.0, 100.0, 0.7], [120.0, 120.0, 0.8], [160.0, 160.0, 1.0],
+	[256.0, 200.0, 1.28], [384.0, 240.0, 1.92], [576.0, 280.0, 2.88], [864.0, 320.0, 4.32], [1296.0, 360.0, 6.48], [1984.0, 400.0, 9.92]]
 const SIGHT_BLOCK = 64.0
 const SIGHT_MARGIN = 16.0
 const CAMERA_FAR = 1000.0 # Kamera-Weite aller Spiel-Sichtstufen (SetProjectionParam)
@@ -800,9 +806,10 @@ func apply_sight(level: int) -> void:
 	sight_level = clampi(level, 0, SIGHT.size() - 1)
 	var s: Array = SIGHT[sight_level]
 	if player != null and player.camera != null:
-		player.camera.far = CAMERA_FAR
+		player.camera.far = maxf(CAMERA_FAR, maxf(s[0], s[1]) + SIGHT_BLOCK + 200.0) # weite Stufen: bis hinter die Ladeweite
 	if fog != null:
 		fog.fog_times = s[2]
+		fog.fog_cap = (maxf(s[0], s[1]) + SIGHT_BLOCK) if tiles != null else 0.0 # Nebelende höchstens bis zum Kachel-Radius
 		fog.apply(_environment())
 	if map_root == null:
 		return

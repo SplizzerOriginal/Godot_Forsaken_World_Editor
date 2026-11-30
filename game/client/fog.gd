@@ -12,6 +12,7 @@ extends RefCounted
 
 var areas: Array = []
 var fog_times = 0.8 # Sichtfaktor der Sichtstufe
+var fog_cap = 0.0 # m: Nebelende höchstens hier (Kachel-Radius der Sichtstufe, world_screen.gd apply_sight); 0 = ohne
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd"
 var area_key = "" # Bereich + Tag / Nacht + Wasser, dessen Werte das Ziel sind
 var _cur: Array = [] # [Start, Ende, Farbe] wie angewendet
@@ -76,8 +77,13 @@ func update(env: Environment, delta: float, pos: Vector3, night: bool, underwate
 func apply(env: Environment, force: bool = false) -> void:
 	if env == null or _cur.is_empty():
 		return
-	var start = float(_cur[0]) * minf(fog_times, 1.0)
-	var end = maxf(start + 0.1, float(_cur[1]) * fog_times)
+	# Beginn und Ende mal Sichtfaktor (bis 1,0 wie das Original; die weiteren Stufen schieben beides nach hinten)
+	var start = float(_cur[0]) * fog_times
+	var end = float(_cur[1]) * fog_times
+	if fog_cap > 0.0 and end > fog_cap:
+		start = start * fog_cap / end # Verlauf wie ohne Grenze, nur kürzer
+		end = fog_cap
+	end = maxf(start + 0.1, end)
 	var now = [start, end, _cur[2]]
 	if not force and now == _applied:
 		return

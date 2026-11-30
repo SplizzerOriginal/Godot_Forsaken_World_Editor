@@ -202,7 +202,12 @@ In der Welt
   bis die Kacheln am Ziel da sind. Im Editor zeigt die Map alle Kacheln. Ältere Importe ohne Kacheln laden wie bisher.
   Regler "Sichtweite" (Performance-Fahrplan P5-B, Stufe 0 - 4 wie das Original, Vorgabe 3, Einstellung sight; wirkt
   sofort): Gebäude, Effekte und Modelle bis 60 / 80 / 100 / 120 / 160 m (+ 64 m, das Original lädt ganze 64-m-Blöcke),
-  Nebel mal 0,5 / 0,6 / 0,7 / 0,8 / 1,0; Kamera bis 1.000 m.
+  Nebel mal 0,5 / 0,6 / 0,7 / 0,8 / 1,0; Kamera bis 1.000 m. Stufen 5 - 10 für stärkere Rechner (über das Original
+  hinaus): Gebäude / Gelände bis 256 / 384 / 576 / 864 / 1.296 / 1.984 m (+ 64 m), Effekte / Modelle 200 - 400 m, Nebel
+  mit der Weite nach hinten (Faktor 1,28 - 9,92 für Beginn und Ende, das Ende höchstens bis zum Kachel-Radius), Kamera
+  bis hinter die Ladeweite. Die oberste lädt
+  Kacheln im Umkreis von 2.048 m - so groß wie Port Kalaires (2.048 x 1.024 m), also dort alles, in späteren
+  zusammengefügten Maps aber nicht die ganze Welt.
   Nebel (P5-B) wie das Original: der Box-Bereich der Map am Ort der Figur (.ecbsd: Standardbereich, darin Bereiche wie
   Höhlen) gibt Beginn, Ende und Farbe vor (Tag / Nacht), beim Bereichswechsel gleiten die Werte über die Übergangszeit
   des Bereichs; Hintergrund = Nebelfarbe. Additive Effekte verblassen wie im Original in schwarzem Nebel (ihre Shader
