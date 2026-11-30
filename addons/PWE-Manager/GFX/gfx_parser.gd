@@ -143,7 +143,93 @@ static func add_gfx_alpha(code: String) -> String:
 	if end < 0:
 		return code
 	code = code.substr(0, end + 1) + "\tALPHA *= GFX_Alpha;\n" + code.substr(end + 1)
-	return code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n\n" + code.substr(at)
+	return srgb_blend(code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n\n" + code.substr(at))
+
+# Ausgabe wie das Original (Bug-Fahrplan B29). Die GFX rechnen mit Gamma-Werten wie D3D (Texturen ohne source_color, Farben
+# der .gfx unverändert) und das Original mischt sie in Bildschirmfarben. Compatibility (OpenGL) zeigt ALBEDO eines
+# unbeleuchteten Shaders unverändert und mischt in sRGB - genau so. Forward+ / Mobile (Vulkan) halten ALBEDO für linear: ohne
+# Umrechnung hebt Vulkan jede GFX-Farbe an (0,5 -> 0,74 auf dem Bildschirm: blasses Feuer, rosa Schleier) und mischt dazu
+# linear. Gelände, Wasser und Karten-Modelle rechnen deshalb schon mit to_output (angelica_terrain.gdshader ...); für die GFX
+# am Ende des Fragments, nur Forward+ / Mobile (Compatibility unverändert), Warp ausgenommen (zeigt das Bild selbst):
+#   Farbe auf 0 - 1 begrenzt (GL schreibt 8 / 10 Bit), dann
+#   blend_add  über den Hintergrund aus der Bildschirm-Textur (Undurchsichtiges): dieser wird in sRGB um Farbe * Alpha erhöht
+#              wie unter GL, addiert wird der Unterschied in linear - eine Schicht genau wie GL (79 % der Elemente der
+#              Spieldaten sind additiv)
+#   blend_mix  Farbe nach linear, Alpha hoch srgb_alpha_mix (linear gemischt deckt wenig Alpha sonst viel stärker)
+# Gleich bis aufs Pixel geht es nicht: Vulkan mischt linear, kennt beim Mischen nur den undurchsichtigen Hintergrund (nicht die
+# GFX-Schichten darunter) und schneidet erst am Ende bei 1 ab, GL nach jeder Schicht. Am Bildvergleich
+# game/tests/render_compare.gd (Abweichung zu GL in den GFX-Bereichen, 0 - 255): vorher 10,3, damit 3,4; ein Versuch, das
+# ganze Durchsichtige über einen Compositor-Effekt in sRGB zu mischen, kam auf 3,7 (und hätte Namen, Symbole und durchsichtige
+# Modelle mit umstellen müssen).
+const SRGB_MARK = "B29 sRGB-Mischen"
+static var srgb_alpha_mix = 1.4 # Variablen nur für den Bildvergleich (--alpha-mix= / --add-mode= / --alpha-add=), sonst fest
+static var srgb_add_screen = true # false: blend_add wie blend_mix über die Alpha-Potenz srgb_alpha_add
+static var srgb_alpha_add = 1.3 # auch für beleuchtete Materialien (srgb_alpha, GFX-Modelle 160)
+const SRGB_FUNCS = """#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
+// B29: Umrechnung sRGB <-> linear (gfx_parser.gd srgb_blend)
+vec3 b29_to_srgb(vec3 c) {
+	c = clamp(c, vec3(0.0), vec3(1.0));
+	return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThan(c, vec3(0.0031308)));
+}
+vec3 b29_to_linear(vec3 c) {
+	c = clamp(c, vec3(0.0), vec3(1.0));
+	return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045)));
+}
+#endif
+
+"""
+const SRGB_SCREEN = "#if CURRENT_RENDERER != RENDERER_COMPATIBILITY\nuniform sampler2D b29_screen : hint_screen_texture, filter_nearest;\n#endif\n"
+
+# screen = false: blend_add ebenfalls über die Alpha-Potenz (beleuchtete Materialien: das Licht kommt erst nach dem Fragment,
+# der Weg über den Hintergrund braucht die fertige Farbe)
+static func srgb_blend(code: String, screen: bool = true) -> String:
+	var at = code.find("void fragment()")
+	if at < 0 or SRGB_MARK in code:
+		return code
+	var end = code.find("\n}", at)
+	if end < 0:
+		return code
+	var r = code.find("render_mode ")
+	var modes = code.substr(r, code.find(";", r) - r) if r >= 0 else "" # ohne render_mode: blend_mix
+	var add = "blend_add" in modes
+	# Warp (warp_fragment): zeigt das Bild selbst - umschaltbar (uniform Warp: nur sonst umrechnen) oder fest (Partikel 120)
+	var warp = "uniform bool Warp" in code
+	if not warp and "warp_off" in code:
+		return code
+	var t = "\t\t" if warp else "\t"
+	var lines = "#if CURRENT_RENDERER != RENDERER_COMPATIBILITY\n"
+	lines += "\t// %s (gfx_parser.gd srgb_blend)\n" % SRGB_MARK
+	if warp:
+		lines += "\tif (!Warp) {\n"
+	lines += t + "ALBEDO = clamp(ALBEDO, vec3(0.0), vec3(1.0));\n"
+	var use_screen = add and screen and srgb_add_screen
+	if use_screen:
+		lines += t + "vec3 b29_bg = texture(b29_screen, SCREEN_UV).rgb;\n"
+		lines += t + "float b29_a = clamp(ALPHA, 0.0, 1.0);\n"
+		lines += t + "ALBEDO = max(b29_to_linear(b29_to_srgb(b29_bg) + ALBEDO * b29_a) - b29_bg, vec3(0.0));\n"
+		lines += t + "ALPHA = 1.0;\n"
+	else:
+		lines += t + "ALBEDO = b29_to_linear(ALBEDO);\n"
+		lines += t + "ALPHA = pow(clamp(ALPHA, 0.0, 1.0), %.2f);\n" % (srgb_alpha_add if add else srgb_alpha_mix)
+	if warp:
+		lines += "\t}\n"
+	lines += "#endif\n"
+	code = code.substr(0, end + 1) + lines + code.substr(end + 1)
+	return code.substr(0, at) + (SRGB_SCREEN if use_screen else "") + SRGB_FUNCS + code.substr(at)
+
+# Läuft Forward+ / Mobile (dort gilt srgb_blend; Compatibility mischt schon wie das Original)?
+static var _forward_plus = -1
+
+static func forward_plus() -> bool:
+	if _forward_plus < 0:
+		_forward_plus = 0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1
+	return _forward_plus == 1
+
+# Alpha für Materialien ohne eigenen Shader (StandardMaterial der GFX-Modelle 160, GeometryInstance3D.transparency): unter
+# Forward+ / Mobile mit derselben Potenz wie srgb_blend (die Alpha der Textur bleibt dort unverändert), sonst a
+static func srgb_alpha(a: float, add: bool) -> float:
+	a = clampf(a, 0.0, 1.0)
+	return pow(a, srgb_alpha_add if add else srgb_alpha_mix) if forward_plus() else a
 
 # Warp (Hitzeflimmern, B10) wie das Original (CECFullGlowRender::DoWarps mit dem spacewarp-Pixelshader der Spieldaten): die
 # Textur des Elements ist eine Verschiebungs-Karte - (rot, grün) * 2 - 1, x gespiegelt, mal Alpha des Elements bzw. Partikels
@@ -223,7 +309,7 @@ static func set_gfx_alpha(g: GeometryInstance3D, a: float) -> void:
 		else:
 			m.set_shader_parameter("GFX_Alpha", a)
 	else:
-		g.transparency = clampf(1.0 - a, 0.0, 1.0)
+		g.transparency = 1.0 - srgb_alpha(a, false) # B29: wie srgb_blend unter Forward+
 
 # 2DRender der GFX (Datei-Node über dem Element): A3DGFXEx::IsZTestEnable() = !2DRender
 static func gfx_2d_render(element: Node) -> bool:

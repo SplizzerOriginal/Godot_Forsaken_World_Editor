@@ -106,6 +106,12 @@ Aufbau
                           mit eigenem Server (Maps s9, s10, s11, s31)
   tests/npc_test.gd       Test der NPCs und Monster des Servers (15 Prüfungen), ohne Server:
                           Godot --headless --path Projekt -s res://game/tests/npc_test.gd
+  tests/render_compare.gd Bildvergleich Vulkan / OpenGL (kein Teil von run_all, ohne Server): feste Szene auf s31
+                          (Rindenbeißer mit Atem-GFX, Figur wie wolfini, Magier mit Feuerball), Fotos zu festen Zeitpunkten,
+                          je Renderer ein Lauf: Godot --path Projekt --resolution 1280x720 --fixed-fps 30
+                          [--rendering-method gl_compatibility] -s res://game/tests/render_compare.gd -- --shots=<Ordner>
+                          [--name=<Vorsilbe>] [--alpha-mix=1.4] [--add-mode=screen|alpha] [--alpha-add=1.3] (Angleichen der
+                          GFX unter Vulkan an GL, Bug-Fahrplan B29, gfx_parser.gd srgb_blend)
   tests/restart_test.gd   Neustart, Absturz, Wiederverbinden (43 Prüfungen) mit eigenem Server: Neustart
                           mitten im Kampf (Ort, Leben, Mana, Quest, Inventar bleiben), harter Absturz
                           (Quest bleibt, Ort = zuletzt gespeichert), Verbindung weg / hängt (erzwungene

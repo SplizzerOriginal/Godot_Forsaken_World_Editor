@@ -13,6 +13,7 @@ extends Node3D
 # ====================================================
 
 const KP = preload("gfx_keypoint_eval.gd")
+const GfxParser = preload("gfx_parser.gd")
 
 const ALPHA_REF = 84.0 / 255.0 # SetAlphaRef(84) der Angelica-Modell-Elemente
 const FACING_SAMPLE_MS = 20.0 # Abstand der Positionsproben für die Bewegungsrichtung
@@ -279,10 +280,13 @@ func _apply_color(c: Color) -> void:
 	for m in _materials:
 		var albedo: Color = m["albedo"]
 		var emission: Color = m["emission"]
-		m["mat"].albedo_color = Color(albedo.r * c.r, albedo.g * c.g, albedo.b * c.b, albedo.a * c.a)
+		var a = albedo.a * c.a
+		if m.get("srgb", false):
+			a = GfxParser.srgb_alpha(a, Blend_Add)
+		m["mat"].albedo_color = Color(albedo.r * c.r, albedo.g * c.g, albedo.b * c.b, a)
 		m["mat"].emission = Color(emission.r * c.r, emission.g * c.g, emission.b * c.b, emission.a)
 	for g in _alpha_geometries:
-		g.transparency = clampf(1.0 - c.a, 0.0, 1.0)
+		g.transparency = 1.0 - GfxParser.srgb_alpha(c.a, false)
 
 # Aktive Elementzeit seit dem GFX-Start: die Aktion läuft nur, solange das Element tickt,
 # und startet erst mit einem neuen GFX-Durchlauf (Play) neu, nicht bei RepeatCount
