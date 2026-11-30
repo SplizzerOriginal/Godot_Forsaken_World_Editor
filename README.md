@@ -59,6 +59,14 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - World changes are more than twice as fast (Port Kalaires 4.7 s instead of 10.2 s, s31 4.1 s instead of 10.3 s), and
   the client starts at 1.6 GB and stays at about 2.4 GB over many world changes (before: 2.2 GB and 4.5 GB).
 
+**Frame rate**
+- Port Kalaires at the highest view distance runs about twice as fast (test, Vulkan without VSync: 106 instead of 45 FPS;
+  view distance 4: about 190 FPS).
+- Endless map and model effects run on the shader clock instead of being updated by a script every frame (before:
+  650 effects wrote their time into 2,100 materials each frame).
+- NPC and model animations update less often the farther away they are, and rarely while off screen.
+- Note: with VSync on, a 60 Hz screen shows at most 60 FPS.
+
 **Skills & effects**
 - Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
 - Effects with hundreds of particles no longer drag the frame rate down.
