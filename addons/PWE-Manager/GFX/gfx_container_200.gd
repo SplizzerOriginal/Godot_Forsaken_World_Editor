@@ -64,13 +64,46 @@ var _materials: Array = [] # ShaderMaterials der Unter-GFX
 var _drivers: Array = [] # Treiber-Nodes der Unter-GFX (Time_Manual / Time_Ms)
 var _geometries: Array = []
 var _last_alpha = -1.0
+# Takt nach Abstand (nur mit eigener Uhr im Spiel, _process)
+const LOD_CHECK = 0.5 # s zwischen zwei Prüfungen
+const LOD_NEAR = 10.0 # m: so nah immer wie im Bild
+const LOD_STEPS = [[40.0, 0.0], [100.0, 1.0 / 30.0], [INF, 1.0 / 15.0]] # bis Abstand (m): kleinster Schritt (s)
+const LOD_HIDDEN = 0.1 # s: außerhalb des Bildes
+var _lod_check = 0.0
+var _lod_step = 0.0
+var _lod_acc = 0.0
 
 
 func _ready() -> void:
 	prepare_sub_gfx(true)
 
-func _process(_delta: float) -> void:
+# Eigene Uhr im Spiel (Freilauf eines Map- oder Modell-Effekts, gfx_data_node.gd): fern oder außerhalb des Bildes seltener. Der
+# Zustand hängt nur an der Uhr, das nächste Bild holt ein ausgelassenes also nach (Port Kalaires: 36 Container je Bild 1,4 ms).
+func _process(delta: float) -> void:
+	if not Time_Manual and not Engine.is_editor_hint():
+		_lod_check -= delta
+		if _lod_check <= 0.0:
+			_lod_check = LOD_CHECK
+			_lod_step = _camera_step()
+		_lod_acc += delta
+		if _lod_acc < _lod_step:
+			return
+		_lod_acc = 0.0
 	apply_time(_clock_ms())
+
+# Kleinster Abstand zwischen zwei Takten (s) nach Abstand zur Kamera und Blick
+func _camera_step() -> float:
+	var cam = get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		return 0.0
+	var p = global_position
+	var d = p.distance_to(cam.global_position)
+	if d > LOD_NEAR and not cam.is_position_in_frustum(p):
+		return LOD_HIDDEN
+	for st in LOD_STEPS:
+		if d <= st[0]:
+			return st[1]
+	return LOD_HIDDEN
 
 func _clock_ms() -> float:
 	return KP.driver_clock_ms(Time_Manual, Time_Ms, Time_Rate)
