@@ -5,14 +5,16 @@ extends RefCounted
 # Klänge und Musik für den Client-Export umwandeln (Leiste EXPORT, Performance-Fahrplan P2f5), export_job.gd --job=klaenge:
 #   Klänge der Aktions-Ereignisse (101) aller Spielfiguren (Schritte, Angriffe, Zauber, Sammeln ...), feste Klänge der
 #   Client-Skripte ("....wav", z.B. der Stufenaufstieg) und die Oberflächen-Klänge (resources/sfx/interface, auch Unter-
-#   ordner) -> <wav>_sfx.res (AudioStreamWAV, ecm_importer.gd source_sound)
+#   ordner), die Umgebungsklänge der Gebiete (precinct.clt aller Maps, Tag / Nacht; Bug-Fahrplan B28)
+#   -> <wav>_sfx.res (AudioStreamWAV, ecm_importer.gd source_sound)
 #   Musik (music/*.ogg) -> res://ECM_Import/music/<Datei>.res (AudioStreamOggVorbis, ecm_importer.gd source_music)
-# Die Klänge der GFX entstehen schon mit den GFX (Map-Import, Schritt Effekte), die Umgebungsklänge mit den Maps.
+# Die Klänge der GFX entstehen schon mit den GFX (Map-Import, Schritt Effekte), die Klangpunkte mit den Maps.
 # Ergebnis {"text"} bzw. {"error"}; warnings / written wie client_assets.gd.
 # ====================================================
 
 const Importer = preload("../ECM/ecm_importer.gd")
 const Assets = preload("client_assets.gd")
+const Precinct = preload("../Data/angelica_precinct.gd")
 const CLIENT_SCRIPTS = "res://game/client"
 const INTERFACE = "resources/sfx/interface"
 
@@ -51,6 +53,7 @@ func convert(importer) -> Dictionary:
 		for p in _walk(importer.files, iface):
 			if p.get_extension().to_lower() == "wav":
 				sounds[p.substr(sfx_root.length() + 1)] = true
+	var n_amb = _precinct_sounds(importer, sounds)
 	var done = {}
 	var n_snd = 0
 	var failed = 0
@@ -75,7 +78,25 @@ func convert(importer) -> Dictionary:
 					failed += 1
 	warnings.append_array(importer.warnings)
 	written.append_array(importer.written)
-	return {"text": "%d Klänge (Figuren, Client, Oberfläche), %d Musikstücke, %d nicht umgewandelt" % [n_snd, n_music, failed]}
+	return {"text": "%d Klänge (Figuren, Client, Oberfläche, %d Umgebung), %d Musikstücke, %d nicht umgewandelt" % [n_snd, n_amb, n_music, failed]}
+
+# Umgebungsklänge (Tag / Nacht) der Gebiete aller Maps -> sounds; Anzahl der verschiedenen
+static func _precinct_sounds(importer, sounds: Dictionary) -> int:
+	var found = {}
+	var maps: String = importer.files.resolve("maps")
+	if maps == "":
+		return 0
+	for m in importer.files.list_dir(maps)["dirs"]:
+		var pr = Precinct.new()
+		if pr.read(importer.files, str(m)) != "":
+			continue
+		for p in pr.precincts:
+			for k in ["sound", "sound_n"]:
+				var f = str(p[k])
+				if f != "" and f.get_extension().to_lower() == "wav":
+					sounds[f] = true
+					found[f.to_lower()] = true
+	return found.size()
 
 static func _walk(files, dir: String) -> Array:
 	var out = []

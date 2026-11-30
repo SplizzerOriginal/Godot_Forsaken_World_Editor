@@ -7,7 +7,8 @@ extends Node
 #   Bot      --bot (Test ohne Fenster)                      -> Bot (tests/bot.gd)
 #   Rauchtest --smoke (exportiertes Programm, Leiste EXPORT) -> Client wie unten + tests/smoke.gd (betritt die Welt)
 #   sonst    Client                                        -> Net + Session + Login im Spielstil
-#            (client/login_screen.gd; ohne Spieldaten das einfache Fenster client/client.gd)
+#            (client/login_screen.gd; ohne Spieldaten das einfache Fenster client/client.gd); vorher der Renderer aus den
+#            Einstellungen (client/renderer.gd: anderer als der laufende -> Neustart) und die Klang-Busse (client/audio.gd)
 # Statt Autoloads hängen Netz und Sitzung hier, so braucht project.godot keine Einträge.
 # ====================================================
 
@@ -19,6 +20,8 @@ const Client = preload("client/client.gd")
 const LoginScreen = preload("client/login_screen.gd")
 const Bot = preload("tests/bot.gd")
 const Smoke = preload("tests/smoke.gd")
+const Renderer = preload("client/renderer.gd")
+const Audio = preload("client/audio.gd")
 
 enum Role {CLIENT, SERVER, BOT}
 
@@ -41,6 +44,10 @@ func _ready() -> void:
 			Engine.max_fps = 60
 			_add(Bot.new(), "Bot")
 		_:
+			if Renderer.switch_at_start(Settings.new("client").value("renderer")):
+				get_tree().quit() # der neue Start mit dem gewählten Renderer übernimmt
+				return
+			_add(Audio.new(), "Klang")
 			_add(Net.new(), "Net")
 			_add(Session.new(), "Session")
 			if LoginScreen.available(Settings.new("client")):

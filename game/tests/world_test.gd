@@ -79,6 +79,7 @@ extends SceneTree
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
 # mit Namen in NPC-Farbe, alle stehen auf dem Boden des Clients, der zweite Spieler kennt sie an
 # derselben Stelle, ein umherlaufendes Monster kommt genau am Ziel des Servers an.
+# Einstellungen und Musik (B28): Login-Musik in der Figurenauswahl, Gebietsmusik und Umgebungsklang am Start (precinct.clt)
 # Ende: "WELT-TEST OK" (Exit 0) oder "WELT-TEST FEHLER" (Exit 1), nach 420 s Abbruch (Exit 2).
 # ====================================================
 
@@ -88,6 +89,9 @@ const Net = preload("../common/net.gd")
 const Session = preload("../client/session.gd")
 const LoginScreen = preload("../client/login_screen.gd")
 const NpcData = preload("../client/npc_data.gd")
+const Audio = preload("../client/audio.gd")
+const Music = preload("../client/music.gd")
+const Renderer = preload("../client/renderer.gd")
 const VESTRY = 14429
 const ADAM = 14432
 const JOHNNY = 21041
@@ -110,6 +114,7 @@ const PASSWORD = "geheim-123"
 const LOOK = {"face": 0, "mask": 0, "hair": 1, "skin": 0, "hair_color": 0x902E1E}
 
 var shots = ""
+var _login_music = "" # Musik in der Figurenauswahl (B28)
 var port = Proto.DEFAULT_PORT
 var ls
 var checks = 0
@@ -143,6 +148,8 @@ func _run(game: Node) -> void:
 	ls.dlg_login.set_text("Txt_PassWord", PASSWORD)
 	ls._on_login_command("Btn_Login")
 	await _until(func(): return ls.state == LoginScreen.State.SELECT_CHAR and ls.chars.dlg_list.visible)
+	await _until(func(): return ls.music != null and ls.music.current != "", 5.0) # lädt im Hintergrund (~1 s)
+	_login_music = ls.music.current if ls.music != null else ""
 	var hero = "Wanderer%03d" % (randi() % 1000)
 	var r = await ls.session.create_char(hero, 1, 1, 0, LOOK)
 	_check("Figur %s angelegt" % hero, r["code"] == Proto.Code.OK)
@@ -175,6 +182,7 @@ func _run(game: Node) -> void:
 	await _npcs(w)
 	_gfx_refresh(w)
 	_shader_pool(w)
+	await _settings_and_music(w)
 	_check("Gebäude-Kollision vorab beim Map-Import gespeichert und geladen (P2b): %s" % str(w.collision_info),
 		str(w.collision_info.get("source", "")).ends_with("(vorab)") and int(w.collision_info.get("hulls", 0)) > 10000 and w._buildings != null)
 	await _skills(w) # schließt das Fenster "Neue Fertigkeiten" (es läge sonst über der Welt)
@@ -1168,6 +1176,127 @@ func _mage_projectile(w) -> void:
 # nur das verschobene Bild (Formel des Originals, ohne Mip-Wahl), nie die Farbe der Textur; Partikel-Größe mit dem GFX-Maßstab
 # Alte Importe (B10 Teil 4): beim Laden neu gebaute Modelle / Karten-Effekte zählen, Warteschlange leer; dazu der Weg selbst
 # an einer künstlich veralteten Modell-Szene (Stempel entfernt: CoGfx neu, Stempel aktuell) und einem getauschten Karten-Effekt
+# B28: Musik, Klang-Busse, Einstellungsfenster, Neustart-Argumente
+func _settings_and_music(w) -> void:
+	var h = w.hud
+	var m = ls.music
+	var keep = Settings.new("client")
+	var orig = {}
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer"]:
+		orig[k] = keep.value(k)
+	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
+	var pos = w.player.global_position
+	var want: Dictionary = w.precinct.music_at(pos.x, pos.z) if w.precinct != null else {}
+	await _until(func(): return m.is_playing(), 5.0)
+	var with_music = w.precinct.precincts.filter(func(x): return not x["music"].is_empty()).size() if w.precinct != null else 0
+	_check("Gebietsmusik am Start: '%s' (Gebiet %s, Schleife %s), läuft %s auf %s; Umgebung '%s' auf %s; %d von %d Gebieten mit Musik, geladen %s" % [
+		m.current, want.get("name", "-"), str(want.get("music_loop", "-")), str(m.is_playing()), str(m._music.bus) if m._music != null else "-",
+		m.ambience, str(m._env.bus) if m._env != null else "-", with_music, w.precinct.precincts.size() if w.precinct != null else 0,
+		str(m.loaded.map(func(e): return "%s %.0f ms" % [str(e[0]).get_file(), e[1]]))],
+		not want.is_empty() and m.current == str(want["music"][0]) and m.is_playing() and m._music.bus == Audio.MUSIC
+		and m.ambience != "" and m._env != null and m._env.bus == Audio.AMBIENCE)
+	var all_players = get_root().find_children("*", "AudioStreamPlayer3D", true, false) + get_root().find_children("*", "AudioStreamPlayer", true, false)
+	var map_snd = w.map_root.find_children("*", "AudioStreamPlayer3D", true, false).filter(func(x): return str(x.get_parent().name) == Audio.MAP_SOUNDS)
+	var on_master = all_players.filter(func(x): return x.bus == &"Master")
+	_check("Klang-Busse: %d Klangpunkte der Map auf Umgebung (%d), auf Master %d von %d Spielern" % [map_snd.size(),
+		map_snd.filter(func(x): return x.bus == Audio.AMBIENCE).size(), on_master.size(), all_players.size()],
+		not map_snd.is_empty() and map_snd.all(func(x): return x.bus == Audio.AMBIENCE) and on_master.is_empty())
+	# Systemmenü -> Einstellung
+	h.open_menu()
+	_press(h.dlg(h.MENU), "Btn_Setting")
+	await _frames(2)
+	var d = h.dlg(h.SETTINGS)
+	var v0: Dictionary = h.settings_values() if d != null else {}
+	_check("Systemmenü -> Einstellung: Win_SettingSystem offen %s, Menü zu %s, Werte %s (gespeichert %s)" % [str(h.settings_open()),
+		str(not h.menu_open()), str(v0), str(orig)], h.settings_open() and not h.menu_open() and v0 == orig)
+	if d == null:
+		return
+	var music_before = Audio.level(Audio.MUSIC)
+	d.item("Chk_Music").button_pressed = false
+	d.item("Slider_Environment").value = 20
+	await _frames(1)
+	var music_off = Audio.level(Audio.MUSIC)
+	var env20 = Audio.level(Audio.AMBIENCE)
+	var locked = not d.item("Slider_Music").editable
+	_press(d, "Btn_Exit")
+	await _frames(1)
+	_check("Spielsounds aus: Musik %.2f -> %.2f, Regler gesperrt %s; Umgebung 20 -> %.2f; Verwerfen: zu %s, Musik %.2f, Umgebung %.2f" % [
+		music_before, music_off, str(locked), env20, str(not h.settings_open()), Audio.level(Audio.MUSIC), Audio.level(Audio.AMBIENCE)],
+		music_off == 0.0 and locked and absf(env20 - 20.0 / 99.0) < 0.01 and not h.settings_open()
+		and absf(Audio.level(Audio.MUSIC) - music_before) < 0.01 and absf(Audio.level(Audio.AMBIENCE) - (int(orig["env_vol"]) / 99.0 if orig["sound"] else 0.0)) < 0.01)
+	h.open_settings()
+	d.item("Chk_Ambience").button_pressed = false
+	_press(d, "Btn_Decide")
+	await _frames(2)
+	var saved = Settings.new("client")
+	_check("Effekte aus + Bestätigen: gespeichert sound %s, Effekte %.2f, Umgebung %.2f, Fenster zu %s" % [str(saved.value("sound")),
+		Audio.level(Audio.EFFECTS), Audio.level(Audio.AMBIENCE), str(not h.settings_open())],
+		saved.value("sound") == false and Audio.level(Audio.EFFECTS) == 0.0 and Audio.level(Audio.AMBIENCE) == 0.0 and not h.settings_open())
+	# andere Grafik-Schnittstelle: Übernehmen fragt nach dem Neustart, Nein (erst die laufende speichern: unter GL steht
+	# in den Einstellungen sonst "vulkan", das wäre keine Änderung)
+	var restarts = []
+	h.restart_requested.connect(func(r): restarts.append(r))
+	var other_r = "opengl" if Renderer.current() == "vulkan" else "vulkan"
+	h.open_settings()
+	d.item("Chk_Ambience").button_pressed = true
+	d.item("Combo_Renderer").select(h.RENDERERS.find(Renderer.current()))
+	_press(d, "Btn_Decide")
+	await _frames(2)
+	var quiet = not h.aui.has_message_box()
+	h.open_settings()
+	d.item("Combo_Renderer").select(h.RENDERERS.find(other_r))
+	_press(d, "Btn_Apply")
+	await _until(func(): return h.aui.has_message_box(), 3.0)
+	var box = _message_box(h)
+	var asked = box != null
+	if box != null:
+		box.send("IDNO")
+	await _frames(2)
+	var after = Settings.new("client")
+	d.item("Combo_Renderer").select(h.RENDERERS.find(Renderer.current()))
+	_press(d, "Btn_Decide")
+	await _frames(2)
+	var again = h.aui.has_message_box()
+	_check("Grafik: laufende %s gespeichert ohne Frage %s; %s + Übernehmen: gespeichert '%s', Frage nach dem Neustart %s, Nein -> kein Neustart %s; zurück auf %s ohne Frage %s" % [
+		Renderer.current(), str(quiet), other_r, str(after.value("renderer")), str(asked), str(restarts), Renderer.current(), str(not again)],
+		quiet and after.value("renderer") == other_r and asked and restarts.is_empty() and not again
+		and Settings.new("client").value("renderer") == Renderer.current())
+	var args = Renderer.restart_args("opengl", PackedStringArray(["--path", "/p", "--remote-debug", "tcp://127.0.0.1:6007", "--rendering-driver",
+		"vulkan", "--editor-pid", "42", "res://game/main.tscn"]), PackedStringArray(["--port=29000", Renderer.SWITCHED]))
+	var want_args = PackedStringArray(["--path", "/p", "res://game/main.tscn", "--rendering-method", "gl_compatibility", "--rendering-driver",
+		"opengl3", "--", "--port=29000", Renderer.SWITCHED])
+	var cases = [Renderer.should_switch("opengl", "vulkan", "x11", PackedStringArray(), PackedStringArray()),
+		Renderer.should_switch("vulkan", "vulkan", "x11", PackedStringArray(), PackedStringArray()),
+		Renderer.should_switch("opengl", "vulkan", "headless", PackedStringArray(), PackedStringArray()),
+		Renderer.should_switch("opengl", "vulkan", "x11", PackedStringArray(["--rendering-driver", "vulkan"]), PackedStringArray()),
+		Renderer.should_switch("opengl", "vulkan", "x11", PackedStringArray(), PackedStringArray([Renderer.SWITCHED]))]
+	_check("Neustart-Argumente: %s; Wechsel beim Start (anders / gleich / ohne Fenster / Renderer genannt / schon gewechselt) %s" % [
+		" ".join(args), str(cases)], args == want_args and cases == [true, false, false, false, false])
+	# Einstellungen wie vorher
+	for k in orig:
+		keep.set_value(k, orig[k])
+	keep.save()
+	if h.settings != null:
+		for k in orig:
+			h.settings.set_value(k, orig[k])
+	Audio.apply_settings(keep)
+
+# Knopf eines Dialogs drücken wie mit der Maus: sendet seinen Befehl aus der XML (Command="confirm" ...), nicht den Namen
+func _press(d, button: String) -> void:
+	var b = d.item(button)
+	if b is BaseButton:
+		b.pressed.emit()
+	else:
+		_check("Knopf %s fehlt" % button, false)
+
+# Das oberste Meldungsfenster des HUD (aui_manager.gd message_box) oder null
+func _message_box(h):
+	for i in range(h.aui._top.get_child_count() - 1, -1, -1):
+		var c = h.aui._top.get_child(i)
+		if c.get("message_box") == true:
+			return c
+	return null
+
 func _gfx_refresh(w) -> void:
 	var R = w._gfx_refresh
 	if R == null:

@@ -731,8 +731,7 @@ func source_music(music_path: String) -> AudioStream:
 	if stream == null:
 		warn("Musik " + music_path + " nicht lesbar")
 		return null
-	if not runtime:
-		strip_ogg_comments(stream)
+	strip_ogg_comments(stream) # auch zur Laufzeit (Client ohne umgewandelte Musik, B28): sonst "Unicode parsing error"
 	if _save(stream, conv) != OK:
 		warn("Musik " + music_path + " nicht gespeichert")
 	return stream

@@ -100,6 +100,9 @@ func enable_item(item_name: String, on: bool) -> void:
 		c.disabled = not on
 	elif c is LineEdit or c is TextEdit:
 		c.editable = on
+	elif c is Range: # SLIDER: gesperrt und blasser (AUI zeichnet gesperrte Regler grau)
+		c.editable = on
+		c.modulate.a = 1.0 if on else 0.5
 
 func check_item(item_name: String, on: bool) -> void:
 	var c = item(item_name)

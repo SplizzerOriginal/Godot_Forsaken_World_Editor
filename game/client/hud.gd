@@ -87,6 +87,9 @@ extends Node
 # ====================================================
 
 const AuiManager = preload("ui/aui_manager.gd")
+const Settings = preload("../common/settings.gd")
+const Audio = preload("audio.gd")
+const Renderer = preload("renderer.gd")
 const Proto = preload("../common/protocol.gd")
 const LUA = "res://addons/PWE-Manager/Data/angelica_lua.gd"
 const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
@@ -97,6 +100,14 @@ const MENU = "Quit"
 const NPC = "NPC"
 const QUEST = "Quest"
 const QUEST_DES = "QuestMinionDes"
+const SETTINGS = "setting_system" # Win_SettingSystem (Datei <Skin>setting_system.xml): Einstellungen Grafik und Audio (B28)
+# noch nicht umgesetzte Grafik-Einstellungen im Fenster (ausgegraut)
+const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Range", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
+	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Shadow", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
+	"Chk_Sunflare", "Chk_FullGlow", "Chk_Mipmap", "Chk_VerticalSync", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
+	"Rdo_1", "Rdo_2"]
+const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol"}
+const RENDERERS = ["vulkan", "opengl"] # Einträge im Auswahlfeld der Grafik-Schnittstelle
 const QUEST_OPTION = "QuestOption" # Win_QuestOption: Rechtsklick auf eine Quest im Quest-Fenster (CDlgQuestOption)
 const QUEST_MINION_OPTION = "QuestMinionOption" # Win_QuestMinionOption: Rechtsklick in der Verfolgung (CDlgQuestMinionOption)
 const STF_ABANDON_ASK = 236 # gameui.stf "Wollt Ihr den ausgewählten Quest wirklich aufgeben?" (Game_AbortTask)
@@ -345,6 +356,7 @@ signal say_requested(text: String)
 signal leave_requested
 signal quit_requested
 signal skin_requested(skin: int)
+signal restart_requested(renderer: String) # Einstellungen: andere Grafik-Schnittstelle, jetzt neu starten (B28)
 signal npc_option(command: int, task: int) # NPC_GIVE_TASK / NPC_COMPLETE_TASK / TALK_GIVEUP_TASK
 signal npc_closed
 signal quest_abandon_requested(id: int)
@@ -421,6 +433,8 @@ var aui: AuiManager
 var skin = 2
 var language = "Deu"
 var dialogs = {} # Kurzname ("CharHead") -> aui_dialog.gd
+var settings: Settings = null # user://settings.cfg [client] (setzt world_screen.gd: die des Logins, sonst eigene)
+var _settings_saved = {} # Werte beim Öffnen bzw. zuletzt gespeichert (Verwerfen)
 var map_name = ""
 var map_title = ""
 var target_id = 0
@@ -537,6 +551,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	_setup_chat()
 	close_chat.call_deferred() # DEFAULT_Txt_Speech bekäme sonst beim Zeigen den Fokus
 	_setup_menu()
+	_setup_settings()
 	_setup_npc()
 	_setup_quest()
 	_setup_trace()
@@ -1024,6 +1039,149 @@ func _setup_menu() -> void:
 func menu_open() -> bool:
 	return dialogs.has(MENU) and dialogs[MENU].visible
 
+
+# ====================================================
+# EINSTELLUNGEN (Win_SettingSystem, B28)
+# ====================================================
+func _setup_settings() -> void:
+	var d = dlg(SETTINGS)
+	if d == null:
+		return
+	for n in SETTINGS_OFF:
+		d.enable_item(n, false)
+		var off = d.item(n)
+		if off is CanvasItem:
+			off.modulate.a = 0.5
+	for n in SETTINGS_SLIDERS:
+		d.set_total(n, 100)
+	# Grafik-Schnittstelle: das Original kennt nur DirectX - Beschriftung und Auswahlfeld wie "Auflösung:" / Combo_Full
+	var lab = d.item("Control_412802433")
+	var combo = d.item("Combo_Full")
+	if lab != null and combo is OptionButton:
+		var l2: Control = lab.duplicate()
+		l2.name = "Lab_Renderer"
+		lab.get_parent().add_child(l2)
+		l2.position = Vector2(lab.position.x, 448) # in der Zeile "Auto-Routing-Einstellungen", rechts (beide Skins)
+		d._items["Lab_Renderer"] = l2
+		d.set_text("Lab_Renderer", texts()["renderer"])
+		var c2: OptionButton = combo.duplicate()
+		c2.name = "Combo_Renderer"
+		c2.disabled = false
+		c2.modulate = Color.WHITE
+		c2.focus_mode = Control.FOCUS_NONE
+		combo.get_parent().add_child(c2)
+		# Skin 2: Combo_Full ist nur 90 breit ("Vulkan" passt mit dem Pfeil nicht) - breiter, nach links, im Rahmen
+		c2.size.x = maxf(combo.size.x, 112.0)
+		c2.position = Vector2(minf(combo.position.x, combo.get_parent().size.x - 16.0 - c2.size.x), 445)
+		c2.clear()
+		c2.add_item("Vulkan")
+		c2.add_item("OpenGL")
+		d._items["Combo_Renderer"] = c2
+
+func settings_open() -> bool:
+	return dialogs.has(SETTINGS) and dialogs[SETTINGS].visible
+
+func _settings() -> Settings:
+	if settings == null:
+		settings = Settings.new("client")
+	return settings
+
+func open_settings() -> void:
+	var d = dlg(SETTINGS)
+	if d == null:
+		add_system(texts()["not_yet"])
+		return
+	var s = _settings()
+	_settings_saved = {}
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer"]:
+		_settings_saved[k] = s.value(k)
+	_settings_show(_settings_saved)
+	var b = d.item("Btn_System")
+	if b is BaseButton:
+		b.set_pressed_no_signal(true)
+	aui.show_dialog(d)
+
+# revert: gespeicherte Lautstärken wiederherstellen (Verwerfen, Schließen, Esc)
+func close_settings(revert: bool) -> void:
+	if revert and not _settings_saved.is_empty():
+		_apply_audio(_settings_saved)
+	if dialogs.has(SETTINGS):
+		aui.hide_dialog(dialogs[SETTINGS])
+
+func _settings_show(v: Dictionary) -> void:
+	var d = dlg(SETTINGS)
+	d.check_item("Chk_Music", bool(v["music"]))
+	d.check_item("Chk_Ambience", bool(v["sound"]))
+	for n in SETTINGS_SLIDERS:
+		d.set_level(n, int(v[SETTINGS_SLIDERS[n]]))
+	var c = d.item("Combo_Renderer")
+	if c is OptionButton:
+		c.select(maxi(0, RENDERERS.find(str(v["renderer"]))))
+	_settings_enable()
+
+# Häkchen geben ihre Regler frei (CDlgSettingSystem::OnTick)
+func _settings_enable() -> void:
+	var d = dlg(SETTINGS)
+	d.enable_item("Slider_Music", d.is_checked("Chk_Music"))
+	d.enable_item("Slider_Ambience", d.is_checked("Chk_Ambience"))
+	d.enable_item("Slider_Environment", d.is_checked("Chk_Ambience"))
+
+func settings_values() -> Dictionary:
+	var d = dlg(SETTINGS)
+	var v = {"music": d.is_checked("Chk_Music"), "sound": d.is_checked("Chk_Ambience")}
+	for n in SETTINGS_SLIDERS:
+		v[SETTINGS_SLIDERS[n]] = d.get_level(n)
+	var c = d.item("Combo_Renderer")
+	v["renderer"] = RENDERERS[clampi(c.selected, 0, RENDERERS.size() - 1)] if c is OptionButton else str(_settings_saved.get("renderer", "vulkan"))
+	return v
+
+static func _apply_audio(v: Dictionary) -> void:
+	Audio.apply(bool(v["music"]), bool(v["sound"]), int(v["music_vol"]), int(v["sound_vol"]), int(v["env_vol"]))
+
+func _on_settings_command(cmd: String) -> void:
+	match cmd:
+		"Chk_Music", "Chk_Ambience", "music", "ambience", "environment":
+			_settings_enable()
+			_apply_audio(settings_values()) # wirkt sofort (MakeChangeNow), gespeichert erst mit Übernehmen
+		"default", "Btn_Default":
+			var v = {}
+			for k in _settings_saved:
+				v[k] = Settings.DEFAULTS["client"][k]
+			_settings_show(v)
+			_apply_audio(v)
+		"apply", "Btn_Apply":
+			save_settings(false)
+		"confirm", "Btn_Decide":
+			save_settings(true)
+		"IDCANCEL", "Btn_Exit", "Btn_Close":
+			close_settings(true)
+		"systemsetting", "Btn_System":
+			var b = dlg(SETTINGS).item("Btn_System")
+			if b is BaseButton:
+				b.set_pressed_no_signal(true)
+		"gamesetting", "videosetting", "hotkeyssetting", "Btn_Game", "Btn_Video", "Btn_HotKeys":
+			add_system(texts()["not_yet"])
+			var b = dlg(SETTINGS).item("Btn_System")
+			if b is BaseButton:
+				b.set_pressed_no_signal(true)
+
+# Speichern (Übernehmen / Bestätigen); Grafik-Schnittstelle geändert und nicht die laufende -> fragen, ob jetzt neu starten
+# (nur bei einer Änderung: mit --rendering-method gestartet weicht die gespeicherte sonst bei jedem Speichern ab)
+func save_settings(close: bool) -> void:
+	var v = settings_values()
+	var before = str(_settings_saved.get("renderer", v["renderer"]))
+	var s = _settings()
+	for k in v:
+		s.set_value(k, v[k])
+	s.save()
+	_apply_audio(v)
+	_settings_saved = v
+	if close:
+		close_settings(false)
+	if str(v["renderer"]) != before and str(v["renderer"]) != Renderer.current() and aui != null:
+		if await aui.message_box(texts()["restart_ask"], AuiManager.MB_YESNO) == "IDYES":
+			restart_requested.emit(str(v["renderer"]))
+
 func open_menu() -> void:
 	if dialogs.has(MENU):
 		aui.show_dialog(dialogs[MENU])
@@ -1112,6 +1270,8 @@ func _on_command(cmd: String, short: String) -> void:
 				_npc_main()
 			elif cmd in ["IDCANCEL", "Btn_Close", "Btn_Close2"]:
 				close_npc()
+		SETTINGS:
+			_on_settings_command(cmd)
 		MENU:
 			match cmd:
 				"Btn_Return":
@@ -1732,6 +1892,8 @@ func handle_key(k: InputEventKey) -> bool:
 				close_window(SKILLS)
 			elif des_open():
 				close_des()
+			elif settings_open():
+				close_settings(true)
 			elif menu_open():
 				close_menu()
 			elif target_shown():

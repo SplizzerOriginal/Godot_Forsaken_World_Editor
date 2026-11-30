@@ -58,9 +58,17 @@ Aufbau
                           der Map über Plugin MAP/angelica_movemap.gd, Suche in einem Thread)
   client/hud.gd           Spiel-Oberfläche der Welt aus <Skin>gameui (Kopf, Ziel, Schnellleisten,
                           Chat, Minimap, Quest-Verfolgung, Quest-Fenster, NPC-Fenster, Menüleisten,
-                          Systemmenü Win_Quit, Statuseffekte Win_Buff und im Ziel-Fenster)
+                          Systemmenü Win_Quit, Einstellungen Win_SettingSystem, Statuseffekte Win_Buff und im
+                          Ziel-Fenster, Gebietskarte Win_MidMap mit M)
+  client/audio.gd         Klang-Busse Musik / Effekte / Umgebung nach den Einstellungen (wie SetGameVolume), legt neue
+                          Klang-Spieler von "Master" auf "Effekte" bzw. die Klangpunkte der Map auf "Umgebung"
+  client/music.gd         Hintergrundmusik und Umgebungsklang (CELBackMusic): Login-Musik, Gebietsmusik aus
+                          precinct.clt mit Schleifen-Art, Überblenden
+  client/renderer.gd      Grafik-Schnittstelle Vulkan / OpenGL: Neustart mit --rendering-method / --rendering-driver
   client/attack_fx.gd     Angriffs-Effekte: Angriffspunkte der Aktionen, Flug- und Treffer-GFX (.att), Wirkung
-                          (Zahl, Leben) erst beim Einschlag
+                          (Zahl, Leben) erst beim Einschlag; Fertigkeiten mit Zauberzeit starten ihren Angriff schon mit
+                          der Aktion (launch, das Geschoss fliegt mit der Bewegung), der Treffer des Servers wird daran
+                          gebunden (resolve, Bug-Fahrplan B30)
   client/item_data.gd     Gegenstände im Client: Name, Symbol (Atlanten iconlist_ivtr), Modell der Ausrüstung,
                           Tooltip
   client/quest_data.gd    Quests im Client: tasks.data der Sprache (Index), Quest-Dienste der NPCs,
@@ -124,6 +132,7 @@ Starten
   --dir=user://server (Log, Status, Stopp-Datei, DTLS-Schlüssel, Datenbank) --database=<dir>/game.db
   --maps=s9,s10 (Spawns nur dieser Maps) --dtls
   Client-Optionen ([client]): --host --port --account --language=Deu|Eng|Franz --dtls --ui_skin=2|1
+  --renderer=vulkan|opengl --music --sound --music_vol --sound_vol --env_vol (0 - 99; sonst im Spiel unter Einstellung)
   --dtls_cert=<dtls.crt> --data_root=<Spieldaten> (Standard res://Stock-PWE-Client: der
   Original-Client, gelesen direkt aus seinen .pck; entpackte Daten gehen auch) --remember
   --maps_root=<importierte Maps> (Standard res://ECM_Import/maps)
@@ -156,7 +165,13 @@ In der Welt
   Wortliste werden durch * ersetzt.
   Esc: schließt Chat-Eingabe bzw. Ziel, sonst öffnet / schließt es das Systemmenü (Win_Quit):
   Wechseln = zurück zur Figurenauswahl, Verlassen = abmelden und beenden, Fenster wechseln =
-  andere Oberfläche (2gameui <-> 1gameui, gespeichert als ui_skin in settings.cfg), Zurück.
+  andere Oberfläche (2gameui <-> 1gameui, gespeichert als ui_skin in settings.cfg), Zurück,
+  Einstellung = Win_SettingSystem (Bug-Fahrplan B28): "Spielsounds" (Musik) und "Effekte" an / aus, Regler für Musik-,
+  Effekt- und Umgebungslautstärke (wirken sofort), Grafik Vulkan / OpenGL (gilt ab dem nächsten Start, Frage "Jetzt
+  neu starten?"); Übernehmen / Bestätigen speichern in settings.cfg, Verwerfen stellt zurück. Steht dort ein anderer
+  Renderer als der laufende, startet sich der Client beim Start einmal neu (nicht ohne Fenster und nicht, wenn die
+  Kommandozeile --rendering-method / --rendering-driver nennt). Musik: Login-Musik bis zur Welt, dort die Musik und
+  der Umgebungsklang des Gebiets am Ort der Figur (precinct.clt, alle 0,5 s nachgeführt, Musik der Map vorab geladen).
   Die übrigen Menü-Knöpfe (Figur, Inventar, Fähigkeiten ...) melden im Chat "Noch nicht verfügbar".
   Quests: ein zweiter Klick auf den gewählten NPC spricht ihn an (die Figur läuft per Autoroute bis
   4 m heran). Das NPC-Fenster zeigt seinen Gruß und

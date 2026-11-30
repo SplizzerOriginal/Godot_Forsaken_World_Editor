@@ -19,6 +19,13 @@ const DEFAULTS = {
 		"dtls": false,
 		"dtls_cert": "", # Zertifikat des Servers (dtls.crt); leer = verschlüsselt, aber ungeprüft
 		"ui_skin": 2, # Spiel-Oberfläche: 2 = <2>gameui (neuer), 1 = 1gameui ("Fenster wechseln" im Systemmenü)
+		# Einstellungen des Spiels (Systemmenü -> Einstellung, Win_SettingSystem; Bug-Fahrplan B28)
+		"renderer": "vulkan", # vulkan (Forward+) / opengl (Kompatibilität), gilt ab dem nächsten Start (client/renderer.gd)
+		"music": true, # "Spielsounds": Hintergrundmusik an
+		"sound": true, # "Effekte": Klangeffekte und Umgebungsklang an
+		"music_vol": 50, # 0 - 99 wie die Regler des Originals (Standard 50, EC_Configs DefaultUserSettings)
+		"sound_vol": 50,
+		"env_vol": 50,
 	},
 	"server": {
 		"port": 29000,

@@ -17,6 +17,8 @@ extends Node
 # nicht gibt (Passwort vergessen, Aufladen, Passwort zurücksetzen), sind ausgeblendet.
 # Fehler als Meldungsfenster: leere Felder (loginui.stf 203), Zeitüberschreitung (226), sonst die
 # Texte aus protocol.gd in der Sprache; eigene Texte in TEXTS.
+# Musik (music.gd, Knoten "Musik", bleibt über Figurenauswahl und Welt): außerhalb der Welt die Login-Musik
+# (CECGameRun::PlayLoginMusic), in der Welt wählt world_screen.gd die Gebietsmusik (B28).
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
@@ -25,6 +27,7 @@ const Session = preload("session.gd")
 const AuiManager = preload("ui/aui_manager.gd")
 const CharSelect = preload("char_select.gd")
 const WorldScreen = preload("world_screen.gd")
+const Music = preload("music.gd")
 const BACKGROUND = "LoginWorld\\LoginBack.dds"
 const HIDDEN = {
 	"Win_Login": ["Btn_Link", "Chk_Third"],
@@ -77,6 +80,7 @@ enum State {LOGIN, WAITING, SELECT_CHAR, IN_WORLD}
 var aui: AuiManager
 var session: Session
 var settings: Settings
+var music: Music # Hintergrundmusik und Umgebungsklang (auch für world_screen.gd)
 var language = "Deu"
 var state = State.LOGIN
 var dlg_login
@@ -106,6 +110,12 @@ func _ready() -> void:
 		return
 	aui.load_layout("loginui")
 	aui.set_background(BACKGROUND)
+	music = Music.new()
+	music.name = "Musik"
+	add_child(music)
+	var merr = music.setup(settings.value("data_root"))
+	if merr != "":
+		push_warning("Login: " + merr)
 	var ui_dir = get_script().resource_path.get_base_dir().path_join("ui")
 	dlg_login = aui.dialog("Login.xml")
 	dlg_control = aui.dialog("LoginControl.xml")
@@ -173,6 +183,9 @@ func set_state(s: int) -> void:
 		aui.set_background(BACKGROUND)
 	for d in shown:
 		aui.show_dialog(d)
+	if s != State.IN_WORLD and music != null:
+		music.play_list([Music.LOGIN_MUSIC])
+		music.play_ambience("")
 	if s == State.LOGIN:
 		_focus_login()
 	elif s == State.SELECT_CHAR:

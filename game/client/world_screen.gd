@@ -97,6 +97,7 @@ const SKILL_DATA = "res://addons/PWE-Manager/Data/angelica_skills.gd"
 const BUFF_DATA = "res://addons/PWE-Manager/Data/angelica_buffs.gd"
 const ITEM_DESC = "res://addons/PWE-Manager/Data/angelica_itemdesc.gd" # Tooltips wie das Original (LuaItemDesc)
 const PRECINCT = "res://addons/PWE-Manager/Data/angelica_precinct.gd"
+const Renderer = preload("renderer.gd")
 const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GFX-Codes, Neubau veralteter GFX (B10)
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
 const LOADING = "LoadingGame.xml"
@@ -144,6 +145,7 @@ const COLOR_HURT = Color(1.0, 0.3, 0.25)
 const COLOR_HEAL = Color(0.35, 1.0, 0.35)
 const BUFF_GFX_CHECK = 1.0 # s: GFX der Effekte nach neu gebauten Modellen wieder anhängen
 const TOWN_CHECK = 2.0 # s: Name der nächsten Rückkehrstadt (Stadtportal-Text) nachführen
+const MUSIC_CHECK = 0.5 # s: Gebietsmusik / Umgebungsklang am Ort der Figur nachführen (B28)
 const CHASE_FROM = 1.5 # m über der Reichweite: erst dann läuft die Figur nach (der Server schlägt bis
 # Reichweite + halbe Größe + 1 m zu, combat.gd RANGE_SLACK)
 const ATTACK_HOLD = 0.6 # s nach einem eigenen Treffer stehen bleiben
@@ -236,6 +238,8 @@ var _buff_gfx_t = 0.0
 var towns: Array = [] # Stadtpunkte der Welt (world_ready towns, Vector3): Stadtportal / Wiederbeleben zum nächsten
 var precinct = null # Plugin Data/angelica_precinct.gd: Gebiete der Map (Name der Rückkehrstadt)
 var _town_t = 0.0
+var _music_t = 0.0
+var _restart_to = "" # Grafik-Schnittstelle für den Neustart nach dem Beenden (B28)
 var _pending_talk = 0 # NPC, zu dem die Figur zum Ansprechen läuft
 var _icons = {} # Name des Quest-Symbols -> AtlasTexture
 var movemap # angelica_movemap.gd, null = Map ohne Wegekarte (Autoroute geradeaus)
@@ -297,6 +301,8 @@ func start(p_login, p_info: Dictionary) -> void:
 		if perr != "":
 			warnings.append(perr)
 		_update_town()
+		_preload_music()
+		_update_music()
 		for e in _skills_state.get("skills", []):
 			skill_data.skill_class[int(e[0])] = int(info["char"]["class"]) # Symbol der eigenen Klasse
 	skill_info.merge(_skills_state.get("info", {}), true)
@@ -343,6 +349,35 @@ func _preload_fx() -> void:
 		return
 	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX])
 	attack_fx.prewarm_sounds([LEVELUP_SFX])
+
+# Musik und Umgebungsklänge der Gebiete dieser Map vorab (B28, B12): der Wechsel beim Betreten eines Gebiets lädt sonst mitten
+# im Spiel
+func _preload_music() -> void:
+	if login == null or login.get("music") == null or precinct == null:
+		return
+	var files = []
+	var sounds = []
+	for p in precinct.precincts:
+		for f in p["music"]:
+			if not f in files:
+				files.append(f)
+		for k in ["sound", "sound_n"]:
+			if str(p.get(k, "")) != "" and not p[k] in sounds:
+				sounds.append(p[k])
+	login.music.preload_music(files)
+	login.music.preload_ambience(sounds)
+
+# Gebietsmusik und Umgebungsklang am Ort der Figur (CECWorld::_UpdatePrecinctMusic / _UpdatePrecinctBackGroundSound, B28)
+func _update_music() -> void:
+	if login == null or login.get("music") == null or precinct == null or player == null:
+		return
+	var pos = player.global_position
+	var m = precinct.music_at(pos.x, pos.z)
+	login.music.play_list(m.get("music", []), int(m.get("music_loop", 1)))
+	var objects = map_root.get_node_or_null("Objects") if map_root != null else null
+	var night = objects != null and bool(objects.get("Night"))
+	var snd = precinct.sound_at(pos.x, pos.z, night)
+	login.music.play_ambience(str(snd.get("sound_n" if night else "sound", "")))
 
 func _prewarm_shaders() -> void:
 	if RenderingServer.get_current_rendering_method() != "gl_compatibility" or map_root == null:
@@ -660,6 +695,8 @@ func _make_hud() -> void:
 	hud.leave_requested.connect(leave)
 	hud.quit_requested.connect(quit_game)
 	hud.skin_requested.connect(_switch_skin)
+	hud.settings = login.settings # dieselbe Datei wie der Login (sonst überschriebe der eine die Werte des anderen)
+	hud.restart_requested.connect(_restart_renderer)
 
 # "Fenster wechseln": HUD im anderen Skin neu bauen (Chat und Ziel bleiben)
 func _switch_skin(skin: int) -> void:
@@ -989,6 +1026,10 @@ func _process(delta: float) -> void:
 	if _town_t >= TOWN_CHECK:
 		_town_t = 0.0
 		_update_town()
+	_music_t += delta
+	if _music_t >= MUSIC_CHECK:
+		_music_t = 0.0
+		_update_music()
 	_buff_gfx_t += delta
 	if _buff_gfx_t >= BUFF_GFX_CHECK:
 		_buff_gfx_t = 0.0
@@ -2717,7 +2758,14 @@ func quit_game() -> void:
 	await session.world_leave()
 	await session.logout()
 	session.close()
+	if _restart_to != "":
+		Renderer.relaunch(_restart_to) # neu mit der gewählten Grafik-Schnittstelle (B28)
 	get_tree().quit()
+
+# Einstellungen: andere Grafik-Schnittstelle, jetzt neu starten (abmelden, neu starten, beenden)
+func _restart_renderer(renderer: String) -> void:
+	_restart_to = renderer
+	quit_game()
 
 # Klänge der Map anhalten (laufen sie beim Beenden noch, hält der Audio-Server sie fest: Lecks)
 func stop_sounds() -> void:
