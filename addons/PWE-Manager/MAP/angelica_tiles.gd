@@ -14,6 +14,7 @@ extends Node3D
 # Building_Range (visibility_range der Gebäude-Netze, 0 = ohne).
 # Signal tile_loaded(Kachel) nach dem Einhängen (z.B. für die Sichtweite), tile_freed(Schlüssel).
 # share_hook (Callable, PackedScene): vor dem Instanzieren aufgerufen (world_screen.gd: gemeinsamer Shader-Vorrat).
+# Verdecker der Kachel (angelica_occluders.gd, Occlusion Culling): beim Einhängen auf dem Hauptthread angelegt.
 # ====================================================
 
 signal tile_loaded(tile: Node3D)
@@ -23,6 +24,7 @@ const TILE_SIZE = 256.0 # m: ein Bereich des Geländes (Masken-Bereich, angelica
 const UNLOAD_MARGIN = 64.0 # m: frei erst so viel weiter (ein Szenen-Block des Originals)
 const UPDATE_INTERVAL = 0.2 # s zwischen zwei Prüfungen
 const Loader = preload("angelica_tile_loader.gd")
+const Occluders = preload("angelica_occluders.gd") # Verdecker der Kachel (P6 E): angelegt erst hier auf dem Hauptthread
 const TILE_PARTS = ["Kollision", "KollisionGebaeude", "Terrain", "Buildings", "Objects"] # Reihenfolge beim Einhängen
 const FLAT_PARTS = ["Kollision", "KollisionGebaeude", "Terrain"] # Teile, deren Kinder einzeln eingehängt werden (sonst Enkel)
 
@@ -328,6 +330,7 @@ func _note_slow(ms: float, what: String) -> void:
 
 func _complete(tile: Node3D) -> void:
 	_apply_buildings(tile)
+	Occluders.attach(tile)
 	tile_loaded.emit(tile)
 
 static func _free_units(units: Array) -> void:

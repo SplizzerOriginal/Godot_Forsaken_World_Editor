@@ -28,6 +28,7 @@ const OBJECTS = preload("angelica_world_objects.gd")
 const TILES_NODE = "Kacheln"
 const COLLISION_BLOCK = 64.0 # m: Gebäude-Kollision einer Kachel in Stücken dieser Größe (4 x 4 je Kachel)
 const BUILDING_COLLISION = "KollisionGebaeude" # Körper der Gebäude-Kollision einer Kachel
+const OCCLUDERS = preload("angelica_occluders.gd") # Verdecker je Kachel (Performance-Fahrplan P6 E)
 const T2BK_ID = 0x54424B42 # "TBKB"
 const T2MK_ID = 0x544D4B42 # "TMKB"
 const T2LM_ID = 0x54324C4D # "T2LM"
@@ -481,6 +482,16 @@ func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: Pa
 			cs.shape = shape
 			_collision(tile, BUILDING_COLLISION).add_child(cs)
 			cs.owner = tile["root"]
+	# Verdecker je Kachel aus Gebäuden und Gelände (Occlusion Culling des Clients)
+	var occ = OCCLUDERS.new()
+	for key in t["tiles"]:
+		var oi = occ.build(t["tiles"][key]["root"])
+		if oi != null:
+			t["tiles"][key]["root"].add_child(oi)
+			oi.owner = t["tiles"][key]["root"]
+	print("Verdecker %s: Dreiecke Gebäude %d, Gelände %d; ausgelassen: zweiseitig %d, mit Alpha %d Flächen, kleine Netze %d, kleine Dreiecke %d" % [
+		map_name, occ.stats["tris_buildings"], occ.stats["tris_terrain"], occ.stats["skip_two_sided"], occ.stats["skip_alpha"],
+		occ.stats["skip_small"], occ.stats["skip_tiny_tris"]])
 	# speichern, Verzeichnis an den Knoten Kacheln
 	var index = {}
 	for key in t["tiles"]:
