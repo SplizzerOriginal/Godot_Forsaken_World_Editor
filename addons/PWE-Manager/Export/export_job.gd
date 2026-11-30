@@ -178,22 +178,28 @@ func _cleanup() -> Dictionary:
 			kept += 1
 		else:
 			gone.append(f)
-	var shaders = 0
+	var shaders = []
 	for f in files:
 		if f.begins_with(SHADER_DIR + "/") and f.get_extension() == "gdshader" and not used.has(f):
-			gone.append(f)
-			shaders += 1
+			shaders.append(f)
 	var failed = 0
 	for f in gone:
 		for p in [f, f + ".uid"]:
 			if FileAccess.file_exists(p) and OS.move_to_trash(ProjectSettings.globalize_path(p)) != OK:
 				failed += 1
 				printerr("Nicht in den Papierkorb: ", p)
-	var text = "%d Dateien geprüft, %d alte Szenen und %d Shader in den Papierkorb" % [files.size(), gone.size() - shaders, shaders]
+	for f in shaders:
+		for p in [f, f + ".uid"]:
+			if FileAccess.file_exists(p) and DirAccess.remove_absolute(p) != OK:
+				failed += 1
+				printerr("Nicht gelöscht: ", p)
+	var text = "%d Dateien geprüft, %d alte Szenen in den Papierkorb, %d verwaiste Shader gelöscht" % [files.size(), gone.size(), shaders.size()]
+	if not temps.is_empty():
+		text += ", %d Zwischendateien abgebrochener Prozesse gelöscht" % temps.size()
 	if kept > 0:
 		text += ", %d alte Szenen bleiben (noch verwendet)" % kept
 	if failed > 0:
-		return {"error": text + ", %d ließen sich nicht verschieben" % failed}
+		return {"error": text + ", %d ließen sich nicht entfernen" % failed}
 	return {"text": text}
 
 

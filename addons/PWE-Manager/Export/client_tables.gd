@@ -9,6 +9,7 @@ extends RefCounted
 #                                 Version und IDs, Gespräche extra) - jeweils die Dateien, die angelica_tasks.gd /
 #                                 angelica_elements.gd locate() für die Sprache nimmt (Eng hat keine eigenen Tabellen)
 #   resources/configs             alle Dateien (Statuseffekte, Fertigkeits-Texte, Gegenstands-Texte ...)
+#   data, <Sprache>/data          DATA_FILES (domain.dat: Gebiete der Weltkarte, hud.gd _read_regions)
 #   maps/<Map>                    Wegekarte (movemaps/*), precinct.clt, <Map>.ecwld, <Map>.ecbsd
 #   Pfadverzeichnis (P2f6)        alle Ordner und Dateien der Original-Daten (Name, Ordner ja / nein, Größe) in Teilen je
 #                                 Bereich (angelica_store.gd LISTING) - das exportierte Spiel findet damit ohne die
@@ -28,6 +29,7 @@ const Elements = preload("../Data/angelica_elements.gd")
 const Tasks = preload("../Data/angelica_tasks.gd")
 const LANGUAGES = ["Deu", "Eng", "Franz"]
 const MAP_FILES = ["precinct.clt"] # dazu <Map>.ecwld, <Map>.ecbsd und movemaps/*
+const DATA_FILES = ["domain.dat"] # aus data\ und <Sprache>\data\, die der Client selbst liest (nicht über elements / tasks)
 
 var warnings: Array = []
 var written: Array = []
@@ -92,6 +94,11 @@ func convert(data_root: String) -> Dictionary:
 	if configs != "":
 		for p in _walk(configs):
 			n_files += _file(p)
+	for dir in ["data"] + LANGUAGES.map(func(l): return l + "/data"):
+		for f in DATA_FILES:
+			var p: String = _files.resolve(dir + "/" + f)
+			if p != "":
+				n_files += _file(p)
 	var maps: String = _files.resolve("maps")
 	for m in (_files.list_dir(maps)["dirs"] if maps != "" else []):
 		var dir = maps.path_join(m)
