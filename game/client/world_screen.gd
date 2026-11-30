@@ -108,6 +108,10 @@ const LOADING_IMAGE = "login\\%d.dds"
 const SEND_IDLE = 1.0 # Sekunden: ohne Änderung trotzdem senden
 const BUILD_BUDGET_US = 12000 # Mikrosekunden je Bild für Modelle, die zur Laufzeit gebaut werden
 const NPC_WAIT_MS = 30000 # Ladebildschirm wartet höchstens so lange auf die NPCs
+# Die Zahl npcs aus world_ready ist ein Schnappschuss, die NPCs selbst kommen in den nächsten Sicht-Takten des Servers
+# (gestaffelt je Spieler). Wandert ein Monster dazwischen aus dem Umkreis, kommt es nie - dann wartete der Ladebildschirm die
+# vollen 30 s (P5-A: jeder vierte bis fünfte Weltwechsel). Kam so lange kein npc_enter mehr, gilt das Gemeldete als vollständig.
+const NPC_QUIET_MS = 1500
 const RADAR_RANGE = 140.0 # m: Figuren für die Minimap
 const RADAR_RATE = 10.0 # Minimap-Bilder je Sekunde
 const TALK_RANGE = 4.0 # m: so nah läuft die Figur an einen NPC heran, bevor sein Fenster aufgeht
@@ -187,6 +191,7 @@ var map_root: Node3D
 var player: LocalPlayer
 var hud: Hud
 var my_id = 0 # Figuren-ID (world_ready)
+var _npc_seen_ms = 0 # letzte npc_enter-Meldung (Ticks), für _wait_npcs
 var target_id = 0
 var target_kind = ""
 var remotes = {} # Figuren-ID -> remote_player.gd
@@ -448,9 +453,14 @@ func _hide_loading() -> void:
 
 # Ladebildschirm bis die gemeldeten NPCs da und ihre Modelle gebaut sind (dazu veraltete Karten-Effekte neu, B10)
 func _wait_npcs(expected: int) -> void:
-	var end = Time.get_ticks_msec() + NPC_WAIT_MS
+	var t0 = Time.get_ticks_msec()
+	var end = t0 + NPC_WAIT_MS
 	var got = false
 	while Time.get_ticks_msec() < end and (npcs.size() < expected or not _build_queue.is_empty() or not _gfx_queue.is_empty()):
+		if npcs.size() < expected and _build_queue.is_empty() and _gfx_queue.is_empty() \
+				and Time.get_ticks_msec() - maxi(t0, _npc_seen_ms) > NPC_QUIET_MS:
+			_lt("NPC-Daten (%d von %d gemeldeten, Rest nicht mehr in Sicht)" % [npcs.size(), expected])
+			break
 		if not got and npcs.size() >= expected:
 			got = true
 			_lt("NPC-Daten (%d, %d Modelle zu bauen)" % [npcs.size(), _build_queue.size()])
@@ -868,6 +878,7 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 			if int(data.get("id", 0)) == target_id:
 				_clear_target()
 		"npc_enter":
+			_npc_seen_ms = Time.get_ticks_msec()
 			for e in data.get("list", []):
 				_add_npc(e)
 		"npc_leave":
