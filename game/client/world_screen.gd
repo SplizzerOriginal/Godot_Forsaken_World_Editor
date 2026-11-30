@@ -102,6 +102,9 @@ const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GF
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
+const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
+const TELEPORT_TILE_RADIUS = 48.0 # m: nach einem Teleport hält die Figur, bis die Kacheln so weit um das Ziel da sind
+const TILE_STAGE_US = 4000 # µs je Bild für das Einhängen nachgeladener Kacheln (angelica_tiles.gd Stage_Budget_Us)
 # Sichtweite wie CECSceneBlock::SetResLoadDists (Stufe = Einstellung sight + 1, Regler "Sichtweite"; Performance-Fahrplan
 # P5-B): [Ladeweite Gebäude, Ladeweite Effekte / Modelle (m), Nebel-Faktor]. Das Spiel lädt ganze 64-m-Szenen-Blöcke bis zu
 # dieser Weite (Abstand zum Blockrand), hier zählt der Abstand zum Objekt: + SIGHT_BLOCK, aus erst SIGHT_MARGIN weiter
@@ -199,6 +202,7 @@ var map_name = ""
 var map_root: Node3D
 var player: LocalPlayer
 var fog = null # fog.gd: Nebel nach dem Bereich am Ort der Figur (P5-B), null ohne Nebel-Bereiche
+var tiles = null # angelica_tiles.gd der Map (P5-D): lädt die Kacheln um die Figur nach; null bei älteren Importen
 var sight_level = -1 # angewendete Sichtweite (SIGHT)
 var hud: Hud
 var my_id = 0 # Figuren-ID (world_ready)
@@ -417,8 +421,7 @@ func _update_music() -> void:
 	var pos = player.global_position
 	var m = precinct.music_at(pos.x, pos.z)
 	login.music.play_list(m.get("music", []), int(m.get("music_loop", 1)))
-	var objects = map_root.get_node_or_null("Objects") if map_root != null else null
-	var night = objects != null and bool(objects.get("Night"))
+	var night = _night()
 	var snd = precinct.sound_at(pos.x, pos.z, night)
 	login.music.play_ambience(str(snd.get("sound_n" if night else "sound", "")))
 
@@ -432,7 +435,7 @@ func _prewarm_shaders() -> void:
 	var scenes = {}
 	for n in map_root.find_children("*", "Node3D", true, false):
 		var p: String = n.scene_file_path
-		if p != "" and n.owner == map_root and p.begins_with("res://ECM_Import/gfx/") and not scenes.has(p):
+		if p != "" and _map_owned(n) and p.begins_with("res://ECM_Import/gfx/") and not scenes.has(p):
 			scenes[p] = load(p)
 	if attack_fx != null:
 		for k in attack_fx._gfx:
@@ -538,40 +541,29 @@ func _load() -> String:
 	add_child(map_root)
 	_ensure_light()
 	_lt("Map einhängen")
+	tiles = map_root.get_node_or_null(TILES_NODE)
+	if tiles != null:
+		# Kacheln um den Startpunkt (Lade-Thread, je Bild eine eingehängt); mit ihnen kommt die Kollision
+		tiles.share_hook = _share_shaders
+		tiles.tile_loaded.connect(_on_tile_loaded)
+		tiles.Stage_Budget_Us = 0 # hinter dem Ladebildschirm jede Kachel auf einmal
+		apply_sight(int(login.settings.value("sight")))
+		var at = Vector3(float(info["pos"][0]), float(info["pos"][1]), float(info["pos"][2]))
+		tiles.focus_point = at
+		tiles.update_at(at)
+		while not tiles.ready_at(at):
+			await get_tree().process_frame
+		_lt("Kacheln (%d von %d)" % [tiles.loaded.size(), tiles.Tiles.size()])
+		print("Welt: Kacheln %s" % ", ".join(tiles.loaded.keys().map(func(k): return "%s Laden %d ms, Einhängen %.0f ms %s" % [
+			k, int(tiles.load_ms.get(k, 0)), float(tiles.attach_ms.get(k, 0.0)), str(tiles.attach_parts.get(k, []))])))
 	_setup_fog()
 	_lt("Nebel")
 	_progress(0.65)
 	await get_tree().process_frame
-	_add_terrain_collision()
-	_lt("Gelände-Kollision")
-	_progress(0.7)
-	# Gebäude-Kollision: vorab beim Map-Import gespeichert (Performance-Fahrplan P2b), sonst im Thread aus den Hüllen der
-	# Gebäude (s9 3,1 s, s31 2,1 s)
-	var pre = _stored_collision(root_dir.path_join(map_name).path_join(map_name + "_collision.res"))
-	if pre != null:
-		collision_info = {"source": str(pre.get_meta("source", "Gebäude")) + " (vorab)", "buildings": pre.get_meta("buildings", 0),
-			"hulls": pre.get_meta("hulls", 0), "errors": pre.get_meta("errors", [])}
-		_buildings = _add_static("Gebaeude-Kollision", pre)
+	if tiles != null:
+		collision_info = {"source": "Kacheln", "tiles": tiles.loaded.size(), "errors": []} # Kollision liegt in den Kacheln
 	else:
-		_thread = Thread.new()
-		_thread.start(_building_faces.bind(str(login.settings.value("data_root")), _bht_path()))
-		while _thread.is_alive():
-			await get_tree().process_frame
-		var coll: Dictionary = _thread.wait_to_finish()
-		_thread = null
-		collision_info = coll.duplicate()
-		collision_info.erase("faces")
-		for e in (coll["errors"] as Array).slice(0, 3):
-			warnings.append("Gebäude-Kollision: " + str(e))
-		var faces: PackedVector3Array = coll["faces"]
-		if not faces.is_empty():
-			var shape = ConcavePolygonShape3D.new()
-			shape.backface_collision = true
-			shape.set_faces(faces)
-			_buildings = _add_static("Gebaeude-Kollision", shape)
-		else:
-			warnings.append("keine Gebäude-Kollision für " + map_name)
-	_lt("Gebäude-Kollision")
+		await _build_collision(root_dir)
 	_progress(0.8)
 	await get_tree().process_frame
 	npc_data = NpcData.new()
@@ -614,6 +606,9 @@ func _load() -> String:
 	player.manual_move.connect(_on_manual_move)
 	var pos: Array = info["pos"]
 	player.place(Vector3(pos[0], pos[1] + 0.05, pos[2]), float(info.get("dir", 0.0)))
+	if tiles != null:
+		tiles.focus = player # ab jetzt Kacheln um die Figur
+		tiles.Stage_Budget_Us = TILE_STAGE_US
 	player.picked.connect(select_target)
 	player.route_finished.connect(_on_route_finished)
 	player.route_stuck.connect(_on_route_stuck)
@@ -811,6 +806,12 @@ func apply_sight(level: int) -> void:
 		fog.apply(_environment())
 	if map_root == null:
 		return
+	if tiles != null: # Kacheln: Weiten an den Kachel-Knoten (gilt auch für nachgeladene), Kacheln bis zur größeren Weite
+		tiles.Building_Margin = SIGHT_MARGIN
+		tiles.Building_Range = s[0] + SIGHT_BLOCK
+		tiles.Object_Radius = s[1] + SIGHT_BLOCK
+		tiles.Load_Radius = maxf(s[0], s[1]) + SIGHT_BLOCK
+		return
 	var b = map_root.get_node_or_null("Buildings")
 	if b != null:
 		for gi in b.find_children("*", "GeometryInstance3D", true, false):
@@ -825,8 +826,29 @@ func _environment() -> Environment:
 	return we.environment if we is WorldEnvironment else null
 
 func _night() -> bool:
+	if tiles != null:
+		return bool(tiles.Night)
 	var objects = map_root.get_node_or_null("Objects") if map_root != null else null
 	return objects != null and bool(objects.get("Night"))
+
+# Teil-Knoten der Map (Terrain, Buildings, Objects): bei Kacheln die der eingehängten Kacheln, sonst der eine der Map
+func map_nodes(part: String) -> Array:
+	if map_root == null:
+		return []
+	if tiles != null:
+		return tiles.loaded.values().map(func(t): return t.get_node_or_null(part)).filter(func(n): return n != null)
+	var n = map_root.get_node_or_null(part)
+	return [n] if n != null else []
+
+# Körper der Gebäude-Kollision: bei Kacheln je eingehängter Kachel einer (KollisionGebaeude), sonst der eine der Map
+func _building_bodies() -> Array:
+	if tiles != null:
+		return map_nodes("KollisionGebaeude")
+	return [_buildings] if _buildings != null else []
+
+# Knoten, die zur Map gehören (Instanzen in der Map-Szene oder in einer Kachel)
+func _map_owned(n: Node) -> bool:
+	return n.owner == map_root or (tiles != null and n.owner != null and n.owner.get_parent() == tiles)
 
 func _default_light() -> void:
 	var sun = DirectionalLight3D.new()
@@ -1049,7 +1071,23 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 			if pos.size() == 3 and player != null:
 				var to = Vector3(pos[0], pos[1], pos[2])
 				if not _travel_echo(to):
-					player.place(to, float(data.get("dir", 0.0)))
+					if tiles != null and not tiles.ready_at(to, TELEPORT_TILE_RADIUS):
+						_place_after_tiles(to, float(data.get("dir", 0.0)))
+					else:
+						player.place(to, float(data.get("dir", 0.0)))
+
+# Sprung an einen Ort ohne eingehängte Kacheln (Teleport in derselben Welt): die Figur steht dort ohne Physik, bis die
+# Kacheln um das Ziel da sind (sonst fiele sie durch das fehlende Gelände), dann auf den Boden
+func _place_after_tiles(to: Vector3, dir: float) -> void:
+	player.global_position = to
+	player.velocity = Vector3.ZERO
+	player.set_physics_process(false)
+	var end = Time.get_ticks_msec() + 15000
+	while is_instance_valid(player) and tiles != null and not tiles.ready_at(to, TELEPORT_TILE_RADIUS) and Time.get_ticks_msec() < end:
+		await get_tree().process_frame
+	if is_instance_valid(player):
+		player.place(to, dir)
+		player.set_physics_process(true)
 
 func _on_state(entries: Array) -> void:
 	for e in entries:
@@ -1204,22 +1242,60 @@ func _refresh_model(path: String) -> PackedScene:
 	refreshed_models += 1
 	return r["scene"]
 
+# Kollision einer Map ohne Kacheln (ältere Importe): Gelände aus den Netzen, Gebäude vorab gespeichert oder im Thread
+func _build_collision(root_dir: String) -> void:
+	_add_terrain_collision()
+	_lt("Gelände-Kollision")
+	_progress(0.7)
+	# Gebäude-Kollision: vorab beim Map-Import gespeichert (Performance-Fahrplan P2b), sonst im Thread aus den Hüllen der
+	# Gebäude (s9 3,1 s, s31 2,1 s)
+	var pre = _stored_collision(root_dir.path_join(map_name).path_join(map_name + "_collision.res"))
+	if pre != null:
+		collision_info = {"source": str(pre.get_meta("source", "Gebäude")) + " (vorab)", "buildings": pre.get_meta("buildings", 0),
+			"hulls": pre.get_meta("hulls", 0), "errors": pre.get_meta("errors", [])}
+		_buildings = _add_static("Gebaeude-Kollision", pre)
+	else:
+		_thread = Thread.new()
+		_thread.start(_building_faces.bind(str(login.settings.value("data_root")), _bht_path()))
+		while _thread.is_alive():
+			await get_tree().process_frame
+		var coll: Dictionary = _thread.wait_to_finish()
+		_thread = null
+		collision_info = coll.duplicate()
+		collision_info.erase("faces")
+		for e in (coll["errors"] as Array).slice(0, 3):
+			warnings.append("Gebäude-Kollision: " + str(e))
+		var faces: PackedVector3Array = coll["faces"]
+		if not faces.is_empty():
+			var shape = ConcavePolygonShape3D.new()
+			shape.backface_collision = true
+			shape.set_faces(faces)
+			_buildings = _add_static("Gebaeude-Kollision", shape)
+		else:
+			warnings.append("keine Gebäude-Kollision für " + map_name)
+	_lt("Gebäude-Kollision")
+
 # Karten-Effekte aus einem älteren Import (Instanzen von ECM_Import/gfx/... ohne den aktuellen Stand): je Datei merken
-func _scan_map_gfx() -> void:
+func _scan_map_gfx(top: Node = null) -> void:
 	if _gfx_refresh == null or map_root == null:
 		return
 	var seen = {}
-	for n in map_root.find_children("*", "Node3D", true, false):
+	for n in (map_root if top == null else top).find_children("*", "Node3D", true, false):
 		var p: String = n.scene_file_path
-		if p == "" or n.owner != map_root or _gfx_refresh.gfx_path(p) == "":
+		if p == "" or not _map_owned(n) or _gfx_refresh.gfx_path(p) == "":
 			continue
 		if not seen.has(p):
 			seen[p] = _gfx_refresh.outdated(load(p) as PackedScene)
-			if seen[p]:
+			if seen[p] and not _map_gfx.has(p):
 				_map_gfx[p] = []
 				_gfx_queue.append(p)
 		if seen[p]:
 			_map_gfx[p].append(n)
+
+# Nachgeladene Kachel (P5-D): ihre Karten-Effekte aus einem älteren Import wie beim Laden der Map merken
+func _on_tile_loaded(tile: Node3D) -> void:
+	if attack_fx != null:
+		_scan_map_gfx(tile)
 
 # Karten-Effekt mit dem aktuellen GFX-Code neu bauen und alle seine Instanzen tauschen (Lage, Tempo, Alpha, Tageszeit,
 # Sichtbarkeit und Laufen wie die alte; angelica_world_objects.gd schaltet sie danach wie gewohnt)
@@ -1701,7 +1777,7 @@ func _on_path(points: PackedVector3Array, state: String) -> void:
 # Geländehöhe unter p (Strahl nach unten durch die Gebäude), NAN = kein Gelände
 func _ground_y(p: Vector3) -> float:
 	var q = PhysicsRayQueryParameters3D.create(p + Vector3(0, 3, 0), p - Vector3(0, 400, 0), 1)
-	q.exclude = [player.get_rid()] + ([_buildings.get_rid()] if _buildings != null else [])
+	q.exclude = [player.get_rid()] + _building_bodies().map(func(b): return b.get_rid())
 	var hit = get_world_3d().direct_space_state.intersect_ray(q)
 	return hit["position"].y if not hit.is_empty() else NAN
 
@@ -1836,12 +1912,13 @@ func _on_escape(results: Array) -> void:
 # Stößt die Figur in Laufrichtung dir an die Gebäude-Kollision? (Kontakte des letzten move_and_slide: Wand mit Normale gegen
 # die Laufrichtung oder Fläche über ihr mit Normale nach unten; der Boden zählt nicht)
 func _blocked_by_building(dir: Vector2) -> bool:
-	if _buildings == null or player == null or dir.length() < 0.001:
+	var bodies = _building_bodies()
+	if bodies.is_empty() or player == null or dir.length() < 0.001:
 		return false
 	var d = dir.normalized()
 	for k in player.get_slide_collision_count():
 		var c = player.get_slide_collision(k)
-		if c.get_collider() != _buildings:
+		if not c.get_collider() in bodies:
 			continue
 		var n: Vector3 = c.get_normal()
 		if n.y < -0.5:
