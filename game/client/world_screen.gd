@@ -279,6 +279,7 @@ func start(p_login, p_info: Dictionary) -> void:
 	name = "Welt"
 	_loading = aui.dialog(LOADING)
 	if _loading != null:
+		_loading.fill_screen = true # gestreckt wie CDlgLoading (B8: skalierte nicht mit der Fenstergröße)
 		_loading.set_image("Img_Loading1", aui.texture(LOADING_IMAGE % randi_range(1, 4)))
 		_loading.show_item("Img_Loading2", false)
 		_progress(0.0)

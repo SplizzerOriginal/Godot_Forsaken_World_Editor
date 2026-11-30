@@ -13,7 +13,9 @@ extends Control
 #   await message_box(Text, MB_OK / MB_OKCANCEL / MB_YESNO) -> "IDOK" / "IDCANCEL" / "IDYES" / "IDNO"
 #   text(Nummer) aus der Texttabelle der Dialog-Liste
 # Position (AUIDialog::TranslatePosForAlign): x / y = -1 mittig, < -1 rechts / unten bündig
-# (x + Breite - Dialogbreite + 2), sonst links / oben. Das Spiel ist für 1024 x 768 gebaut: ist
+# (x + Breite - Dialogbreite + 2), sonst links / oben; ein Dialog mit below (aui_dialog.gd) mittig unter jenem (BELOW_GAP
+# Abstand, notfalls am unteren Rand); mit fill_screen über die ganze Oberfläche gestreckt (aui_dialog.gd fit, auch bei
+# neuer Fenstergröße). Verschieben mit der Maus: aui_dialog.gd. Das Spiel ist für 1024 x 768 gebaut: ist
 # das Fenster kleiner, wird die ganze Oberfläche verkleinert (nie vergrößert).
 # Meldungsfenster wie AUIManager::MessageBox: Rahmen MsgBoxFrame.tga, Knöpfe Button\Button.tga,
 # Texte der Knöpfe aus MsgBox.stf, Größe aus Text und Rahmen; modal (darunter ist alles gesperrt,
@@ -34,6 +36,7 @@ const MSGBOX_BUTTON_HOVER = "Button\\ButtonHover.tga"
 const MSGBOX_COLOR = Color.WHITE
 const MSGBOX_LINE_SPACE = 3
 const ID_TEXT = {"IDOK": 1, "IDCANCEL": 2, "IDYES": 6, "IDNO": 7} # Windows-Werte, Nummern in MsgBox.stf
+const BELOW_GAP = 8 # Abstand eines Dialogs mit below (z.B. "Konto anlegen") unter seinem Bezugsdialog
 
 enum {MB_OK, MB_OKCANCEL, MB_YESNO}
 
@@ -198,7 +201,21 @@ func _wrap(content: Control) -> Dialog:
 	return dlg
 
 func _place(dlg: Dialog) -> void:
+	if dlg.fill_screen:
+		dlg.fit(size)
+		dlg.position = Vector2.ZERO
+		return
 	var s = dlg.size
+	if dlg.below != null and is_instance_valid(dlg.below) and dlg.below != dlg and dlg.get_parent() is Control:
+		var owner_dlg = dlg.below
+		while owner_dlg != null and not owner_dlg is Dialog:
+			owner_dlg = owner_dlg.get_parent()
+		if owner_dlg != null and owner_dlg != dlg:
+			_place(owner_dlg)
+		var r = _rect_in(dlg.get_parent(), dlg.below)
+		dlg.position = Vector2(clampf(roundf(r.position.x + (r.size.x - s.x) / 2.0), 0.0, maxf(0.0, size.x - s.x)),
+			clampf(roundf(r.end.y + BELOW_GAP), 0.0, maxf(0.0, size.y - s.y)))
+		return
 	var x = dlg.layout_pos.x
 	var y = dlg.layout_pos.y
 	if x == -1:
@@ -210,6 +227,12 @@ func _place(dlg: Dialog) -> void:
 	elif y < -1:
 		y += int(size.y - s.y) + 2
 	dlg.position = Vector2(x, y)
+
+# Rechteck des Steuerelements c in Koordinaten der Ebene layer (auch ein Steuerelement in einem anderen Dialog)
+static func _rect_in(layer: Control, c: Control) -> Rect2:
+	var t = c.get_global_transform_with_canvas()
+	var a = layer.make_canvas_position_local(t * Vector2.ZERO)
+	return Rect2(a, layer.make_canvas_position_local(t * c.size) - a)
 
 func _relayout() -> void:
 	var vp = get_viewport_rect().size

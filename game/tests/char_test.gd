@@ -109,6 +109,10 @@ func _run(game: Node) -> void:
 	_check("Liste zeigt Name und Klasse", cs.dlg_list.get_text("Txt_Name1") == hero
 		and cs.dlg_list.get_text("Txt_Desc1").begins_with(cs.class_name_of(8)))
 	_check("Vorschau der Figur", cs.preview.model.root != null and cs.preview.model.appearance.get("hair_color") == 0x43B8FF)
+	# Klassen-Symbol: Bild Klasse - 1 wie FixFrame(Profession - 1) im Original (B8: Assassine zeigte den Schützen)
+	var prof = cs.dlg_list.item("Img_Prof1") as TextureRect
+	var frame = int(prof.texture.region.position.y / prof.texture.region.size.y) if prof != null and prof.texture is AtlasTexture else -1
+	_check("Klassen-Symbol der Figur: Bild %d für Klasse %d" % [frame, int(cs.chars[0]["class"])], frame == int(cs.chars[0]["class"]) - 1)
 	await _frames(5)
 	await _shot("5_list")
 

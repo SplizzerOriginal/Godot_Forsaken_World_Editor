@@ -37,6 +37,7 @@ const STF_EMPTY_FIELDS = 203
 const STF_WAIT = 205
 const STF_TIMEOUT = 226
 const SERVER_NAME_CHARS = 15
+const LOGIN_BOX_ITEMS = ["DEFAULT_Txt_Account", "Txt_PassWord", "Btn_Login", "Chk_Memorize", "Chk_Forcelog", "Lab_Warning1"]
 
 # Texte der eigenen Dialoge (Steuerelement -> Text) und Meldungen, je Sprachordner
 const TEXTS = {
@@ -122,6 +123,11 @@ func _ready() -> void:
 	dlg_wait = aui.dialog("LoginWait.xml")
 	dlg_register = aui.dialog(ui_dir.path_join("register.xml"))
 	dlg_server = aui.dialog(ui_dir.path_join("server.xml"))
+	# unter dem Login-Kasten statt darüber (B8: die Schrift überlappte), mit der Maus verschiebbar (aui_dialog.gd)
+	var box = _login_box()
+	for d in [dlg_register, dlg_server]:
+		if d != null:
+			d.below = box
 	for d in [dlg_login, dlg_control, dlg_wait, dlg_register, dlg_server]:
 		if d == null:
 			push_error("Login: Dialog fehlt (%s)" % ", ".join(aui.warnings))
@@ -302,6 +308,27 @@ func _open_register() -> void:
 	dlg_register.set_text("Edt_Password", "")
 	dlg_register.set_text("Edt_Password2", "")
 	aui.show_dialog(dlg_register)
+
+# Win_Login ist ein Vollbild-Dialog, der Kasten ist Teil seines Bildes: unsichtbares Steuerelement "Kasten" über den sichtbaren
+# Feldern, Knöpfen und dem Willkommens-Text (je Sprache anders gelegt; ausgeblendete liegen im XML bei x = 2006 / 9999)
+func _login_box() -> Control:
+	if dlg_login == null:
+		return null
+	var r = Rect2()
+	for n in LOGIN_BOX_ITEMS:
+		var c = dlg_login.item(n)
+		if c == null or not c.visible or c.position.x >= dlg_login.content.size.x or c.position.y >= dlg_login.content.size.y:
+			continue
+		r = Rect2(c.position, c.size) if r.size == Vector2.ZERO else r.merge(Rect2(c.position, c.size))
+	if r.size == Vector2.ZERO:
+		return null
+	var box = Control.new()
+	box.name = "Kasten"
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.position = r.position
+	box.size = r.size
+	dlg_login.content.add_child(box)
+	return box
 
 func _on_register_command(cmd: String) -> void:
 	match cmd:

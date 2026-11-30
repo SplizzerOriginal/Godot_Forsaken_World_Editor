@@ -421,6 +421,12 @@ func _hud(w, other) -> void:
 		h != null and h.aui.visible and h.dlg("CharHead") != null and h.dlg("CharHead").visible)
 	if h == null:
 		return
+	# Ladebildschirm über die ganze Oberfläche gestreckt wie CDlgLoading (B8)
+	var ld = w._loading
+	var room: Vector2 = ld.get_parent().size if ld != null else Vector2.ZERO
+	_check("Ladebildschirm gestreckt: Dialog %s, Bild %s, Oberfläche %s" % [str(ld.size) if ld != null else "-",
+		str(ld.item("Img_Loading1").size) if ld != null else "-", str(room)], ld != null and ld.fill_screen
+		and ld.size.is_equal_approx(room) and ld.item("Img_Loading1").size.is_equal_approx(room))
 	var head = h.dlg("CharHead")
 	_check("Kopf: Name, Stufe 1, 1500/1500 HP, 500/500 MP (%s, %s, %s, %s)" % [head.get_text("Txt_Name"), head.get_text("Txt_Lv0"),
 		head.get_text("Txt_HP"), head.get_text("Txt_MP")], head.get_text("Txt_Name") == w.info["char"]["name"]

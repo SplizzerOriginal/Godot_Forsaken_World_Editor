@@ -158,6 +158,12 @@ Alle Tests (Fahrplan 11)
   Ausgaben je Test, Fortschritt und Bericht unter user://test_server/alle/. Nach jeder Änderung
   laufen lassen.
 
+Oberfläche (B8)
+  Dialoge lassen sich wie im Spiel am Rahmen mit der Maus verschieben (außer CanMove="false" im XML, z.B. der Login); sie
+  bleiben im Fenster. "Konto anlegen" und "Server" erscheinen unter dem Login-Kasten im Rahmen der Login-Dialoge des
+  Spiels. Der Ladebildschirm füllt das Fenster wie im Original (Bild und Balken gestreckt, auch bei neuer Fenstergröße).
+  Das Klassensymbol der Figurenauswahl ist das der Klasse (vorher eins verrutscht).
+
 In der Welt
   W / A / S / D oder Pfeiltasten laufen (relativ zur Kamera), Umschalt gedrückt = gehen,
   Leertaste springt, linke Maustaste auf den Boden = dorthin laufen, rechte Maustaste ziehen =

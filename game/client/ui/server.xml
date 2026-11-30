@@ -1,6 +1,6 @@
 ﻿<DIALOG Name="Win_Server" Width="429" Height="216" CanEscClose="true">
 	<Resource>
-		<FrameImage FileName="MsgBoxFrame.tga"/>
+		<FrameImage FileName="SM\SMwindow\dialog_smallest.tga"/>
 	</Resource>
 	<LABEL Name="Lab_Title" x="214" y="24" Align="1">
 		<Text String="Server" FontName="方正隶二简体" FontSize="14" Shadow="255" Color="243,241,213,255"/>

@@ -183,7 +183,7 @@ func show_list() -> void:
 			var c = chars[i]
 			dlg_list.set_text("Txt_Name%d" % n, c["name"])
 			dlg_list.set_text("Txt_Desc%d" % n, "%s (%s) Lv%d" % [class_name_of(c["class"]), race_names.get(int(c["race"]), "?"), c["level"]])
-			dlg_list.set_frame("Img_Prof%d" % n, int(c["class"]))
+			dlg_list.set_frame("Img_Prof%d" % n, int(c["class"]) - 1) # Bild n = Klasse n + 1 (FixFrame(Profession - 1), B8)
 	dlg_list.enable_item("Btn_Create", chars.size() < max_chars)
 	dlg_list.enable_item("Btn_Delete", selected >= 0)
 	dlg_enter.enable_item("Btn_EnterWorld", selected >= 0)

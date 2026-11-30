@@ -13,6 +13,10 @@ extends Control
 #   Eingabefeldern -> "IDOK" (beides verteilt aui_manager.gd an den obersten Dialog)
 # Tab / Umschalt+Tab springt zwischen den sichtbaren Eingabefeldern in Dialog-Reihenfolge
 # (TabStop); beim Zeigen bekommt ein Feld mit "DEFAULT_" im Namen den Fokus.
+# Verschieben wie AUIDialog (m_bCanMove, Vorgabe an; CanMove="false" im XML schaltet es ab): linke Maustaste auf den Dialog
+# selbst (nicht auf ein Steuerelement) und ziehen; ohne CanOutOfWindow bleibt er ganz im Fenster. below: Dialog oder
+# Steuerelement eines Dialogs, unter dem aui_manager.gd diesen beim Zeigen anordnet (z.B. "Konto anlegen" unter dem
+# Login-Kasten). fill_screen: füllt die ganze Oberfläche wie CDlgLoading::OnShowDialog (fit).
 # ====================================================
 
 signal command(cmd: String)
@@ -23,6 +27,14 @@ var can_esc_close = false
 var background = false # BackgroundDialog: liegt unter den anderen
 var message_box = false
 var layout_pos = Vector2i(-1, -1) # aus der .dcf: -1 mittig, < -1 rechts / unten bündig
+var can_move = true # CanMove
+var can_out_of_window = false # CanOutOfWindow
+var below: Control = null # beim Zeigen unter diesem Dialog / Steuerelement anordnen (aui_manager.gd _place)
+var fill_screen = false # ganze Oberfläche (Ladebildschirm, B8): aui_manager.gd _place ruft fit
+var _base_size = Vector2.ZERO # Größe aus dem XML (für fit)
+var _base_rects = {} # Steuerelement -> Lage und Größe aus dem XML (für fit)
+var _drag_from = Vector2.ZERO # Maus relativ zum Dialog beim Greifen
+var _dragging = false
 var content: Control
 var builder # angelica_ui_builder.gd (Farbcodes -> BBCode), setzt aui_manager.gd
 var _items = {} # Name -> Steuerelement
@@ -36,11 +48,14 @@ func setup(p_content: Control) -> void:
 	file = str(content.get_meta("aui_file", ""))
 	can_esc_close = content.get_meta("can_esc_close", false)
 	background = content.get_meta("background_dialog", false)
+	can_move = bool(content.get_meta("can_move", true))
+	can_out_of_window = bool(content.get_meta("can_out_of_window", false))
 	size = content.size
 	mouse_filter = MOUSE_FILTER_IGNORE
 	visible = false
 	add_child(content)
 	_collect(content)
+	content.gui_input.connect(_on_frame_input)
 
 func open() -> void:
 	visible = true
@@ -52,6 +67,60 @@ func open() -> void:
 
 func close() -> void:
 	visible = false
+	_dragging = false
+
+# Auf room strecken wie CDlgLoading::OnShowDialog: der Dialog bekommt die Größe room, jedes Steuerelement Lage und Größe mal
+# room / Größe aus dem XML (Bilder strecken sich mit, Schrift nicht); Img_Center (der runde Teil in der Mitte des Balkens)
+# behält seine Größe, nur seine Mitte wandert mit - die beiden Fortschrittsbalken wachsen dafür zu ihm hin
+func fit(room: Vector2) -> void:
+	if _base_size == Vector2.ZERO:
+		_base_size = content.size
+	if _base_size.x <= 0.0 or _base_size.y <= 0.0:
+		return
+	var f = room / _base_size
+	size = room
+	content.size = room
+	for c in content.get_children():
+		if not c is Control:
+			continue
+		if not _base_rects.has(c):
+			_base_rects[c] = Rect2(c.position, c.size)
+		var r: Rect2 = _base_rects[c]
+		if String(c.name) == "Img_Center":
+			c.position = (r.position + r.size / 2.0) * f - r.size / 2.0
+		else:
+			c.position = r.position * f
+			c.size = r.size * f
+	var center = item("Img_Center")
+	var right = item("Prgs_Loading1")
+	var left = item("Prgs_loading2")
+	if center != null and right != null and left != null:
+		var grow = roundf(_base_rects[center].size.x / 2.0 * (f.x - 1.0))
+		left.size.x += grow
+		right.size.x += grow
+		right.position.x -= grow
+
+# an die Stelle p (Koordinaten der Ebene) schieben; ohne CanOutOfWindow ganz im Fenster
+func move_to(p: Vector2) -> void:
+	var room = get_parent().size if get_parent() is Control else get_viewport_rect().size
+	if not can_out_of_window:
+		p = Vector2(clampf(p.x, 0.0, maxf(0.0, room.x - size.x)), clampf(p.y, 0.0, maxf(0.0, room.y - size.y)))
+	position = p.round()
+
+# Maus auf dem Dialog selbst (die Steuerelemente nehmen ihre Klicks vorher): greifen, ziehen, loslassen
+func _on_frame_input(event: InputEvent) -> void:
+	var me = event as InputEventMouse
+	if me == null:
+		return
+	var at = (get_parent() as CanvasItem).make_canvas_position_local(me.global_position) # Maus in der Ebene (skaliert)
+	var mb = event as InputEventMouseButton
+	if mb != null and mb.button_index == MOUSE_BUTTON_LEFT:
+		_dragging = mb.pressed and can_move
+		if _dragging:
+			_drag_from = at - position
+		return
+	if event is InputEventMouseMotion and _dragging:
+		move_to(at - _drag_from)
 
 
 # ====================================================

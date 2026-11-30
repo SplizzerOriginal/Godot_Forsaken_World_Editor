@@ -63,9 +63,36 @@ func _run(game: Node) -> void:
 	_check("Esc schließt Konto anlegen", not ls.dlg_register.visible)
 	ls._on_login_command("Btn_Register")
 	await _frames(2)
+	# B8: eigener Rahmen wie die Login-Dialoge des Spiels (statt des durchsichtigen MsgBoxFrame), unter dem Login-Kasten statt
+	# darüber (Win_Login ist ein Vollbild-Dialog; Kasten = sichtbare Felder / Knöpfe, login_screen.gd _login_box), ganz im Fenster
+	var reg = ls.dlg_register
+	var layer: Control = reg.get_parent()
+	var box: Control = reg.below
+	var box_r: Rect2 = ls.aui._rect_in(layer, box) if box != null else Rect2()
+	var frame = reg.content.get_node_or_null("Frame")
+	_check("Konto anlegen: Rahmen %s, oben %.0f unter dem Login-Kasten (bis %.0f), unten %.0f im Fenster (%.0f), Mitte %.0f / Kasten %.0f" % [
+		str(frame != null), reg.position.y, box_r.end.y, reg.position.y + reg.size.y, layer.size.y, reg.position.x + reg.size.x / 2.0,
+		box_r.get_center().x], frame != null and box != null
+		and reg.position.y >= box_r.end.y - 0.5 and reg.position.y + reg.size.y <= layer.size.y + 0.5
+		and absf(reg.position.x + reg.size.x / 2.0 - box_r.get_center().x) < 2.0)
 	ls.dlg_register.set_text("Edt_Password", PASSWORD)
 	ls.dlg_register.set_text("Edt_Password2", PASSWORD + "x")
 	await _shot("2_register")
+	# verschieben wie AUIDialog: am Rahmen greifen und ziehen; nicht aus dem Fenster; Win_Login hat CanMove="false"
+	var p0 = reg.position
+	var toward = Vector2(signf(layer.size.x / 2.0 - p0.x - reg.size.x / 2.0), signf(layer.size.y / 2.0 - p0.y - reg.size.y / 2.0))
+	toward = Vector2(toward.x if toward.x != 0.0 else 1.0, toward.y if toward.y != 0.0 else -1.0) # zur Mitte (am Rand ginge es nicht)
+	await _drag(reg, Vector2(8, 8), toward * Vector2(40, 30))
+	var moved = (reg.position - p0) * toward
+	await _drag(reg, Vector2(8, 8), Vector2(-5000, -5000))
+	var corner = reg.position
+	var lp0 = ls.dlg_login.position
+	await _drag(ls.dlg_login, Vector2(5, 5), Vector2(60, 60))
+	_check("Konto anlegen verschiebbar (um %s zur Mitte), bleibt im Fenster (%s); Win_Login nicht (CanMove %s, %s)" % [str(moved.round()),
+		str(corner), str(ls.dlg_login.can_move), str(ls.dlg_login.position - lp0)], reg.can_move and moved.x > 1.0 and moved.y > 1.0
+		and corner == Vector2.ZERO and not ls.dlg_login.can_move and ls.dlg_login.position == lp0)
+	ls.aui.show_dialog(reg) # wieder an seinen Platz
+	await _frames(1)
 	ls._on_register_command("IDOK")
 	await _message_shown()
 	_check("verschiedene Passwörter gemeldet", _message() == texts["password_mismatch"])
@@ -155,6 +182,25 @@ func _message() -> String:
 func _close_message() -> void:
 	if ls.aui.has_message_box():
 		_top_message().send("IDOK")
+
+# am Punkt local (Pixel des Dialogs) greifen, um delta (Bildschirm-Pixel) ziehen, loslassen - wie die Maus über gui_input
+func _drag(d, local: Vector2, delta: Vector2) -> void:
+	var from: Vector2 = d.content.get_global_transform_with_canvas() * local
+	var press = InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = local
+	press.global_position = from
+	d.content.gui_input.emit(press)
+	var move = InputEventMouseMotion.new()
+	move.button_mask = MOUSE_BUTTON_MASK_LEFT
+	move.global_position = from + delta
+	d.content.gui_input.emit(move)
+	var release = InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.global_position = from + delta
+	d.content.gui_input.emit(release)
+	await _frames(1)
 
 func _frames(n: int) -> void:
 	for i in n:
