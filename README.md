@@ -28,6 +28,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Login music, area music and day/night ambient sounds like the original.
 - Resource monitor (on/off under "Graphics" in the settings window): VRAM, RAM, CPU and GPU load and FPS in the top-left
   corner.
+- The V-Sync checkbox in the settings window works (on by default); switch it off to go beyond the screen's refresh rate.
 
 **Fog & view distance**
 - Distance fog like the original: each area of a map (e.g. caves) has its own fog start, end and colour for day and night,
@@ -65,7 +66,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Endless map and model effects run on the shader clock instead of being updated by a script every frame (before:
   650 effects wrote their time into 2,100 materials each frame).
 - NPC and model animations update less often the farther away they are, and rarely while off screen.
-- Note: with VSync on, a 60 Hz screen shows at most 60 FPS.
+- Note: with V-Sync on, a 60 Hz screen shows at most 60 FPS (and 30 FPS as soon as a frame takes a little longer than
+  16.7 ms).
 
 **Skills & effects**
 - Damage shields; the mage's *Finsterer Schutz* costs 20 % of max mana, has a 10 s cooldown and absorbs damage.
