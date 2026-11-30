@@ -100,6 +100,8 @@ const PRECINCT = "res://addons/PWE-Manager/Data/angelica_precinct.gd"
 const Renderer = preload("renderer.gd")
 const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GFX-Codes, Neubau veralteter GFX (B10)
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
+# statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
+const Fog = preload("fog.gd")
 const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "release_pool",
 	"res://addons/PWE-Manager/GFX/gfx_model_160.gd": "release_kept_materials",
 	"res://addons/PWE-Manager/GFX/gfx_data_node.gd": "release_material_owners"}
@@ -189,6 +191,7 @@ var info: Dictionary # Antwort von char_enter
 var map_name = ""
 var map_root: Node3D
 var player: LocalPlayer
+var fog = null # fog.gd: Nebel nach dem Bereich am Ort der Figur (P5-B), null ohne Nebel-Bereiche
 var hud: Hud
 var my_id = 0 # Figuren-ID (world_ready)
 var _npc_seen_ms = 0 # letzte npc_enter-Meldung (Ticks), für _wait_npcs
@@ -527,6 +530,8 @@ func _load() -> String:
 	add_child(map_root)
 	_ensure_light()
 	_lt("Map einhängen")
+	_setup_fog()
+	_lt("Nebel")
 	_progress(0.65)
 	await get_tree().process_frame
 	_add_terrain_collision()
@@ -769,6 +774,28 @@ func _ensure_light() -> void:
 		objects.set("_light_night", null) # Tag / Nacht auf das neue Licht anwenden
 		objects.apply_time()
 	print("Welt: Map %s ohne Licht importiert, Licht (%s) ergänzt; für Licht, Spawns und NPC-Modelle die Map im Editor neu importieren (Leiste ECM-GFX-MAP)" % [map_name, light_added])
+
+# Nebel-Bereiche der Map aus den Spieldaten (.ecwld / .ecbsd, im Export umgewandelt; angelica_world.gd fog_areas)
+func _setup_fog() -> void:
+	fog = null
+	var imp = load(IMPORTER).new(str(login.settings.value("data_root")))
+	var trn2: String = imp.find_game_file("maps/%s/%s.trn2" % [map_name, map_name])
+	if trn2 == "":
+		return
+	var areas: Array = load(WORLD).new(imp).fog_areas(trn2)
+	if areas.is_empty():
+		warnings.append("Map %s ohne Nebel-Bereiche" % map_name)
+		return
+	fog = Fog.new()
+	fog.setup(areas)
+
+func _environment() -> Environment:
+	var we = map_root.get_node_or_null("Environment") if map_root != null else null
+	return we.environment if we is WorldEnvironment else null
+
+func _night() -> bool:
+	var objects = map_root.get_node_or_null("Objects") if map_root != null else null
+	return objects != null and bool(objects.get("Night"))
 
 func _default_light() -> void:
 	var sun = DirectionalLight3D.new()
@@ -1055,6 +1082,8 @@ func _add_npc(e) -> void:
 # unter dem Ziel und Minimap nachführen
 func _process(delta: float) -> void:
 	_update_ring()
+	if fog != null and player != null:
+		fog.update(_environment(), delta, player.global_position, _night())
 	if _route_thread != null and not _route_thread.is_alive():
 		var res: Array = _route_thread.wait_to_finish()
 		_route_thread = null

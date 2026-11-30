@@ -44,6 +44,8 @@ const HEADER_SIZE = 116
 const BSD_HEADER_END = 76 # "MOXB" + ESBSDFileHeader (72)
 const BLOCK_INFO_SIZE = 44
 const BOXAREA_LIGHT_END = 144 # ECBSDFILEBOXAREA bis dwDirLtCol_n
+const BOXAREA_FOG_END = 224 # bis dwUWFogCol_n (Nebel unter Wasser nachts, fog_areas)
+const BOXAREA_TIME_END = 232 # erste Felder von tmBorn / tmDie (0xFFFFFFFF = kein Zeitfenster)
 const EFFECT_SIZE = 60 # ECWDFILEEFFECT12 (mit Füllbytes)
 const ECMODEL_SIZE = 44 # ECWDFILEECMODEL
 const SOUND_SIZE = {13: 32, 14: 52} # je Version, zugleich die lesbaren Versionen
@@ -322,6 +324,32 @@ func _build_light(w: Dictionary, root: Node3D) -> bool:
 		we.owner = root
 		return true
 	return false
+
+# Nebel-Bereiche der Map (Box-Bereiche der .ecbsd, ECBSDFILEBOXAREA15-Felder wie CECScnBoxArea; Performance-Fahrplan P5-B):
+# [{id, default, priority, xform (Achsen + Mitte), ext (halbe Ausdehnung), day / night / uw / uw_night: [Start, Ende, Farbe],
+# trans_ms (Übergangszeit)}]. Die Dichte bleibt weg: das Spiel setzt linearen Nebel (A3DFOG_LINEAR), D3D nimmt sie dabei
+# nicht. Bereiche mit Zeitfenster (tmBorn / tmDie, Priorität 2: Feste) fehlen, solange es keine Serverzeit gibt.
+func fog_areas(trn2_path: String) -> Array:
+	var w = _read(trn2_path)
+	var out = []
+	if w.has("error") or w["bsd"].is_empty():
+		return out
+	var b: PackedByteArray = w["bsd"]
+	for id in w["boxes"]:
+		var o: int = w["boxes"][id]
+		if o + BOXAREA_FOG_END > b.size():
+			continue
+		if o + BOXAREA_TIME_END <= b.size() and (b.decode_u32(o + 224) != 0xFFFFFFFF or b.decode_u32(o + 228) != 0xFFFFFFFF):
+			continue # Zeitfenster gesetzt (Fest-Bereich)
+		var basis = Basis(_vec(b, o + 32), _vec(b, o + 44), _vec(b, o + 56))
+		out.append({"id": int(id), "default": b.decode_s32(o) != 0, "priority": 1,
+			"xform": Transform3D(basis, _vec(b, o + 8)), "ext": _vec(b, o + 20),
+			"day": _fog(b, o + 68), "uw": _fog(b, o + 84), "night": _fog(b, o + 100), "uw_night": _fog(b, o + 208),
+			"trans_ms": b.decode_u32(o + 156)})
+	return out
+
+static func _fog(b: PackedByteArray, p: int) -> Array:
+	return [b.decode_float(p), b.decode_float(p + 4), _rgb(b.decode_u32(p + 12))]
 
 # A3DCOLOR (ARGB) -> Farbe ohne Alpha
 static func _rgb(c: int) -> Color:
