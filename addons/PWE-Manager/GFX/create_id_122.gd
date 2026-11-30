@@ -21,20 +21,32 @@ func _element_id() -> String:
 
 func _gen_emitter_uniforms(_parent_node: Node, parsed_data: Dictionary, declared: Dictionary, uniform_assignments: Dictionary, _emitter_ctrls: Array) -> String:
 	_sample_count = 0
+	var none = "group_uniforms Emitter_MultiPlane;\nuniform int MP_Count;\ngroup_uniforms;\n\n" if KPS.universal_on(declared) else ""
+	if none != "":
+		uniform_assignments["MP_Count"] = 0
 	var ref_model = str(parsed_data.get("RefModel", "")).strip_edges()
 	var mesh = _load_ref_mesh(ref_model)
 	if mesh == null:
 		if ref_model != "":
 			preload("gfx_sources.gd").warn("MultiPlane-Referenzmodell Gfx\\Models\\" + ref_model + " nicht gefunden -> Partikel starten am Emitter")
-		return ""
+		return none
 
 	var samples = _sample_mesh(mesh, hash(ref_model))
 	var points: PackedVector3Array = samples[0]
 	if points.is_empty():
 		push_warning("MultiPlane-Referenzmodell ohne Dreiecke: " + ref_model)
-		return ""
+		return none
 
 	_sample_count = points.size()
+	if KPS.universal_on(declared):
+		# Universal-Modus (Performance-Fahrplan P1-e): Stichproben als Zusatz-Texel (je Punkt Ort, Normale)
+		for i in _sample_count:
+			var pt: Vector3 = points[i]
+			var nm: Vector3 = samples[1][i]
+			_uni_extra.append(Vector4(pt.x, pt.y, pt.z, 0.0))
+			_uni_extra.append(Vector4(nm.x, nm.y, nm.z, 0.0))
+		uniform_assignments["MP_Count"] = _sample_count
+		return "group_uniforms Emitter_MultiPlane;\nuniform int MP_Count;\ngroup_uniforms;\n\n"
 	uniform_assignments["MultiPlane_Points"] = points
 	uniform_assignments["MultiPlane_Normals"] = samples[1]
 	declared["MultiPlane_Points"] = true
@@ -80,6 +92,20 @@ func _gen_emitter_init(declared: Dictionary) -> String:
 	var c = "\t// A3DMultiPlaneEmitter::InitParticle\n"
 	c += "\t// m_qParticleDir (gebunden ohne Emitter-Richtung, da m_qParentDir dort nie gesetzt wird)\n"
 	c += "\tvec4 mp_dir = is_bind ? ParIniDir_Quat : par_dir;\n"
+	if KPS.universal_on(declared):
+		c += "\tif (MP_Count == 0) {\n"
+		c += "\t\t// Kein Referenzmodell -> Start am Emitter\n"
+		c += "\t\tp_rel = vec3(0.0);\n"
+		c += "\t\tp_rot = mp_dir;\n"
+		c += "\t\tmove_dir = gen_direction(e_idx, is_bind, ee_rot, " + u_angle + ");\n"
+		c += "\t} else {\n"
+		c += "\t\tint mp_idx = min(int(rnd(e_idx, 11.0) * float(MP_Count)), MP_Count - 1);\n"
+		c += "\t\tint mp_b = int(gd(1).w) + mp_idx * 2;\n"
+		c += "\t\tvec3 mp_pos = gd(mp_b).xyz;\n"
+		c += "\t\tvec3 mp_n = gd(mp_b + 1).xyz;\n"
+		c += _indent_lines(_mp_body(declared, u_angle))
+		c += "\t}\n"
+		return c
 	if _sample_count == 0:
 		c += "\t// Kein Referenzmodell -> Start am Emitter\n"
 		c += "\tp_rel = vec3(0.0);\n"
@@ -90,7 +116,11 @@ func _gen_emitter_init(declared: Dictionary) -> String:
 	c += "\tint mp_idx = min(int(rnd(e_idx, 11.0) * " + str(_sample_count) + ".0), " + str(_sample_count - 1) + ");\n"
 	c += "\tvec3 mp_pos = MultiPlane_Points[mp_idx];\n"
 	c += "\tvec3 mp_n = MultiPlane_Normals[mp_idx];\n"
-	c += "\t// Modellpunkt wird NICHT um die Emitterposition verschoben (kein initParticlePosDirByBindAndDragProperty)\n"
+	return c + _mp_body(declared, u_angle)
+
+# Rest von InitParticle ab mp_pos / mp_n (beide Wege)
+func _mp_body(declared: Dictionary, u_angle: String) -> String:
+	var c = "\t// Modellpunkt wird NICHT um die Emitterposition verschoben (kein initParticlePosDirByBindAndDragProperty)\n"
 	c += "\tp_rel = is_bind ? mp_pos : mp_pos - ee_world;\n"
 	c += "\tif (" + _u(declared, "UseNormal", "false") + ") {\n"
 	c += "\t\tif (" + _u(declared, "PerpToNormal", "true") + ") {\n"
@@ -109,6 +139,12 @@ func _gen_emitter_init(declared: Dictionary) -> String:
 	c += "\t\tmove_dir = gen_direction(e_idx, is_bind, ee_rot, " + u_angle + ");\n"
 	c += "\t}\n"
 	return c
+
+static func _indent_lines(code: String) -> String:
+	var out = ""
+	for line in code.split("\n"):
+		out += ("\t" + line + "\n") if line != "" else ""
+	return out
 
 
 # ====================================================

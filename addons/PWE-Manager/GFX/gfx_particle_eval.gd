@@ -36,6 +36,19 @@ var _spawns = {} # e_idx -> [t_emit, Startwerte] (_spawn)
 func _init(mat: ShaderMaterial, p_info: Dictionary) -> void:
 	_mat = mat
 	info = p_info
+	if info.has("values"):
+		# Universal-Shader (Performance-Fahrplan P1-e): die Werte unter den alten Uniform-Namen hat der Erzeuger mitgegeben
+		# (create_id_120.gd _cpu_values); was das Material unter demselben Namen hat (Zeit, Haupt-Parameter), gilt wie bisher
+		_u = (info["values"] as Dictionary).duplicate()
+		for n in _u:
+			var v = mat.get_shader_parameter(n)
+			if v != null:
+				_u[n] = v
+		_seed = int(_val("Random_Seed", 0))
+		_prepare()
+		if info.get("ctrls", []).is_empty() and info.get("orbits", []).is_empty():
+			_fixed_state = emitter_state(0.0)
+		return
 	# Standardwerte aus dem Shader-Code: RenderingServer kennt sie erst nach dem Kompilieren
 	# (headless nie)
 	var defaults = {}

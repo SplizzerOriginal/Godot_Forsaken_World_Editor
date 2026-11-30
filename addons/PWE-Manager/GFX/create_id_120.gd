@@ -38,6 +38,11 @@ const UNIFORM_RENAMES = {"3DParticle": "Particle3D"}
 const AXIS_CTRL_TYPES = ["102", "103", "104"]
 const EMITTER_CTRL_TYPES = ["100", "101", "104", "105", "106", "107", "108", "109", "110", "111"]
 const AFFECTOR_CTRL_TYPES = ["100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111"]
+const KPS = preload("gfx_keypoint_shader.gd")
+const ENTRY_TEXELS = 10 # Universal-Modus: Texel je CtrlMethod / Bahn / Affector in der Datentextur
+const UNIVERSAL_TIME_RANGE = 60000.0 # ms, Regler "Time" im Inspektor (für alle Elemente gleich)
+
+var _uni_extra: Array = [] # Universal-Modus: Zusatz-Texel des Emitters (122 Modellpunkte, 125 Kurve), Hooks füllen es
 
 var _cpu_info = {} # cpu_info() des zuletzt gebauten Shaders
 
@@ -189,7 +194,15 @@ func build_particle_node(parent_node: Node, max_group_time: float) -> MeshInstan
 		mesh_instance.mesh = _build_particle_quads(pool_size)
 
 	var uniform_assignments = {}
-	var shader = preload("gfx_parser.gd").shared_shader(preload("gfx_parser.gd").add_gfx_alpha(_build_shader_code(parent_node, parsed_data, param_types, max_group_time, pool_size, uniform_assignments)))
+	var universal = KPS.universal
+	var code = _build_shader_code(parent_node, parsed_data, param_types, max_group_time, pool_size, uniform_assignments, universal)
+	if universal and dummy != "":
+		# Die Dummy-Partikel rechnen auf der CPU mit den Werten des alten Shaders (gfx_particle_eval.gd liest sie nach den
+		# alten Uniform-Namen): den alten Weg dafür einmal mitbauen, _cpu_info kommt dann von ihm
+		var old_assignments = {}
+		var old_code = _build_shader_code(parent_node, parsed_data, param_types, max_group_time, pool_size, old_assignments, false)
+		_cpu_info["values"] = _cpu_values(old_code, old_assignments)
+	var shader = preload("gfx_parser.gd").shared_shader(preload("gfx_parser.gd").add_gfx_alpha(code))
 
 	var mat = ShaderMaterial.new()
 	mat.shader = shader
@@ -273,8 +286,9 @@ func _build_particle_quads(count: int) -> ArrayMesh:
 	return mesh
 
 
-func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types: Dictionary, max_group_time: float, pool_size: int, uniform_assignments: Dictionary) -> String:
+func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types: Dictionary, max_group_time: float, pool_size: int, uniform_assignments: Dictionary, universal: bool = false) -> String:
 	var declared = {}
+	_uni_extra = []
 
 	# ====================================================
 	# RENDER MODE, DESTBLEND, WARP & ZENABLE
@@ -351,11 +365,23 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 
 	shader_code += "group_uniforms Time_Settings;\n"
 	shader_code += "uniform bool Time_Manual = false;\n"
-	shader_code += "uniform float Time : hint_range(0.0, " + _f(max_group_time) + ") = 0.0;\n"
-	shader_code += "uniform float GlobalLoopTime = " + _f(max_group_time) + ";\n"
-	shader_code += "uniform float LocalStartTime = " + _f(start_time) + ";\n"
-	shader_code += "uniform float LocalTotalTime = " + _f(local_total_time) + ";\n"
-	shader_code += "uniform bool Is_Endless = " + ("true" if is_endless else "false") + ";\n"
+	if universal:
+		# Universal-Modus (Performance-Fahrplan P1-e): Werte im Material, nicht im Text
+		shader_code += "uniform float Time : hint_range(0.0, " + _f(UNIVERSAL_TIME_RANGE) + ") = 0.0;\n"
+		shader_code += "uniform float GlobalLoopTime;\n"
+		shader_code += "uniform float LocalStartTime;\n"
+		shader_code += "uniform float LocalTotalTime;\n"
+		shader_code += "uniform bool Is_Endless;\n"
+		uniform_assignments["GlobalLoopTime"] = max_group_time
+		uniform_assignments["LocalStartTime"] = start_time
+		uniform_assignments["LocalTotalTime"] = local_total_time
+		uniform_assignments["Is_Endless"] = is_endless
+	else:
+		shader_code += "uniform float Time : hint_range(0.0, " + _f(max_group_time) + ") = 0.0;\n"
+		shader_code += "uniform float GlobalLoopTime = " + _f(max_group_time) + ";\n"
+		shader_code += "uniform float LocalStartTime = " + _f(start_time) + ";\n"
+		shader_code += "uniform float LocalTotalTime = " + _f(local_total_time) + ";\n"
+		shader_code += "uniform bool Is_Endless = " + ("true" if is_endless else "false") + ";\n"
 	shader_code += "group_uniforms;\n\n"
 	for n in ["Time_Manual", "Time", "GlobalLoopTime", "LocalStartTime", "LocalTotalTime", "Is_Endless"]:
 		declared[n] = true
@@ -364,7 +390,20 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# HAUPT-PARAMETER (inkl. Emitter- & Partikel-Parameter)
 	# ====================================================
 	shader_code += "group_uniforms Main_Parameters;\n"
-	for key in parsed_data.keys():
+	if universal:
+		# Alle Haupt-Parameter des Typs (fester Text), TexFile immer (fehlt die Textur: weiß wie Godots Standard), ZOffset
+		# (steht in keiner PARAM_TYPES, im alten Weg als Zahl im Text)
+		shader_code += KPS.declare_main_universal(parent_node, parsed_data, param_types, declared, uniform_assignments,
+			func(_k): return false, UNIFORM_RENAMES)
+		shader_code += _declare(declared, "sampler2D", "TexFile", " : hint_default_white" + (", repeat_enable" if tile_mode else ""))
+		var tex_raw = str(parsed_data.get("TexFile", ""))
+		if tex_raw != "":
+			var tex = preload("gfx_sources.gd").texture(tex_raw)
+			if tex != null:
+				uniform_assignments["TexFile"] = tex
+		shader_code += _declare(declared, "float", "ZOffset")
+		uniform_assignments["ZOffset"] = float(parsed_data.get("ZOffset", 0.0))
+	for key in ([] if universal else parsed_data.keys()):
 		if key.begins_with("_"): continue
 
 		var godot_type = param_types.get(key, TYPE_STRING)
@@ -397,7 +436,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# KEYPOINTS UND EINGEBETTETE CTRL METHODS (bewegen den Emitter)
 	# ====================================================
 	var global_ctrl_idx = 0
-	if parsed_data.has("_keypoints"):
+	if parsed_data.has("_keypoints") and not universal:
 		var kp_array = parsed_data["_keypoints"]
 		for k in range(kp_array.size()):
 			shader_code += "group_uniforms KeyPoint_" + str(k) + ";\n"
@@ -424,7 +463,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 					global_ctrl_idx += 1
 
 	# Übrige CtrlMethods
-	while global_ctrl_idx < ctrl_methods.size():
+	while global_ctrl_idx < ctrl_methods.size() and not universal:
 		var child = ctrl_methods[global_ctrl_idx]
 		var group_name = "_" + str(global_ctrl_idx) + "_Ctrl_Methode_" + str(child.get("CtrlType"))
 		shader_code += _declare_ctrl_uniforms(child, "CtrlMethod_" + str(global_ctrl_idx) + "_", group_name, declared, uniform_assignments)
@@ -433,7 +472,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# ====================================================
 	# PS CONST BLOCKS (nur als Parameter, wie bei ID_100)
 	# ====================================================
-	if parsed_data.has("_ps_consts"):
+	if parsed_data.has("_ps_consts") and not universal:
 		var ps_array = parsed_data["_ps_consts"]
 		for p in range(ps_array.size()):
 			shader_code += "group_uniforms PS_Const_Block_" + str(p) + ";\n"
@@ -462,7 +501,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# ====================================================
 	# AFFECTORS (wirken auf jedes einzelne Partikel)
 	# ====================================================
-	for i in range(affectors.size()):
+	for i in range(0 if universal else affectors.size()):
 		var child = affectors[i]
 		var group_name = "_" + str(i) + "_Affector_" + str(child.get("CtrlType"))
 		shader_code += _declare_ctrl_uniforms(child, "Affector_" + str(i) + "_", group_name, declared, uniform_assignments)
@@ -471,8 +510,13 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# PARTIKEL-POOL
 	# ====================================================
 	shader_code += "group_uniforms Particle_Pool;\n"
-	shader_code += "uniform int Pool_Size = " + str(pool_size) + ";\n"
-	shader_code += "uniform int Random_Seed = " + str(hash(str(parent_node.name)) & 0xFFFF) + ";\n"
+	if universal:
+		shader_code += "uniform int Pool_Size;\nuniform int Random_Seed;\n"
+		uniform_assignments["Pool_Size"] = pool_size
+		uniform_assignments["Random_Seed"] = hash(str(parent_node.name)) & 0xFFFF
+	else:
+		shader_code += "uniform int Pool_Size = " + str(pool_size) + ";\n"
+		shader_code += "uniform int Random_Seed = " + str(hash(str(parent_node.name)) & 0xFFFF) + ";\n"
 	declared["Pool_Size"] = true
 	declared["Random_Seed"] = true
 
@@ -482,9 +526,15 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 		var v = parent_node.get("ParIniDir")
 		if typeof(v) == TYPE_VECTOR3:
 			par_ini_q = Quaternion.from_euler(v)
-	shader_code += "uniform vec4 ParIniDir_Quat = vec4(" + _f(par_ini_q.x) + ", " + _f(par_ini_q.y) + ", " + _f(par_ini_q.z) + ", " + _f(par_ini_q.w) + ");\n"
+	if universal:
+		shader_code += "uniform vec4 ParIniDir_Quat;\nuniform bool Emitter_Enabled;\n"
+		# wie der alte Text: vier Nachkommastellen-Werte mit 6 Stellen
+		uniform_assignments["ParIniDir_Quat"] = Vector4(float(_f(par_ini_q.x)), float(_f(par_ini_q.y)), float(_f(par_ini_q.z)), float(_f(par_ini_q.w)))
+		uniform_assignments["Emitter_Enabled"] = _emitter_can_emit(parsed_data, emitter_ctrls)
+	else:
+		shader_code += "uniform vec4 ParIniDir_Quat = vec4(" + _f(par_ini_q.x) + ", " + _f(par_ini_q.y) + ", " + _f(par_ini_q.z) + ", " + _f(par_ini_q.w) + ");\n"
+		shader_code += "uniform bool Emitter_Enabled = " + ("true" if _emitter_can_emit(parsed_data, emitter_ctrls) else "false") + ";\n"
 	declared["ParIniDir_Quat"] = true
-	shader_code += "uniform bool Emitter_Enabled = " + ("true" if _emitter_can_emit(parsed_data, emitter_ctrls) else "false") + ";\n"
 	declared["Emitter_Enabled"] = true
 	shader_code += "group_uniforms;\n\n"
 	# Lage-Geschichte der GFX in der Welt (B10, gfx_world_trail.gd): ungebundene Partikel bleiben dort, wo die GFX bei ihrer
@@ -524,10 +574,15 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# TYPE 110 POSITIONS-ARRAYS (CtrlMethods & Affectors)
 	# ====================================================
 	var path_counts = {}
-	for i in range(ctrl_methods.size()):
-		shader_code += _declare_path_array(ctrl_methods[i], "CtrlMethod_" + str(i) + "_", declared, uniform_assignments, path_counts)
-	for i in range(affectors.size()):
-		shader_code += _declare_path_array(affectors[i], "Affector_" + str(i) + "_", declared, uniform_assignments, path_counts)
+	if universal:
+		shader_code += "// --- Datentextur des Elements (Emitter-CtrlMethods, Bahnen, Affectors, Pfade; _pack_particle_data) ---\n"
+		shader_code += "uniform sampler2D GFX_Data : filter_nearest;\n"
+		shader_code += "vec4 gd(int i) {\n\treturn texelFetch(GFX_Data, ivec2(i % " + str(KPS.DATA_W) + ", i / " + str(KPS.DATA_W) + "), 0);\n}\n"
+	else:
+		for i in range(ctrl_methods.size()):
+			shader_code += _declare_path_array(ctrl_methods[i], "CtrlMethod_" + str(i) + "_", declared, uniform_assignments, path_counts)
+		for i in range(affectors.size()):
+			shader_code += _declare_path_array(affectors[i], "Affector_" + str(i) + "_", declared, uniform_assignments, path_counts)
 
 	# ====================================================
 	# HILFSFUNKTIONEN
@@ -567,7 +622,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	shader_code += "\treturn is_bind ? d : quat_rot(parent_rot, d);\n"
 	shader_code += "}\n\n"
 
-	var has_noise = false
+	var has_noise = universal # Universal-Modus: immer (der Text darf nicht von den CtrlMethods abhängen)
 	for child in ctrl_methods + affectors:
 		var ct = str(child.get("CtrlType"))
 		if ct == "107" or ct == "109":
@@ -587,7 +642,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 		shader_code += "\t\tv += a * noise1D(x); x *= 2.0; a *= persistence;\n\t}\n"
 		shader_code += "\treturn v;\n}\n\n"
 
-	var has_hsv = parsed_data.has("IsUseHSVInterp")
+	var has_hsv = parsed_data.has("IsUseHSVInterp") or universal # Universal: IsUseHSVInterp fehlt -> false
 	if has_hsv:
 		shader_code += "// --- HSV (A3DParticleEmitter::GenColor mit IsUseHSVInterp) ---\n"
 		shader_code += "vec3 rgb2hsv(vec3 c) {\n"
@@ -608,7 +663,10 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# ====================================================
 	# EMITTER-ZUSTAND (KeyPoint 0 + CtrlMethods) ZU EINER BELIEBIGEN ZEIT
 	# ====================================================
-	shader_code += _gen_emitter_state(parsed_data, ctrl_methods, ctrl_to_kp_basetime, ctrl_to_kp_duration, declared, path_counts)
+	if universal:
+		shader_code += _gen_universal_particle_glsl()
+	else:
+		shader_code += _gen_emitter_state(parsed_data, ctrl_methods, ctrl_to_kp_basetime, ctrl_to_kp_duration, declared, path_counts)
 
 	# ====================================================
 	# PARTIKEL-AUSWERTUNG (Emitter + Bewegung + Affectors)
@@ -706,7 +764,9 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	shader_code += "\t\t\t\t\t\tvec2 off = vec2((corner.x + w_co) * fw, (corner.y - h_co) * fh);\n"
 	shader_code += "\t\t\t\t\t\tfloat cs = cos(p_rad); float sn = sin(p_rad);\n"
 	shader_code += "\t\t\t\t\t\tview_pos = c_view + vec3(off.x * cs - off.y * sn, off.x * sn + off.y * cs, 0.0);\n"
-	if parsed_data.has("ZOffset"):
+	if universal:
+		shader_code += "\t\t\t\t\t\tview_pos.z += ZOffset;\n"
+	elif parsed_data.has("ZOffset"):
 		shader_code += "\t\t\t\t\t\tview_pos.z += " + _f(float(parsed_data["ZOffset"])) + ";\n"
 	shader_code += "\t\t\t\t\t} else if (" + u_facing + ") {\n"
 	shader_code += "\t\t\t\t\t\t// --- 3D FACING (Fill_Vert_3D): entlang der Flugrichtung, zur Kamera gedreht ---\n"
@@ -803,6 +863,10 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	shader_code += "}\n"
 
 	_cpu_info = cpu_info(parsed_data, ctrl_methods, affectors, ctrl_to_kp_basetime, ctrl_to_kp_duration, declared, has_hsv)
+	if universal:
+		uniform_assignments["GFX_Data"] = _pack_particle_data(parent_node, parsed_data, param_types, ctrl_methods, affectors,
+			ctrl_to_kp_basetime, ctrl_to_kp_duration)
+		KPS.finish_universal(parsed_data, declared, uniform_assignments)
 	return shader_code
 
 
@@ -1050,9 +1114,11 @@ func _gen_eval_particle(affectors: Array, declared: Dictionary, path_counts: Dic
 	c += "\tlin += move_dir * (" + u_speed + " * age + 0.5 * " + u_par_acc + " * age * age);\n"
 	c += "\tlin += " + u_acc_dir + " * (0.5 * " + u_acc + " * age * age);\n\n"
 
+	if KPS.universal_on(declared):
+		c += _gen_universal_affectors()
 	# Achs-Offset: m_vParAxisOff = Zentrum des LETZTEN Affectors mit Achse
 	var last_axis_prefix = ""
-	for i in range(affectors.size()):
+	for i in range(0 if KPS.universal_on(declared) else affectors.size()):
 		var prefix = "Affector_" + str(i) + "_"
 		if str(affectors[i].get("CtrlType")) in AXIS_CTRL_TYPES and declared.has(prefix + "Pos"):
 			last_axis_prefix = prefix
@@ -1060,7 +1126,7 @@ func _gen_eval_particle(affectors: Array, declared: Dictionary, path_counts: Dic
 		c += "\t// vAxisOff = matWorld * m_vParAxisOff - m_vParAxisOff (nur ungebunden)\n"
 		c += "\tvec3 axis_off = is_bind ? vec3(0.0) : quat_rot(ee_rot, " + last_axis_prefix + "Pos) - " + last_axis_prefix + "Pos;\n\n"
 
-	for i in range(affectors.size()):
+	for i in range(0 if KPS.universal_on(declared) else affectors.size()):
 		var child = affectors[i]
 		var ct = str(child.get("CtrlType"))
 		var prefix = "Affector_" + str(i) + "_"
@@ -1203,6 +1269,390 @@ func _gen_stage_interp(prefix: String, base: String, glsl_type: String, t_ms_exp
 
 
 # ====================================================
+# UNIVERSAL-MODUS (Performance-Fahrplan P1-e): Datentextur + Schleifen
+# ====================================================
+# Aufbau der Datentextur (gd(i), 64 Texel je Zeile):
+#   0  (Emitter-CtrlMethods, Bahnen 102 / 103, Affectors, Version)
+#   1  (erster Texel der Emitter-CtrlMethods, der Bahnen, der Affectors, der Zusatz-Texel des Emitters)
+#   2  (KeyPoint-0-Position bzw. 0, KeyPoint-0-Scale)   3 KeyPoint-0-Richtung   4 (Rad_2D, Alpha, Achs-Affector?, 0)
+#   5  (Zentrum des letzten Affectors mit Achse)
+#   je Eintrag ENTRY_TEXELS: (Typ, StartTime, EndTime, KeyPoint-Basis), (KeyPoint-Dauer, Vel, Acc, blockiert),
+#      A, B, 6 Stufenwerte - wie _gen_emitter_state / _gen_eval_particle des alten Wegs:
+#      A: Dir (100) / Pos (102 - 104) / ColorDelta.argb (105) / ScaleChage (106) / BaseColor (107) / TimeSpan 1 - 4 (108, 111)
+#      B: Axis (102, 103) / (Amplitude, WaveLen, Persistence, OctaveNum) (107, 109) / (TimeSpan 5, Stufen, Count, AlphaOnly)
+#         (108, 111) / (erster Pfad-Texel, Punkte) (110); Typ 0 = wirkt nicht
+#   Pfade (Type_110_Pos_Array, je Punkt ein Texel), dann die Zusatz-Texel des Emitters (_uni_extra)
+func _pack_particle_data(parent_node: Node, parsed_data: Dictionary, param_types: Dictionary, ctrl_methods: Array, affectors: Array,
+		ctrl_to_kp_basetime: Dictionary, ctrl_to_kp_duration: Dictionary) -> ImageTexture:
+	var kp0 = parsed_data["_keypoints"][0] if parsed_data.has("_keypoints") and parsed_data["_keypoints"].size() > 0 else {}
+	var kp_val = func(key: String, fallback):
+		if kp0.has(key) and _godot_type_to_glsl(param_types.get(key, TYPE_STRING)) != "":
+			return _texel_value(parent_node.get("KeyPoint 0/" + key))
+		return fallback
+	var bases_with_path = []
+	for i in range(ctrl_methods.size()):
+		if str(ctrl_methods[i].get("CtrlType")) == "110":
+			bases_with_path.append(ctrl_to_kp_basetime.get(i, 0.0))
+	var emit = []
+	var orbits = []
+	for i in range(ctrl_methods.size()):
+		var child = ctrl_methods[i]
+		var ct = str(child.get("CtrlType"))
+		var params = _get_node_params(child)
+		if not _has_param(params, "StartTime"):
+			continue
+		var base = ctrl_to_kp_basetime.get(i, 0.0)
+		if ct in EMITTER_CTRL_TYPES:
+			emit.append([child, ct, params, base, ctrl_to_kp_duration.get(i, -1.0), base in bases_with_path])
+		elif ct in ["102", "103"]:
+			orbits.append([child, ct, params, base, ctrl_to_kp_duration.get(i, -1.0), false])
+	var affs = []
+	var axis = null
+	for i in range(affectors.size()):
+		var child = affectors[i]
+		var ct = str(child.get("CtrlType"))
+		var params = _get_node_params(child)
+		if ct in AXIS_CTRL_TYPES and _has_param(params, "Pos"):
+			axis = _texel_value(child.get("Pos"))
+		if ct in AFFECTOR_CTRL_TYPES and _has_param(params, "StartTime"):
+			affs.append([child, ct, params, 0.0, -1.0, false])
+
+	var emit_base = 6
+	var orbit_base = emit_base + emit.size() * ENTRY_TEXELS
+	var aff_base = orbit_base + orbits.size() * ENTRY_TEXELS
+	var path_base = aff_base + affs.size() * ENTRY_TEXELS
+	var texels: Array = []
+	texels.resize(path_base)
+	texels.fill(Vector4.ZERO)
+	var paths: Array = []
+	var origin = kp_val.call("Position", Vector4.ZERO)
+	var rot = kp_val.call("Direction", Vector4(0, 0, 0, 1))
+	var col = kp_val.call("Color", null)
+	texels[2] = Vector4(origin.x, origin.y, origin.z, kp_val.call("Scale", Vector4(1, 0, 0, 0)).x)
+	texels[3] = rot
+	texels[4] = Vector4(kp_val.call("Rad_2D", Vector4.ZERO).x, col.w if col != null else 1.0, 1.0 if axis != null else 0.0, 0.0)
+	texels[5] = axis if axis != null else Vector4.ZERO
+	for list in [[emit, emit_base, false], [orbits, orbit_base, false], [affs, aff_base, true]]:
+		for k in list[0].size():
+			_pack_entry(list[0][k], texels, list[1] + k * ENTRY_TEXELS, paths, path_base, list[2])
+	texels.append_array(paths)
+	texels[0] = Vector4(emit.size(), orbits.size(), affs.size(), KPS.DATA_VERSION)
+	texels[1] = Vector4(emit_base, orbit_base, aff_base, texels.size())
+	texels.append_array(_uni_extra)
+	return KPS.texture_from_texels(texels)
+
+func _has_param(params: Dictionary, n: String) -> bool:
+	return params.has(n) and _godot_type_to_glsl(params[n]) != ""
+
+# Wert, wie ihn der Shader als Uniform sähe (Farbe -> vec4, Text -> Zahl, fehlt -> 0)
+static func _texel_value(v) -> Vector4:
+	if v == null:
+		return Vector4.ZERO
+	if v is Color:
+		return Vector4(v.r, v.g, v.b, v.a)
+	if v is Vector4:
+		return v
+	if v is Vector3:
+		return Vector4(v.x, v.y, v.z, 0.0)
+	if v is Quaternion:
+		return Vector4(v.x, v.y, v.z, v.w)
+	if v is bool:
+		return Vector4(1.0 if v else 0.0, 0, 0, 0)
+	if typeof(v) == TYPE_STRING:
+		var t = str(v).to_lower()
+		if t == "true" or t == "false":
+			return Vector4(1.0 if t == "true" else 0.0, 0, 0, 0)
+		return Vector4(float(t) if t.is_valid_float() else 0.0, 0, 0, 0)
+	return Vector4(float(v), 0, 0, 0)
+
+# Ein Eintrag [Knoten, Typ, Parameter, KeyPoint-Basis, KeyPoint-Dauer, blockiert] (Aufbau oben)
+func _pack_entry(e: Array, texels: Array, cb: int, paths: Array, path_base: int, is_affector: bool) -> void:
+	var child: Node = e[0]
+	var ct: String = e[1]
+	var params: Dictionary = e[2]
+	var g = func(n: String) -> Vector4: return _texel_value(child.get(n)) if _has_param(params, n) else Vector4.ZERO
+	var a = Vector4.ZERO
+	var b = Vector4.ZERO
+	match ct:
+		"100":
+			a = g.call("Dir")
+		"102", "103":
+			a = g.call("Pos")
+			b = g.call("Axis")
+		"104":
+			a = g.call("Pos")
+		"105":
+			var cd = g.call("ColorDelta")
+			a = Vector4(cd.w, cd.x, cd.y, cd.z) # .argb (gfx_ctrl_105 legt R, G, B, A als G, B, A, R ab)
+		"106":
+			var key = "ScaleChage" if _has_param(params, "ScaleChage") else "ScaleChange"
+			if not _has_param(params, key):
+				return # Typ 0
+			a = g.call(key)
+		"107", "109":
+			b = Vector4(g.call("Amplitude").x, g.call("WaveLen").x, g.call("Persistence").x, g.call("OctaveNum").x)
+			if ct == "107":
+				a = g.call("BaseColor")
+		"108", "111":
+			var base = "Color" if ct == "108" else "Scale"
+			var vals = []
+			for k in range(1, 7):
+				var n = base if k == 1 else base + "_" + str(k)
+				if not _has_param(params, n):
+					break
+				vals.append(n)
+			if vals.is_empty():
+				return # Typ 0
+			var times = []
+			for k in range(1, vals.size()):
+				var n = "TimeSpan" if k == 1 else "TimeSpan_" + str(k)
+				if not _has_param(params, n):
+					break
+				times.append(n)
+			var tv = []
+			for k in range(5):
+				tv.append(g.call(times[k]).x if k < times.size() else 0.0)
+			a = Vector4(tv[0], tv[1], tv[2], tv[3])
+			var alpha_only = g.call("AlphaOnly").x if is_affector and ct == "108" else 0.0
+			b = Vector4(tv[4], mini(vals.size() - 1, times.size()), g.call("Count").x, alpha_only)
+			for k in range(6):
+				texels[cb + 4 + k] = g.call(vals[k]) if k < vals.size() else Vector4.ZERO
+		"110":
+			var count = int(child.get("Count")) if child.get("Count") != null else 0
+			if count > 0:
+				var pos_data = child.get("Pos_Array")
+				var arr = []
+				if typeof(pos_data) == TYPE_ARRAY or typeof(pos_data) == TYPE_PACKED_VECTOR3_ARRAY:
+					for p in pos_data:
+						arr.append(p if typeof(p) == TYPE_VECTOR3 else Vector3.ZERO)
+				b = Vector4(path_base + paths.size(), count, 0, 0)
+				for j in count:
+					var v: Vector3 = arr[j] if j < arr.size() else Vector3.ZERO
+					paths.append(Vector4(v.x, v.y, v.z, 0.0))
+	texels[cb] = Vector4(int(ct), g.call("StartTime").x, g.call("EndTime").x, e[3])
+	texels[cb + 1] = Vector4(e[4], g.call("Vel").x, g.call("Acc").x, 1.0 if e[5] else 0.0)
+	texels[cb + 2] = a
+	texels[cb + 3] = b
+
+# Werte der Uniforms des alten Shaders, wie gfx_particle_eval.gd sie aus Material und Text las (Dummy-Partikel)
+func _cpu_values(old_code: String, assignments: Dictionary) -> Dictionary:
+	var re = RegEx.create_from_string("uniform\\s+\\w+\\s+(\\w+)\\s*(?:\\[\\s*\\d+\\s*\\])?\\s*(?::[^=;]*)?(?:=\\s*([^;]+))?;")
+	var out = {}
+	for m in re.search_all(old_code):
+		var n = m.get_string(1)
+		var v = assignments.get(n)
+		if v is Color:
+			v = Vector4(v.r, v.g, v.b, v.a)
+		elif typeof(v) == TYPE_STRING:
+			var t = str(v).to_lower()
+			if t == "true" or t == "false": v = t == "true"
+			elif t.is_valid_int() and not "." in t: v = int(t)
+			elif t.is_valid_float(): v = float(t)
+		if v == null and m.get_string(2) != "":
+			v = preload("gfx_particle_eval.gd")._parse_glsl(m.get_string(2).strip_edges())
+		out[n] = v
+	return out
+
+# emitter_state und die Stufen-Übergänge als Schleifen über die Datentextur
+func _gen_universal_particle_glsl() -> String:
+	return """// Mehrstufige Übergänge (CtrlType 108 / 111) eines Eintrags, Zeit in ms -> Wert; ok = Count > 0
+vec4 stage_value(int cb, float t_ms, out bool ok) {
+	vec4 A = gd(cb + 2);
+	vec4 B = gd(cb + 3);
+	int stages = int(B.y);
+	int stage_cnt = int(B.z);
+	vec4 v_out = gd(cb + 4);
+	float stage_t = 0.0;
+	bool stage_done = false;
+	for (int s = 0; s < 5; s++) {
+		if (s >= stages) break;
+		if (!stage_done && stage_cnt >= s + 1) {
+			float ts = max(0.0001, s < 4 ? A[s] : B.x);
+			if (t_ms <= stage_t + ts) {
+				v_out = mix(gd(cb + 4 + s), gd(cb + 5 + s), clamp((t_ms - stage_t) / ts, 0.0, 1.0));
+				stage_done = true;
+			}
+			stage_t += ts;
+		}
+	}
+	// Hinter dem letzten Segment bleibt der letzte Zielwert stehen
+	if (!stage_done && stages > 0) {
+		if (stage_cnt >= 1 && stage_cnt <= stages) v_out = gd(cb + 4 + stage_cnt);
+		if (stage_cnt > stages) v_out = gd(cb + 4 + stages);
+	}
+	ok = stage_cnt > 0;
+	return v_out;
+}
+
+// Laufzeit einer CtrlMethod innerhalb ihres KeyPoints (wie ID_100); duration für CurveMove
+float ctrl_run(int cb, float t_elem, out float duration) {
+	vec4 c0 = gd(cb);
+	float kp_dur = gd(cb + 1).x;
+	float kp_time = max(0.0, t_elem - c0.w);
+	float start = c0.y;
+	float end = c0.z;
+	float t_run = max(0.0, kp_time - start);
+	duration = 0.0;
+	if (end >= 0.0) {
+		duration = max(0.0001, end - start);
+		t_run = min(t_run, max(0.0, end - start));
+	} else if (kp_dur != -1.0) {
+		duration = max(0.0001, kp_dur - start);
+		t_run = min(t_run, max(0.0, kp_dur - start));
+	}
+	return t_run;
+}
+
+// --- EMITTER-ZUSTAND (GetCurKeyPoint) ZUR ELEMENT-ZEIT t_elem ---
+void emitter_state(float t_elem, out vec3 e_pos, out vec4 e_rot, out float e_scale, out float e_rad, out float e_alpha) {
+	vec4 h0 = gd(0);
+	vec4 h1 = gd(1);
+	vec4 k0 = gd(2);
+	vec4 k2 = gd(4);
+	vec3 origin = k0.xyz;
+	e_pos = origin;
+	e_rot = gd(3);
+	e_scale = k0.w;
+	e_rad = k2.x;
+	// Partikel übernehmen vom KeyPoint nur das Alpha (UpdateEmitterAlpha / GetCurAlpha)
+	e_alpha = k2.y;
+	vec3 ctrl_offset = vec3(0.0);
+	for (int i = 0; i < int(h0.x); i++) {
+		int cb = int(h1.x) + i * %N%;
+		vec4 c0 = gd(cb);
+		int type = int(c0.x);
+		if (type == 0) continue;
+		vec4 c1 = gd(cb + 1);
+		vec4 A = gd(cb + 2);
+		vec4 B = gd(cb + 3);
+		float duration;
+		float t_run = ctrl_run(cb, t_elem, duration);
+		float dist = c1.y * t_run + 0.5 * c1.z * t_run * t_run;
+		bool blocked = c1.w > 0.5; // ein Type_110 im selben KeyPoint
+		if (type == 100) {
+			vec3 dir = length(A.xyz) > 0.0001 ? normalize(A.xyz) : vec3(0.0);
+			if (!blocked) ctrl_offset += dir * dist;
+		} else if (type == 101) {
+			e_rad += dist;
+		} else if (type == 104) {
+			vec3 diff = origin - A.xyz;
+			vec3 dir = length(diff) > 0.0001 ? normalize(diff) : vec3(0.0);
+			if (!blocked) ctrl_offset += dir * dist;
+		} else if (type == 105) {
+			e_alpha = clamp(e_alpha + A.a * t_run, 0.0, 1.0);
+		} else if (type == 106) {
+			e_scale = clamp(e_scale + A.x * t_run, A.y, A.z);
+		} else if (type == 107) {
+			float n = fbm1D(t_run * max(0.001, B.y), int(B.w), B.z);
+			float flicker = max(0.0, 1.0 + (n - 0.5) * B.x * 0.001 * 2.0);
+			e_alpha = clamp(A.a * flicker, 0.0, 1.0);
+		} else if (type == 108 || type == 111) {
+			bool ok;
+			vec4 v = stage_value(cb, t_run * 1000.0, ok);
+			if (ok) {
+				if (type == 108) e_alpha = clamp(v.a, 0.0, 1.0);
+				else e_scale = v.x;
+			}
+		} else if (type == 109) {
+			float n = fbm1D((t_run * 1000.0) / max(0.001, B.y), int(B.w), B.z);
+			e_scale += n * B.x;
+		} else if (type == 110) {
+			int count = int(B.y);
+			if (count > 1) {
+				int po = int(B.x);
+				float progress = duration > 0.001 ? clamp(t_run / duration, 0.0, 1.0) : 0.0;
+				float f_idx = progress * float(count - 1);
+				int i0 = int(floor(f_idx));
+				int i1 = min(i0 + 1, count - 1);
+				ctrl_offset += mix(gd(po + i0).xyz, gd(po + i1).xyz, fract(f_idx));
+			}
+		}
+	}
+	// --- 3D ORBIT & ACHSENROTATION (CtrlType 102 & 103) auf die Emitter-Position ---
+	for (int j = 0; j < int(h0.y); j++) {
+		int cb = int(h1.y) + j * %N%;
+		vec4 c0 = gd(cb);
+		vec4 c1 = gd(cb + 1);
+		vec4 A = gd(cb + 2);
+		float duration;
+		float t_run = ctrl_run(cb, t_elem, duration);
+		float angle = c1.y * t_run + 0.5 * c1.z * t_run * t_run;
+		vec4 q_orbit = quat_axis(gd(cb + 3).xyz, angle);
+		e_pos = quat_rot(q_orbit, e_pos - A.xyz) + A.xyz;
+		// RotAxis dreht zusätzlich die Ausrichtung
+		if (int(c0.x) == 102) e_rot = quat_mul(q_orbit, e_rot);
+	}
+	e_pos += ctrl_offset;
+}
+
+""".replace("%N%", str(ENTRY_TEXELS))
+
+# eval_particle: Achs-Offset und Affectors als Schleife (nach ApplyMotion)
+func _gen_universal_affectors() -> String:
+	return """	// vAxisOff = matWorld * m_vParAxisOff - m_vParAxisOff (nur ungebunden; Zentrum des letzten Affectors mit Achse)
+	vec4 ax_t = gd(5);
+	vec3 axis_off = (gd(4).z > 0.5 && !is_bind) ? quat_rot(ee_rot, ax_t.xyz) - ax_t.xyz : vec3(0.0);
+	vec4 a_h1 = gd(1);
+	for (int ai = 0; ai < int(gd(0).z); ai++) {
+		int cb = int(a_h1.z) + ai * %N%;
+		vec4 c0 = gd(cb);
+		int type = int(c0.x);
+		if (type == 0) continue;
+		if (age >= c0.y && (c0.z < 0.0 || c0.y <= c0.z)) {
+			vec4 c1 = gd(cb + 1);
+			vec4 A = gd(cb + 2);
+			vec4 B = gd(cb + 3);
+			float a0 = c0.y;
+			float a1 = c0.z < 0.0 ? age : min(age, c0.z);
+			// CalcDist: v(t) = Vel + Acc * Alter
+			float dist = c1.y * (a1 - a0) + 0.5 * c1.z * (a1 * a1 - a0 * a0);
+			if (type == 100) {
+				lin += A.xyz * dist;
+			} else if (type == 101) {
+				p_rad += dist;
+			} else if (type == 102 || type == 103) {
+				vec3 ctr = A.xyz + axis_off;
+				vec4 q_axis = quat_axis(B.xyz, dist);
+				p_rel = quat_rot(q_axis, p_rel - ctr) + ctr;
+				if (type == 102) p_rot = quat_mul(q_axis, p_rot);
+			} else if (type == 104) {
+				if (c1.y != 0.0) {
+					vec3 ctr = A.xyz + axis_off;
+					vec3 r = p_rel - ctr;
+					float r_len = length(r);
+					if (r_len > 0.000001) p_rel = ctr + r / r_len * max(0.0, r_len + dist);
+				}
+			} else if (type == 105) {
+				p_col = clamp(p_col + A * (a1 - a0), 0.0, 1.0);
+			} else if (type == 106) {
+				p_size = clamp(p_size + A.x * (a1 - a0), A.y, A.z);
+			} else if (type == 107) {
+				float n = fbm1D(a1 * 1000.0 / max(1.0, B.y), int(B.w), B.z);
+				p_col = vec4(A.rgb, clamp(A.a + (n * 2.0 - 1.0) * B.x / 255.0, 0.0, 1.0));
+			} else if (type == 108 || type == 111) {
+				bool ok;
+				vec4 v = stage_value(cb, a1 * 1000.0, ok);
+				if (ok) {
+					if (type == 111) p_size = v.x;
+					else if (B.w > 0.5) p_col.a = v.a;
+					else p_col = v;
+				}
+			} else if (type == 109) {
+				p_noise = fbm1D(a1 * 1000.0 / max(0.001, B.y), int(B.w), B.z) * B.x;
+			} else if (type == 110) {
+				int count = int(B.y);
+				if (count > 0) {
+					// Affector-CurveMove: m_fTimeSpan bleibt 0 (kein Update()) -> Ratio 1 = letzter Punkt
+					p_rel = gd(int(B.x) + count - 1).xyz - (is_bind ? vec3(0.0) : ee_world);
+					lin = vec3(0.0);
+				}
+			}
+		}
+	}
+""".replace("%N%", str(ENTRY_TEXELS))
+
+
+# ====================================================
 # EMITTER-HOOKS (Standard = A3DPointEmitter, überschrieben von create_id_121 … 125)
 # ====================================================
 func _element_id() -> String:
@@ -1342,6 +1792,8 @@ func _declare(declared: Dictionary, glsl_type: String, uniform_name: String, hin
 
 # Uniform-Name falls deklariert, sonst ein GLSL-Ersatzwert
 func _u(declared: Dictionary, uniform_name: String, fallback: String) -> String:
+	if declared.has(KPS.UNIVERSAL_KEY) and declared.has(uniform_name):
+		declared[KPS.UNIVERSAL_KEY][uniform_name] = fallback # Universal-Modus: Wert, falls die Datei den Parameter nicht hat
 	return uniform_name if declared.has(uniform_name) else fallback
 
 func _f(value: float) -> String:

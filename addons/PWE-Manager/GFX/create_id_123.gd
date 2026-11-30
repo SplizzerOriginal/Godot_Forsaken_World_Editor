@@ -12,7 +12,7 @@ extends "create_id_120.gd"
 func _element_id() -> String:
 	return "123"
 
-func _gen_emitter_uniforms(_parent_node: Node, parsed_data: Dictionary, declared: Dictionary, _uniform_assignments: Dictionary, _emitter_ctrls: Array) -> String:
+func _gen_emitter_uniforms(_parent_node: Node, parsed_data: Dictionary, declared: Dictionary, uniform_assignments: Dictionary, _emitter_ctrls: Array) -> String:
 	# GenAverage-Zyklus: Nordpol, (BetaSeg - 1) Ringe, Südpol
 	var ring_count = _avg_ring_count(int(parsed_data.get("AlphaSeg", 10)))
 	var beta_seg = maxi(int(parsed_data.get("BetaSeg", 10)), 1)
@@ -20,6 +20,12 @@ func _gen_emitter_uniforms(_parent_node: Node, parsed_data: Dictionary, declared
 	declared["Avg_Ring_Count"] = true
 	declared["Avg_Cycle"] = true
 	var c = "group_uniforms Emitter_Average;\n"
+	if KPS.universal_on(declared):
+		# Universal-Modus (Performance-Fahrplan P1-e): Werte im Material
+		c += "uniform int Avg_Ring_Count;\nuniform int Avg_Cycle;\n"
+		uniform_assignments["Avg_Ring_Count"] = ring_count
+		uniform_assignments["Avg_Cycle"] = cycle
+		return c + "group_uniforms;\n\n"
 	c += "uniform int Avg_Ring_Count = " + str(ring_count) + ";\n"
 	c += "uniform int Avg_Cycle = " + str(cycle) + ";\n"
 	c += "group_uniforms;\n\n"
