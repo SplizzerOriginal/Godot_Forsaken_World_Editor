@@ -18,6 +18,8 @@ extends SceneTree
 # Effekte (2093: 88 ohne Ende, 1166 3 s) melden skill_switch an (einmal), beim Ablauf des letzten aus, switch_off.
 # Z2: Gebet (1113) bannt Betäuben, gibt Mana und 4,2 s Immunität (GFX light 16); Segen der Menschen (1237) Leben + alle
 # Meisterschaften, Segen der Steinmenschen (1241) absorbiert Schaden, Segen der Werwölfe (2880) Tempo und Krit.
+# B24: Schilde - Finsterer Schutz (109, magicShield) fängt 50 % auf, höchstens den Vorrat (20 % des max. Manas, Werte und Kosten /
+# Abkühlung von 159 laut Client-Text), leer -> weg (Meldung buffs); Seelenschild (1303, hpShield 75 %); Brennen unter dem Schild.
 # Ende: "STATUSEFFEKTE-TEST OK" (Exit 0) oder "STATUSEFFEKTE-TEST FEHLER" (Exit 1).
 # ====================================================
 
@@ -26,6 +28,7 @@ const Combat = preload("../server/combat.gd")
 const Quests = preload("../server/quests.gd")
 const Stats = preload("../server/stats.gd")
 const Proto = preload("../common/protocol.gd")
+const Expr = preload("../server/skill_expr.gd")
 
 class FakeNet:
 	var pushed: Array = []
@@ -93,7 +96,55 @@ func _initialize() -> void:
 	_passive_switch()
 	_race_skills()
 	_base_values()
+	_shields(mage)
 	_end()
+
+# B24: Schilde fangen Schaden auf - Finsterer Schutz (109, magicShield 50 %, Vorrat 20 % des max. Manas laut Client-Text),
+# Seelenschild (1303, hpShield 75 %); leer -> Effekt weg; Schaden über Zeit (Brennen) wird ebenso kleiner (hit absorb)
+func _shields(mage: Dictionary) -> void:
+	var skills = JSON.parse_string(FileAccess.get_file_as_string("res://addons/PWE-Manager/Server/skill_templates.json"))
+	var sk = {}
+	for e in skills.get("skills", []) if skills != null else []:
+		if int(e["id"]) == 159:
+			sk = e
+	var data109 = []
+	for st in sk.get("states", []):
+		if int(st["id"]) == 109:
+			data109 = st["data"]
+	var pool = Expr.value(str(data109[0]) if not data109.is_empty() else "0", {"t4": 1000, "t3": 0})
+	var pool_t = Expr.value(str(data109[0]) if not data109.is_empty() else "0", {"t4": 1000, "t3": 1})
+	var cost = Expr.value(str(sk.get("mp", "0")), {"player.maxmp": 1234})
+	_check("Finsterer Schutz (159) laut Client-Text: Kosten %s -> %s bei 1234 Mana, Abkühlung %s ms, Vorrat %s (1000 Mana), mit Schutzenergie 1: %s" % [
+		str(sk.get("mp")), str(cost), str(sk.get("cool")), str(pool), str(pool_t)],
+		int(cost) == 246 and str(sk.get("cool")) == "10000" and is_equal_approx(float(pool), 200.0) and is_equal_approx(float(pool_t), 260.0))
+	var p = {"id": 41, "name": "Schild", "map": "s9", "pos": Vector3.ZERO, "hp": 1000, "max_hp": 1000, "mp": 1000, "max_mp": 1000, "level": 20}
+	world.players[41] = p
+	var n0 = net.pushed.size()
+	buffs.apply(p, "s9", 109, [200.0, 0.0, 0.0], 20000, 100, p)
+	var light = buffs.list_of(p).filter(func(x): return int(x[0]) == 109).map(func(x): return int(x[4]))
+	var a1 = buffs.shield(p, 100)
+	var a2 = buffs.shield(p, 101)
+	var a3 = buffs.shield(p, 1000)
+	var gone = not buffs.list_of(p).any(func(x): return int(x[0]) == 109)
+	var told = _pushes("buffs", n0).filter(func(m): return int(m["id"]) == 41)
+	_check("Finsterer Schutz (109): GFX %s, 100 -> %d aufgefangen, 101 -> %d, 1000 -> %d (Rest des Vorrats 200), dann weg %s, Meldung %s" % [
+		str(light), a1, a2, a3, str(gone), str(told[-1]["list"]) if not told.is_empty() else "-"],
+		light == [19] and a1 == 50 and a2 == 51 and a3 == 99 and gone and not told.is_empty() and told[-1]["list"].is_empty()
+		and int(p["mp"]) == 1000)
+	buffs.apply(p, "s9", 1303, [300.0], 20000, 100, p)
+	var b1 = buffs.shield(p, 100)
+	buffs.forget(p)
+	_check("Seelenschild (1303, hpShield 75 %%): 100 -> %d aufgefangen" % b1, b1 == 75)
+	var n1 = net.pushed.size()
+	buffs.apply(p, "s9", 109, [200.0, 0.0, 0.0], 20000, 100, p)
+	buffs.apply(p, "s9", 583, [30.0], 5000, 100, mage) # Brennen
+	var hp0 = int(p["hp"])
+	_advance(1000)
+	var hits = net.pushed.slice(n1).filter(func(e): return e[0] == 41 and e[1] == "hit").map(func(e): return e[2]) # an die Figur selbst
+	_check("Brennen (30) unter dem Schild: %d -> %d HP, hit %s" % [hp0, int(p["hp"]), str(hits)],
+		hits.size() == 1 and int(hits[0]["dmg"]) == 15 and int(hits[0].get("absorb", 0)) == 15 and int(p["hp"]) == hp0 - 15)
+	buffs.forget(p)
+	world.players.erase(41)
 
 func _monster(hp: int) -> Dictionary:
 	return {"id": Proto.NPC_ID_BASE + randi() % 100000, "hp": hp, "max_hp": hp, "mp": 0, "max_mp": 0, "level": 1,

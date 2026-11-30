@@ -35,6 +35,12 @@ extends RefCounted
 #     dispel / dispelOnce (Effekte, deren Klasse bag in der Maske param liegt: alle bzw. den zuletzt angelegten),
 #     clearFilter (Effekt mit der ID = Wert), gohome (Stadtportal: combat.gd return_to_town). invincible: kein
 #     Schaden, keine schädlichen Effekte.
+#   Schild (B24): hpShield (Schutzschild, z.B. Seelenschild, Treuer Wächter) und magicShield (Finsterer Schutz des Magiers)
+#     fangen param % jedes Treffers auf, zusammen höchstens den Wert (Vorrat, je Stapel); leer -> der Effekt endet.
+#     magicShield wie der Spieltext des neueren Clients: das Mana ist beim Zaubern bezahlt (20 % des max. Manas), der Vorrat
+#     ist ein Anteil des max. Manas (skill_templates.py CLIENT_TEXT_DATA) - nicht wie im Dump laufend aus dem Mana.
+#     shield(obj, Schaden) -> aufgefangen; combat.gd (Treffer) und _hurt (Schaden über Zeit) ziehen es ab.
+#     Noch nicht: Ende nach n Treffern (end 5, z.B. 流音守护) bzw. unter n % Mana (end 12).
 #   übrige (genState, clearCoolDown ... -> F10): Effekt liegt und zählt, wirkt aber noch nicht (einmal im Log)
 # Passive Fertigkeiten / Schalter (F7): apply(..., extra) markiert Effekte mit passive (Dauer-Effekt einer passiven
 #   Fertigkeit: nicht bannbar, bleibt über den Tod) bzw. switch (Schalter: an, solange einer seiner Effekte liegt;
@@ -65,6 +71,7 @@ const MODS = {"modifyPhyDamage": "dmg", "adjustPhyDamage": "dmg%", "modifyPhyDef
 # Wirkungen ohne Wirkung hier, aber bekannt (keine Meldung "noch nicht umgesetzt"): Tempo auf dem Reittier / beim Fliegen
 # (gibt es noch nicht), empty (nur das GFX light des Effekts, z.B. 1268 Vitalität)
 const KNOWN_NOOP = ["modifyMountSpeed", "enhanceFlySpeed", "empty"]
+const SHIELDS = ["hpShield", "magicShield"] # Vorrat value, Anteil param % (shield)
 const TO_PERCENT = ["crit", "crit_dmg", "anti_crit", "anti_crit_dmg"] # Bruchteil -> % wie die Kampfwerte
 const PERMILLE = ["dmg%", "def%", "hit%", "eva%", "max_hp%", "max_mp%", "hp_gen%", "mp_gen%", "heal%"] # Wert * 1000
 const PERIODIC = ["decHp2Death", "decHp", "persistHeal", "incMp", "decMp"]
@@ -301,8 +308,38 @@ func _take(obj: Dictionary, b: Dictionary, e: Dictionary) -> void:
 		_recalc(obj)
 	elif n in INSTANT:
 		_instant(obj, b, e)
+	elif n in SHIELDS:
+		e["pool"] = float(e.get("pool", 0.0)) + absf(float(e["value"])) # je Stapel dazu
 	elif not n in PERIODIC and not n in KNOWN_NOOP:
 		_note(e)
+
+# Schilde fangen vom Schaden auf (in der Reihenfolge der Effekte): je Schild param % des noch übrigen Schadens, höchstens
+# sein Vorrat; ein leerer Schild endet. -> aufgefangene Menge
+func shield(obj: Dictionary, amount: int) -> int:
+	if amount <= 0:
+		return 0
+	var left = amount
+	var empty = []
+	for b in obj.get("buffs", []):
+		if not b.get("active", false):
+			continue
+		for e in b["effects"]:
+			if not e["name"] in SHIELDS or left <= 0:
+				continue
+			var pool = float(e.get("pool", 0.0))
+			var share = clampf(float(e["param"]) / 100.0, 0.0, 1.0) if int(e["param"]) > 0 else 1.0
+			var take = mini(roundi(left * share), floori(pool))
+			if take > 0:
+				left -= take
+				e["pool"] = pool - take
+			if float(e["pool"]) < 1.0:
+				empty.append(b)
+	for b in empty:
+		if b in obj.get("buffs", []):
+			_remove(obj, b)
+	if not empty.is_empty():
+		_changed(obj)
+	return amount - left
 
 func _note(e: Dictionary) -> void:
 	var n = str(e["name"]) if str(e["name"]) != "" else "hs %d" % int(e["hs"])
@@ -537,6 +574,8 @@ func _hurt(obj: Dictionary, b: Dictionary, amount: int, can_kill: bool) -> void:
 		amount = mini(amount, hp - 1)
 	if amount < 1 or hp <= 0:
 		return
+	var absorbed = shield(obj, amount)
+	amount -= absorbed
 	obj["hp"] = maxi(0, hp - amount)
 	var now = _now() / 1000.0
 	var player = _is_player(obj)
@@ -548,8 +587,11 @@ func _hurt(obj: Dictionary, b: Dictionary, amount: int, can_kill: bool) -> void:
 			obj["target"] = int(b["src"])
 			obj["fight"] = true
 			obj["to"] = null
-	_to_viewers(obj, b["map"], "hit", {"src": b["src"], "dst": obj["id"], "dmg": amount, "miss": false, "crit": false,
-		"buff": b["id"], "hp": obj["hp"], "max_hp": obj["max_hp"]})
+	var msg = {"src": b["src"], "dst": obj["id"], "dmg": amount, "miss": false, "crit": false,
+		"buff": b["id"], "hp": obj["hp"], "max_hp": obj["max_hp"]}
+	if absorbed > 0:
+		msg["absorb"] = absorbed
+	_to_viewers(obj, b["map"], "hit", msg)
 	if player:
 		_push_stats(obj)
 	if int(obj["hp"]) <= 0 and combat != null:

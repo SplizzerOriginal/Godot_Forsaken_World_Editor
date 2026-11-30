@@ -24,6 +24,8 @@ extends SceneTree
 #   NPC-Ort (B19)     quest_where "npc" nach Edward Olgen 44826 (Werwolf-Folgequest 15850): der Server kennt ihn aus seinen
 #                     Spawn-Daten in s31 nahe (-194 | 257 | 336) - beim Werwolf in derselben Welt, bei allen anderen
 #                     world -1 (anderes Gebiet); die task_npc.data des neueren Clients hat ihn schon in s43
+#   Finsterer Schutz  (B24, Menschen- / Kindred-Magier) kostet 20 % des max. Manas, Abkühlung 10 s, Effekt 109 mit GFX 19,
+#                     sofort noch einmal -> SKILL_COOLDOWN; Brennen (40) auf sich: der Schild fängt 20 auf (hit absorb)
 #   Lernen (F8)       debug_char Stufe 10: alle Klassen-Fertigkeiten bis Stufe 10 von selbst (skill_new, skill_catalog);
 #                     Stufe 25: von selbst nur bis Stufe 20; eine Stufe bis 25 ohne Geld -> NOT_ENOUGH_MONEY, nur mit Gold
 #                     -> NOT_ENOUGH_BIND_MONEY (Rückfrage), mit gold = true gelernt (Gold - Kosten); eine zweite mit
@@ -58,6 +60,9 @@ const BLESS_STATE = {1: 1237, 2: 1238, 3: 1240, 4: 1241, 5: 1239, 6: 2880} # Eff
 const PRAYER = 1958 # Gebet (Menschen)
 const MANA_DRAIN = 1102 # 通用-直接减魔: zieht sofort Mana ab (Testbefehl debug_state)
 const STUN = 365
+const SHIELD_SKILL = {1: 159, 5: 1996} # Finsterer Schutz der Magier (Klasse 5) je Rasse (B24)
+const SHIELD_STATE = 109
+const BURN = 583 # Brennen: Schaden über Zeit (Testbefehl debug_state auf sich selbst)
 
 var u: TestUtil
 var srv: TestServer
@@ -212,7 +217,47 @@ func _bot(b: Dictionary) -> void:
 	await _passive(b)
 	await _learning(b)
 	await _race(b)
+	await _shield(b)
 	_running -= 1
+
+# Finsterer Schutz (B24, Magier): kostet 20 % des max. Manas, Abkühlung 10 s, Effekt 109 mit GFX 19; der Schild fängt
+# die Hälfte vom Brennen auf (hit mit absorb); gleich danach noch einmal -> SKILL_COOLDOWN
+func _shield(b: Dictionary) -> void:
+	var c = str(b["combo"]).split("_")
+	if int(c[1]) != 5 or not SHIELD_SKILL.has(int(c[0])):
+		return
+	var id = int(SHIELD_SKILL[int(c[0])])
+	var s: Session = b["s"]
+	var pushes: Array = s.get_meta("pushes")
+	await s.debug_skill(id, 1)
+	await create_timer(4.5).timeout # Immunität vom Gebet (_race, 4,2 s) vorbei, Mana wächst nach
+	var max_mp = 0
+	for e in pushes:
+		if e[0] == "stats" and e[1].has("max_mp"):
+			max_mp = int(e[1]["max_mp"])
+	var mp0 = _last_mp(pushes, 0)
+	var n0 = pushes.size()
+	var r = await s.skill_cast(id, 0, b["pos"])
+	await create_timer(1.0).timeout
+	var mp1 = _last_mp(pushes, n0)
+	var cool = pushes.slice(n0).filter(func(e): return e[0] == "cooldown" and int(e[1]["id"]) == id)
+	var mine = _my_buffs(b, n0)
+	var shield = (mine if mine != null else []).filter(func(x): return int(x[0]) == SHIELD_STATE)
+	var cost = int(max_mp * 0.2)
+	var r2 = await s.skill_cast(id, 0, b["pos"])
+	b["done"].append([r["code"] == Proto.Code.OK and mp0 - mp1 <= cost and mp0 - mp1 >= cost - int(max_mp * 0.03)
+		and cool.size() == 1 and int(cool[0][1]["ms"]) == 10000 and shield.size() == 1 and int(shield[0][4]) == 19
+		and r2["code"] == Proto.Code.SKILL_COOLDOWN,
+		"Finsterer Schutz %d: %s, Mana %d -> %d (20 %% von %d = %d), Abkühlung %s ms, Effekt %d %s, sofort noch einmal %s" % [
+		id, Proto.text(int(r["code"])), mp0, mp1, max_mp, cost, str(cool[0][1]["ms"]) if not cool.is_empty() else "-",
+		SHIELD_STATE, ("GFX %d" % int(shield[0][4])) if not shield.is_empty() else "fehlt", Proto.text(int(r2["code"]))]])
+	var n1 = pushes.size()
+	await s.debug_state(BURN, 0, 3000, [40])
+	await create_timer(1.6).timeout
+	var hits = pushes.slice(n1).filter(func(e): return e[0] == "hit" and int(e[1]["dst"]) == b["id"] and int(e[1].get("buff", 0)) == BURN)
+	var h: Dictionary = hits[0][1] if not hits.is_empty() else {}
+	b["done"].append([int(h.get("absorb", 0)) == 20 and int(h.get("dmg", -1)) == 20,
+		"Schild fängt die Hälfte vom Brennen (40) auf: %s" % (("Schaden %d, aufgefangen %d" % [int(h.get("dmg", -1)), int(h.get("absorb", 0))]) if not h.is_empty() else "kein Treffer")])
 
 # Letzte Effekt-Liste der eigenen Figur seit from ([[Effekt, Stapel, Rest ms, ...]]), null ohne Meldung
 func _my_buffs(b: Dictionary, from: int):

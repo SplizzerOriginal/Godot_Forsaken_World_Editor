@@ -76,12 +76,12 @@ Aufbau
                           "Bot-Test" in der Leiste SERVER
   tests/login_test.gd     Test des Logins im Spielstil (18 Prüfungen), braucht einen Server
   tests/char_test.gd      Test von Figurenauswahl und -erstellung, braucht einen Server
-  tests/world_test.gd     Test der Welt mit NPCs, HUD, Quests, Autoroute, Inventar, Kampf, Fertigkeiten, Shylias Markt, Gegenständen, Quest-Popups, Quest-Würfeln mit Ort und GFX, Fertigkeiten ohne Nachladen (186 Prüfungen), braucht einen Server und die
+  tests/world_test.gd     Test der Welt mit NPCs, HUD, Quests, Autoroute, Inventar, Kampf, Fertigkeiten, Shylias Markt, Gegenständen, Quest-Popups, Quest-Würfeln mit Ort und GFX, Fertigkeiten ohne Nachladen, Einstellungen und Musik, Gebietskarte, Teleportstein, Weltwechsel, Autoroute über Teleporter (222 Prüfungen), braucht einen Server und die
                           importierte s9 (mit dem Map-Import ab Schritt 7, sonst fehlen die Modelle)
   tests/skill_data_test.gd  Test der Fertigkeiten-Daten (9 Prüfungen: Formeln, Effekte, Startfertigkeiten
                           gegen die Spieltexte), ohne Server
-  tests/buff_test.gd      Test der Statuseffekte mit eigener Uhr (37 Prüfungen: Brennen, Regeln, Stapel, Werte, Kontrolle,
-                          Heilung, Ablauf, Tod, Rassen-Fertigkeiten), ohne Server
+  tests/buff_test.gd      Test der Statuseffekte mit eigener Uhr (41 Prüfungen: Brennen, Regeln, Stapel, Werte, Kontrolle,
+                          Heilung, Ablauf, Tod, Rassen-Fertigkeiten, Schilde), ohne Server
   tests/quest_test.gd     Test der Quest-Regeln mit den echten Quest-Daten (39 Prüfungen: Rassen-Segen, Mit-Quest,
                           Effekt-Bedingungen, Methode 11, ausgehändigte Gegenstände; Werwolf- und Kindred-Kette;
                           Seelenmünzen und EXP mit Stufenfaktor, Essenz-Geschenke, Tausch, Würfel-Quests), ohne Server
@@ -94,7 +94,7 @@ Aufbau
   tests/collision_test.gd Test der Kollision (10 Prüfungen: Gebäude-Hüllen s9 / s11, flache Bodenplatten, Fall-Test der
                           Figur auf allen begehbaren Böden über dem Gelände um die Starts der Zwerge, Menschen und Kindred,
                           Spawn-Höhen der Zwergenstadt, Stufen 0,3 / 0,6 / 1,0 m), ohne Server und ohne importierte Map
-  tests/class_test.gd     Startfertigkeiten aller 14 Rasse / Klasse-Kombinationen, Rassen-Segen und Gebet, Stadtportal, Passiv, Schalter und Lernen mit Seelen- / Goldmünzen, NPC-Ort vom Server (217 Prüfungen)
+  tests/class_test.gd     Startfertigkeiten aller 14 Rasse / Klasse-Kombinationen, Rassen-Segen und Gebet, Stadtportal, Passiv, Schalter und Lernen mit Seelen- / Goldmünzen, NPC-Ort vom Server, Finsterer Schutz der Magier (221 Prüfungen)
                           mit eigenem Server (Maps s9, s10, s11, s31)
   tests/npc_test.gd       Test der NPCs und Monster des Servers (15 Prüfungen), ohne Server:
                           Godot --headless --path Projekt -s res://game/tests/npc_test.gd

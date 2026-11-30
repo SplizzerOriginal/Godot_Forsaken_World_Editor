@@ -241,6 +241,7 @@ func _player_attack(peer: int, p: Dictionary, now: float) -> void:
 # Meldung hit (extra: z.B. skill, elapsed), Tod
 func hit_monster(peer: int, p: Dictionary, nm, o: Dictionary, r: Dictionary, now: float, extra: Dictionary = {}) -> void:
 	p["fight"] = now
+	_absorb(o, r)
 	o["hp"] = maxi(0, int(o["hp"]) - int(r["dmg"]))
 	o["last_hit"] = now
 	if int(o.get("target", 0)) == 0:
@@ -251,10 +252,21 @@ func hit_monster(peer: int, p: Dictionary, nm, o: Dictionary, r: Dictionary, now
 	for k in ["immune", "nodmg"]: # unverwundbar / Fluch ohne Schaden
 		if r.get(k, false):
 			msg[k] = true
+	if int(r.get("absorb", 0)) > 0:
+		msg["absorb"] = r["absorb"]
 	msg.merge(extra)
 	_to_viewers(p["map"], o["pos"], "hit", msg)
 	if int(o["hp"]) <= 0:
 		_monster_dies(peer, p, nm, o, now)
+
+# Schilde des Getroffenen (buffs.gd shield, B24): r["dmg"] wird kleiner, r["absorb"] = aufgefangen
+func _absorb(vic: Dictionary, r: Dictionary) -> void:
+	if buffs == null or r.get("miss", false) or r.get("immune", false) or int(r.get("dmg", 0)) <= 0:
+		return
+	var absorbed = buffs.shield(vic, int(r["dmg"]))
+	if absorbed > 0:
+		r["dmg"] = int(r["dmg"]) - absorbed
+		r["absorb"] = absorbed
 
 func _monster_dies(peer: int, p: Dictionary, nm, o: Dictionary, now: float) -> void:
 	var mp = monster_props(nm, o)
@@ -350,10 +362,13 @@ func _fight(nm, o: Dictionary, now: float) -> void:
 	var peer = _peer_of(p)
 	p["fight"] = now
 	var r = IMMUNE if Buffs.sealed(p, "invincible") else damage(Buffs.with_mods(mp, o), player_props(p))
+	_absorb(p, r)
 	p["hp"] = maxi(0, int(p["hp"]) - int(r["dmg"]))
 	var msg = {"src": o["id"], "dst": p["id"], "dmg": r["dmg"], "miss": r["miss"], "crit": r["crit"], "hp": p["hp"], "max_hp": p["max_hp"]}
 	if r.get("immune", false):
 		msg["immune"] = true
+	if int(r.get("absorb", 0)) > 0:
+		msg["absorb"] = r["absorb"]
 	_to_viewers(p["map"], p["pos"], "hit", msg)
 	if int(p["hp"]) <= 0:
 		_player_dies(peer, p)

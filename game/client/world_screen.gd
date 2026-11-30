@@ -2418,6 +2418,8 @@ func _hit_result(d: Dictionary, dst) -> void:
 	if hud == null or not is_instance_valid(dst) or d.get("bless", false):
 		return # Stärkung: nur das Treffer-GFX (die Heilung kommt als heal)
 	var text = hud.texts()["miss"] if d.get("miss", false) else (hud.texts()["immune"] if d.get("immune", false) else str(int(d.get("dmg", 0))))
+	if int(d.get("absorb", 0)) > 0 and int(d.get("dmg", 0)) <= 0 and not d.get("miss", false):
+		text = hud.texts()["absorb"] # ganz vom Schild aufgefangen (B24)
 	if d.get("nodmg", false) and not d.get("miss", false):
 		text = "" # Fluch ohne Schaden: keine Zahl
 	var color = COLOR_HURT if dst == player else (COLOR_CRIT if d.get("crit", false) else COLOR_DAMAGE)

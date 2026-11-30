@@ -31,6 +31,19 @@ CLIENT_TEXT_DATA = {
 	2498: {1238: ['0.01', '25', '25']},        # Segen der Elfen: Mana +1 %, Genauigkeit +25, alle Widerstände +25 (Dump 5 / 5)
 	2499: {1239: ['0.08', '15', '15']},        # Segen der Kindred: Leben +8 % (Dump 1 %); Feuer / Dunkel +15 wie im Dump
 	2501: {1241: ['0.03', '0.01']},            # Segen der Steinmenschen: Verteidigung +3 % (Dump 1 %), 1 % weniger Schaden
+	# Finsterer Schutz (Magier, B24): fängt 50 % des Schadens auf, zusammen höchstens 20 % des max. Manas, mit Talent
+	# 1145 "Schutzenergie" je Stufe 30 % mehr (SkillDesc[159] GetFullFunctionDesc: up = 20 * (1 + 0.3 * level1145));
+	# Dump: Verhältnis Leben / Mana 0.5 ... 1.23 (Mana bezahlt den Schaden laufend). Heilung / Krit-Abwehr der Runen wie im Dump.
+	159: {109: ['0.2*t4*(1+0.3*t3)', 'player.rune[2,1]>74?(player.rune[2,1]-60)*60:0', 'player.rune[2,1]>89?(0.15):0']},
+	1996: {109: ['0.2*t4*(1+0.3*t3)', 'player.rune[2,1]>74?(player.rune[2,1]-60)*60:0', 'player.rune[2,1]>89?(0.15):0']},
+}
+
+# Felder der Fertigkeit laut Spieltext (B24): Fertigkeit -> {Feld: Formel}
+CLIENT_TEXT_FIELDS = {
+	# Finsterer Schutz: kostet 20 % des max. Manas, Abkühlung 10 s (SkillDesc[159]: strMana.percent mp = 20,
+	# cooltime = 10; Dump: feste Mana-Formel nach Stufe, 15 s). Unter 20 % Mana scheitert das Zaubern an den Kosten.
+	159: {'mp': 'INT(0.2*player.maxmp)', 'cool': '10000'},
+	1996: {'mp': 'INT(0.2*player.maxmp)', 'cool': '10000'},
 }
 
 ESC = {ord('0'): b'\0', ord('n'): b'\n', ord('r'): b'\r', ord('t'): b'\t', ord('Z'): b'\x1a', ord('b'): b'\b'}
@@ -311,6 +324,7 @@ def skill_entry(s, roles, mobs={}):
 		'range': {'approach': approach, 'angle': text(aw.get('angle')), 'effect_dist': text(aw.get('attackdistance00')),
 			'attack_dist': attack_dist, 'kill': text(aw.get('killnum')), 'radius': radius},
 		'procs': procs, 'actions': actions, 'talents': talents, 'states': states}
+	e.update(CLIENT_TEXT_FIELDS.get(e['id'], {}))
 	mob = mob_entry(mobs.get(num(s['id'])))
 	if mob is not None:
 		e['mob'] = mob
