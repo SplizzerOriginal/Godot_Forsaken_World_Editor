@@ -63,7 +63,11 @@ func apply_time(active_time: float) -> void:
 		if dir.length() > 0.000001:
 			var up = Vector3.RIGHT if absf(dir.y) > 0.999 else Vector3.UP
 			basis = Basis.looking_at(dir, up)
-	transform = Transform3D(basis, state["pos"])
+	# Nur bei Änderung: Light3D meldet jede gesetzte Lage dem Editor als neue Konfigurations-Warnung, auch dieselbe, und
+	# der Szenen-Dock baut darauf alle Einträge neu auf (bei einer großen Map Hänger von 0,13 s, P4-B)
+	var xf = Transform3D(basis, state["pos"])
+	if not transform.is_equal_approx(xf):
+		transform = xf
 
 	var c: Color = state["color"]
 	light_color = Color(c.r, c.g, c.b)

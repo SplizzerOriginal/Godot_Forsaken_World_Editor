@@ -404,7 +404,9 @@ func _apply_face(cam: Camera3D) -> void:
 		x = Vector3.UP.cross(z).normalized()
 		y = z.cross(x)
 	var s = global_basis.get_scale()
-	global_basis = Basis(x * s.x, y * s.y, z * s.z)
+	var b = Basis(x * s.x, y * s.y, z * s.z)
+	if not global_basis.is_equal_approx(b):
+		global_basis = b # nur bei Änderung (Lichter darunter melden jede Lage dem Editor, P4-B)
 
 # DefaultAlpha * (Ausblenden nach Abstand oder Alpha)
 func actual_alpha(cam: Camera3D) -> float:

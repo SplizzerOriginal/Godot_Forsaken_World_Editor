@@ -12,9 +12,13 @@ extends Node3D
 # Animate_In_Editor aus: im Editor bleiben alle Objekte stehen (sichtbar, aber ohne Ablauf), der
 # Editor zeichnet dann nur bei Änderungen neu statt jedes Frame.
 # Kamera: im Spiel die aktive, im Editor die des 3D-Viewports.
+# Anhalten über gfx_hold.gd: im Spiel process_mode, im Editor ohne (jede process_mode-Änderung
+# ließ dort den Szenen-Dock alle Einträge neu aufbauen, der Kameraflug über s1 stand dann bis zu
+# 1,3 Sekunden, P4-B).
 # ====================================================
 
 const UPDATE_INTERVAL = 0.25 # Sekunden zwischen zwei Prüfungen
+const Hold = preload("../GFX/gfx_hold.gd")
 
 ## Nacht statt Tag
 @export var Night: bool = false:
@@ -35,12 +39,20 @@ const UPDATE_INTERVAL = 0.25 # Sekunden zwischen zwei Prüfungen
 
 var _next = 0.0
 var _light_night = null # zuletzt gesetztes Licht (Tag / Nacht)
+var _hold = Hold.new()
 
+
+func _enter_tree() -> void:
+	_hold.watch(self)
+
+func _exit_tree() -> void:
+	_hold.unwatch()
 
 func _ready() -> void:
 	apply_time()
 
 func _process(delta: float) -> void:
+	_hold.tick()
 	_next -= delta
 	if _next <= 0.0:
 		_next = UPDATE_INTERVAL
@@ -78,10 +90,7 @@ func _apply(node: Node, cam_pos) -> void:
 			on = (child as Node3D).global_position.distance_to(cam_pos) <= radius
 		if child is Node3D and child.visible != on:
 			child.visible = on
-		var run = on and (Animate_In_Editor or not Engine.is_editor_hint())
-		var mode = Node.PROCESS_MODE_INHERIT if run else Node.PROCESS_MODE_DISABLED
-		if child.process_mode != mode:
-			child.process_mode = mode
+		_hold.set_running(child, on and (Animate_In_Editor or not Engine.is_editor_hint()))
 		if child is AudioStreamPlayer3D and child.stream_paused == on:
 			child.stream_paused = not on
 

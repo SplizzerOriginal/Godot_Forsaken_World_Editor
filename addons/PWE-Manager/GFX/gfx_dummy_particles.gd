@@ -29,17 +29,33 @@ extends Node3D
 # Treiber nichts und blendet die Kopien aus - die Partikel hängen nur von der Zeit ab, danach
 # geht es ohne Versatz weiter.
 # Die Kopien hängen intern darunter und werden nicht gespeichert.
+# Node-Kopien (B30, Frost des Eispfeils 寒冰.gfx: 2 x 15 Kopien mit Modellen = 755 Knoten, ~50 ms in einem Bild bei jedem
+# Treffer) entstehen erst, wenn ihr Partikel lebt, höchstens MAX_DUP_PER_FRAME neue je Bild; endet die GFX, kommen sie in
+# einen Vorrat je Unter-GFX (_copies, unsichtbar und angehalten unter einem Knoten der Szene) und die nächste GFX nimmt sie
+# von dort statt neu zu kopieren. Im Editor ohne Vorrat.
 # ====================================================
 
 const Eval = preload("gfx_particle_eval.gd")
 const KP = preload("gfx_keypoint_eval.gd")
 const HEADER_SCRIPT = preload("gfx_data_node.gd")
+const Hold = preload("gfx_hold.gd")
 const CONTAINER_NODE_NAME = "GfxContainer_GFX"
 const SUB_GFX_NODE_NAME = "Sub_GFX"
 const STATIC_DUMMY_IDS = ["100", "101", "110"]
 const ACTIVE_TIME_LINE = "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n"
 const NO_LOOP_MS = 1000000000.0 # wie gfx_container_200.gd: die Kopie läuft einmal durch
 const VARIANT_META = &"dummy_instance_variant"
+const MAX_DUP_PER_FRAME = 4 # neue Node-Kopien je Bild (alle Treiber zusammen)
+# Editor: alle Slots beim ersten Bedarf in einem Bild (bis zu diesem Zeitbudget) statt je Partikel-Geburt. Jedes Bild mit neuen
+# Nodes in der Map lässt den Szenen-Dock alle Einträge neu aufbauen (s1: 0,13 s je Bild, 21 Bilder hintereinander, P4-B)
+const EDITOR_FILL_BUDGET_US = 50000
+const MAX_POOLED = 64 # Kopien je Unter-GFX im Vorrat
+static var _copies = {} # Vorrat: Schlüssel der Unter-GFX -> [Slot-Knoten mit Kopie]
+static var _holder: Node3D = null
+static var _dup_frame = -1
+static var _dup_count = 0
+static var copies_made = 0 # neu kopiert (Test)
+static var copies_reused = 0 # aus dem Vorrat (Test)
 
 ## Name des Dummy-Elements (DummyEle) in derselben GFX
 @export var Dummy_Element: String = "":
@@ -51,7 +67,11 @@ const VARIANT_META = &"dummy_instance_variant"
 
 var _eval = null
 var _mat: ShaderMaterial = null
-var _slots: Array = [] # Nodes: je Slot {node: Lage, gfx: Header der Kopie}
+var _slots: Array = [] # Nodes: je Slot {node: Lage, gfx: Header der Kopie} (null, bis sein Partikel lebt)
+var _template: Node = null # Vorlage der Node-Kopien
+var _hold = Hold.new() # Slots anhalten: im Spiel process_mode, im Editor ohne (gfx_hold.gd, P4-B)
+var _copy_key = "" # Schlüssel im Vorrat
+var _copy_speed = 1.0
 var _multis: Array = [] # Instanzen: je Element-Geometrie {mmi: MultiMeshInstance3D, local: Lage in der Kopie}
 var _buf = PackedFloat32Array()
 var _pool = 0
@@ -76,12 +96,12 @@ func _process(_delta: float) -> void:
 func _exit_tree() -> void:
 	_dirty = true
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_release_slots() # Kopien in den Vorrat, bevor sie mit der GFX verschwinden
+
 func _clear() -> void:
-	for s in _slots:
-		if is_instance_valid(s["node"]):
-			remove_child(s["node"])
-			s["node"].queue_free()
-	_slots.clear()
+	_release_slots()
 	for m in _multis:
 		if is_instance_valid(m["mmi"]):
 			remove_child(m["mmi"])
@@ -126,29 +146,105 @@ func _build() -> void:
 			per_node = true
 	if not per_node and not force_nodes and _build_instances(template):
 		return
+	_template = template
+	_copy_speed = speed
+	_copy_key = ("c|%s" % str(container.get("Gfx_Path"))) if _kind == "container" else ("e|%s|%d" % [_kind, str(dummy.get("parsed_data")).hash()])
 	for i in _pool:
-		var slot = Node3D.new()
-		slot.name = "Dummy_%d" % i
-		slot.visible = false
-		slot.process_mode = Node.PROCESS_MODE_DISABLED
-		add_child(slot, false, Node.INTERNAL_MODE_BACK)
-		var copy = template.duplicate()
-		var gfx: Node3D
+		_slots.append({"node": null, "gfx": null})
+
+# Node-Kopie für Slot i: aus dem Vorrat, sonst neu kopiert (höchstens MAX_DUP_PER_FRAME je Bild) -> false = erst nächstes Bild
+func _take_slot(i: int, unlimited = false) -> bool:
+	var slot: Node3D = null
+	var list: Array = _copies.get(_copy_key, [])
+	while slot == null and not list.is_empty():
+		var c = list.pop_back()
+		if is_instance_valid(c):
+			slot = c
+	if slot != null:
+		slot.get_parent().remove_child(slot)
+		copies_reused += 1
+	else:
+		var frame = Engine.get_process_frames()
+		if frame != _dup_frame:
+			_dup_frame = frame
+			_dup_count = 0
+		if _dup_count >= MAX_DUP_PER_FRAME and not unlimited:
+			return false
+		_dup_count += 1
+		copies_made += 1
+		slot = Node3D.new()
+		var copy = _template.duplicate()
+		var made: Node3D
 		if _kind == "container":
 			# Die Unter-GFX wird selbst zum Header (nicht mehr passiv unter dem Container)
-			gfx = copy
-			gfx.transform = Transform3D.IDENTITY
-			gfx.Play_Speed = speed
+			made = copy
 		else:
 			copy.visible = true
-			gfx = Node3D.new()
-			gfx.set_script(HEADER_SCRIPT)
-			gfx.parsed_data = {}
-			gfx.add_child(copy)
-		gfx.Time_Manual = true
-		gfx.Time_Ms = 0.0
-		slot.add_child(gfx)
-		_slots.append({"node": slot, "gfx": gfx})
+			made = Node3D.new()
+			made.set_script(HEADER_SCRIPT)
+			made.parsed_data = {}
+			made.add_child(copy)
+		slot.add_child(made)
+	var gfx: Node3D = slot.get_child(0)
+	slot.name = "Dummy_%d" % i
+	slot.visible = false
+	slot.process_mode = Node.PROCESS_MODE_INHERIT if Engine.is_editor_hint() else Node.PROCESS_MODE_DISABLED
+	slot.transform = Transform3D.IDENTITY
+	if _kind == "container":
+		gfx.transform = Transform3D.IDENTITY
+		gfx.Play_Speed = _copy_speed
+	gfx.Time_Manual = true
+	gfx.Time_Ms = 0.0
+	add_child(slot, false, Node.INTERNAL_MODE_BACK)
+	_hold.set_running(slot, false) # Editor: erst jetzt, Skripte schalten ihre Verarbeitung bei READY ein
+	_slots[i] = {"node": slot, "gfx": gfx}
+	return true
+
+# Editor: fehlende Slots auf einmal anlegen, solange das Zeitbudget reicht (EDITOR_FILL_BUDGET_US)
+func _fill_slots() -> void:
+	var start = Time.get_ticks_usec()
+	for i in _slots.size():
+		if _slots[i]["node"] == null:
+			_take_slot(i, true)
+			if Time.get_ticks_usec() - start > EDITOR_FILL_BUDGET_US:
+				return
+
+# Node-Kopien in den Vorrat (zur Laufzeit) bzw. weg (Editor, Vorrat voll)
+func _release_slots() -> void:
+	var pool_ok = not Engine.is_editor_hint() and _copy_key != ""
+	var holder = _pool_holder() if pool_ok else null
+	for s in _slots:
+		var slot = s["node"]
+		if not is_instance_valid(slot):
+			continue
+		if slot.get_parent() != null:
+			slot.get_parent().remove_child(slot)
+		var list: Array = _copies.get(_copy_key, [])
+		if holder != null and list.size() < MAX_POOLED:
+			slot.visible = false
+			slot.process_mode = Node.PROCESS_MODE_DISABLED
+			holder.add_child(slot)
+			list.append(slot)
+			_copies[_copy_key] = list
+		else:
+			slot.queue_free()
+	_slots.clear()
+	_hold = Hold.new() # gemerkte Schalter der alten Slots verwerfen
+
+# Knoten für den Vorrat: unsichtbar und angehalten an der Wurzel der Szene (wird mit ihr frei)
+static func _pool_holder() -> Node3D:
+	if is_instance_valid(_holder):
+		return _holder if _holder.is_inside_tree() else null # noch nicht eingehängt (call_deferred)
+	var tree = Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null:
+		return null
+	_holder = Node3D.new()
+	_holder.name = "GFX_Dummy_Vorrat"
+	_holder.visible = false
+	_holder.process_mode = Node.PROCESS_MODE_DISABLED
+	tree.root.add_child.call_deferred(_holder)
+	_copies.clear() # Kopien eines früheren Halters sind mit ihm frei
+	return null # erst ab dem nächsten Bild im Baum
 
 # Instanzen: je Geometrie der Kopie ein MultiMesh mit Pool_Size Instanzen. false = nicht möglich
 func _build_instances(template: Node) -> bool:
@@ -156,7 +252,7 @@ func _build_instances(template: Node) -> bool:
 	if not _collect_instanceable(template, template, geoms) or geoms.is_empty():
 		return false
 	for g in geoms:
-		var node: MeshInstance3D = g[0]
+		var node: GeometryInstance3D = g[0]
 		var mat: ShaderMaterial = node.material_override.duplicate()
 		mat.shader = _variant(mat.shader)
 		if _kind == "container":
@@ -164,7 +260,7 @@ func _build_instances(template: Node) -> bool:
 		var mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
-		mm.mesh = node.mesh
+		mm.mesh = g[2]
 		mm.instance_count = _pool
 		var mmi = MultiMeshInstance3D.new()
 		mmi.name = "Dummies_" + str(node.get_parent().name)
@@ -177,8 +273,8 @@ func _build_instances(template: Node) -> bool:
 	_buf.resize(_pool * 16)
 	return true
 
-# Geometrien der Kopie samt Lage darin; false bei CPU-Treibern (Zeit_Ms), verschachtelten Dummies
-# oder Shadern ohne die active_time-Zeile
+# Geometrien der Kopie samt Lage darin und Netz ([Knoten, Lage, Mesh]); false bei CPU-Treibern (Zeit_Ms),
+# verschachtelten Dummies oder Shadern ohne die active_time-Zeile
 func _collect_instanceable(node: Node, root: Node, out: Array) -> bool:
 	if node != root and "Time_Manual" in node and "Time_Ms" in node:
 		return false
@@ -186,19 +282,51 @@ func _collect_instanceable(node: Node, root: Node, out: Array) -> bool:
 		return false
 	if node is GeometryInstance3D:
 		var mat = node.material_override
-		if not (node is MeshInstance3D) or not (mat is ShaderMaterial) or mat.shader == null or not ACTIVE_TIME_LINE in mat.shader.code:
+		if not (mat is ShaderMaterial) or mat.shader == null or not ACTIVE_TIME_LINE in mat.shader.code:
 			return false
-		if node.mesh != null and node.visible:
+		var mesh: Mesh = null
+		if node is MeshInstance3D:
+			mesh = node.mesh
+		elif node is Sprite3D:
+			if not _sprite_plain(node):
+				return false
+			mesh = sprite_mesh(node)
+		else:
+			return false
+		if mesh != null and node.visible:
 			var t: Transform3D = node.transform
 			var p = node.get_parent()
 			while p != root and p is Node3D:
 				t = p.transform * t
 				p = p.get_parent()
-			out.append([node, t])
+			out.append([node, t, mesh])
 	for c in node.get_children():
 		if not _collect_instanceable(c, root, out):
 			return false
 	return true
+
+# Decals (100 / 101 / 110) sind Sprite3D mit eigenem Shader. Ohne Spiegeln, Ausschnitt und Billboard ist ihr Netz
+# ein Rechteck in der XY-Ebene, UV (0, 0) oben links - das gleiche wie ein QuadMesh dieser Größe.
+static func _sprite_plain(s: Sprite3D) -> bool:
+	return not s.flip_h and not s.flip_v and not s.region_enabled and s.axis == Vector3.AXIS_Z \
+		and s.billboard == BaseMaterial3D.BILLBOARD_DISABLED and s.hframes == 1 and s.vframes == 1
+
+static var _sprite_meshes = {}
+
+# Netz eines Sprite3D (SpriteBase3D: Rechteck = get_item_rect in Pixeln * pixel_size); null ohne Textur
+static func sprite_mesh(s: Sprite3D) -> Mesh:
+	if s.texture == null:
+		return null
+	var r: Rect2 = s.get_item_rect()
+	var size = r.size * s.pixel_size
+	var center = r.get_center() * s.pixel_size
+	var key = "%s|%s" % [size, center]
+	if not _sprite_meshes.has(key):
+		var q = QuadMesh.new()
+		q.size = size
+		q.center_offset = Vector3(center.x, center.y, 0.0)
+		_sprite_meshes[key] = q
+	return _sprite_meshes[key]
 
 # Shader-Variante: Zeit und Alpha je Instanz (INSTANCE_CUSTOM.x / .y), am Original gemerkt
 static func _variant(shader: Shader) -> Shader:
@@ -224,15 +352,17 @@ func _find_dummy(header: Node, element: Node) -> Node:
 
 # Ein Frame: Partikel zur Header-Zeit, Kopien nachführen (TickDummy)
 func tick() -> void:
-	var active_time = KP.clock_ms(bool(_mat.get_shader_parameter("Time_Manual")), float(_mat.get_shader_parameter("Time") if _mat.get_shader_parameter("Time") != null else 0.0))
+	# nie gesetzte Uniforms liefern null (bool(null) bricht ab: SCRIPT ERROR "Nonexistent 'bool' constructor")
+	var active_time = KP.clock_ms(_mat.get_shader_parameter("Time_Manual") == true, float(_mat.get_shader_parameter("Time") if _mat.get_shader_parameter("Time") != null else 0.0))
 	if _off_screen():
 		if not _culled:
 			_culled = true
 			for m in _multis:
 				m["mmi"].visible = false
 			for s in _slots:
-				s["node"].visible = false
-				s["node"].process_mode = Node.PROCESS_MODE_DISABLED
+				if s["node"] != null:
+					s["node"].visible = false
+					_hold.set_running(s["node"], false)
 		return
 	if _culled:
 		_culled = false
@@ -253,15 +383,24 @@ func tick() -> void:
 		var p = parts[i] if i < parts.size() else null
 		var slot: Node3D = s["node"]
 		if p == null:
-			if slot.visible:
+			if slot != null and slot.visible:
 				# Ohne Partikel ruht die Kopie ganz
 				slot.visible = false
-				slot.process_mode = Node.PROCESS_MODE_DISABLED
+				_hold.set_running(slot, false)
 			continue
+		if slot == null:
+			if Engine.is_editor_hint():
+				_fill_slots()
+			elif not _take_slot(i):
+				continue
+			if _slots[i]["node"] == null:
+				continue
+			s = _slots[i]
+			slot = s["node"]
 		var gfx = s["gfx"]
 		if not slot.visible:
 			slot.visible = true
-			slot.process_mode = Node.PROCESS_MODE_INHERIT
+			_hold.set_running(slot, true)
 		if _kind == "static":
 			continue # angehalten am ersten KeyPoint
 		gfx.Time_Ms = p["age"] * 1000.0 * _speed
