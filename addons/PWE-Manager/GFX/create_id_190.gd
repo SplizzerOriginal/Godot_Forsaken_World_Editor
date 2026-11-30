@@ -37,7 +37,10 @@ func _f32(value: float) -> float:
 	return PackedFloat32Array([value])[0]
 
 
-func _gen_element_uniforms(_parent_node: Node, parsed_data: Dictionary, _declared: Dictionary, _uniform_assignments: Dictionary, _ctrl_methods: Array) -> String:
+func _gen_element_uniforms(_parent_node: Node, parsed_data: Dictionary, declared: Dictionary, uniform_assignments: Dictionary, _ctrl_methods: Array) -> String:
+	if KeyPointShader.universal_on(declared):
+		uniform_assignments["PB_CIRCLES"] = float(_circles(parsed_data))
+		return "uniform float PB_CIRCLES;\n\n"
 	return "const float PB_CIRCLES = " + str(_circles(parsed_data)) + ".0;\n\n"
 
 

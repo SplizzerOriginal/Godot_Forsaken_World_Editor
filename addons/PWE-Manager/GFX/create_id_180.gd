@@ -41,6 +41,10 @@ func _element_id() -> String:
 func _node_name() -> String:
 	return "LtnTrail_GFX"
 
+# Universal-Modus (Performance-Fahrplan P1-e) noch nicht umgestellt: die Hooks schreiben Daten in den Text
+func _universal_ok() -> bool:
+	return false
+
 
 func build_element_node(parent_node: Node, max_group_time: float) -> MeshInstance3D:
 	var mesh_instance = super.build_element_node(parent_node, max_group_time)

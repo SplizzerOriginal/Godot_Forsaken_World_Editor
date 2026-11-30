@@ -28,30 +28,35 @@ func _node_name() -> String:
 
 func _gen_element_functions(declared: Dictionary) -> String:
 	var c = super._gen_element_functions(declared)
-	if not (_curved and _valid):
+	var uni = KeyPointShader.universal_on(declared)
+	if not uni and not (_curved and _valid):
 		return c
 	var u = func(name, fallback): return KeyPointShader.u(declared, name, fallback)
-	var segs = str(_segs)
-	c += "// m_pRandPos[k] = Kurvenpunkt k + 1 mit Ausschlag (BuildPath, Kurvenmodus)\n"
-	c += "vec3 lx_rand_pos(int k, float f_start, float fseg, float fwaves, float amp, float wave_t) {\n"
-	c += "\tfloat fin = float(k) / " + segs + ".0;\n"
-	c += "\tif (WaveMoving) {\n"
-	c += "\t\tfloat loops = FixWaveLength ? fwaves : NumWaves;\n"
-	c += "\t\treturn Ltn_IntPos[k + 1] + vec3(sin(fin * PI * loops) * sin(wave_t) * amp);\n"
-	c += "\t}\n"
-	c += "\tfloat x = f_start + float(k) * fseg;\n"
-	c += "\tvec4 q = quat_axis(Ltn_IntDir[k + 1], ltn_perlin(x, 0.0) * TAU);\n"
-	c += "\treturn Ltn_IntPos[k + 1] + quat_rot(q, Ltn_IntUp[k]) * (ltn_filter(" + u.call("Filter", "1") + ", fin, ltn_perlin(x, 1.0)) * amp);\n"
-	c += "}\n\n"
-	return c
+	var f = "// m_pRandPos[k] = Kurvenpunkt k + 1 mit Ausschlag (BuildPath, Kurvenmodus)\n"
+	f += "vec3 lx_rand_pos(int k, float f_start, float fseg, float fwaves, float amp, float wave_t) {\n"
+	f += "\tfloat fin = float(k) / " + _segs_f(uni, _segs) + ";\n"
+	f += "\tif (WaveMoving) {\n"
+	f += "\t\tfloat loops = FixWaveLength ? fwaves : NumWaves;\n"
+	f += "\t\treturn Ltn_IntPos[k + 1] + vec3(sin(fin * PI * loops) * sin(wave_t) * amp);\n"
+	f += "\t}\n"
+	f += "\tfloat x = f_start + float(k) * fseg;\n"
+	f += "\tvec4 q = quat_axis(Ltn_IntDir[k + 1], ltn_perlin(x, 0.0) * TAU);\n"
+	f += "\treturn Ltn_IntPos[k + 1] + quat_rot(q, Ltn_IntUp[k]) * (ltn_filter(" + u.call("Filter", "1") + ", fin, ltn_perlin(x, 1.0)) * amp);\n"
+	f += "}\n\n"
+	return c + (_curve_fetch(f) if uni else f)
 
 
 func _gen_vertex_body(declared: Dictionary) -> String:
-	if not (_curved and _valid):
+	var uni = KeyPointShader.universal_on(declared)
+	if not uni and not (_curved and _valid):
 		return super._gen_vertex_body(declared)
 	var u = func(name, fallback): return KeyPointShader.u(declared, name, fallback)
-	var segs = str(_segs)
-	var pairs = str(_segs + 1)
+	var segs = _segs_i(uni, _segs)
+	var segs_f = _segs_f(uni, _segs)
+	var pairs = "(Ltn_Segs + 1)" if uni else str(_segs + 1)
+	var pairs_f = "float(Ltn_Segs + 1)" if uni else str(_segs + 1) + ".0"
+	# KeyPoint 0 TimeSpan: im Universal-Modus aus der Datentextur (gd(1).w, Standard 0)
+	var kp0_ts = "gd(1).w" if uni else u.call("KP_0_TimeSpan", "0.0")
 	var w_start = u.call("Width", "0.0")
 	var w_end = u.call("Width_2", w_start)
 	var a_start = u.call("Alpha", "1.0")
@@ -64,7 +69,7 @@ func _gen_vertex_body(declared: Dictionary) -> String:
 	c += "\tfloat amp = WaveMoving ? ltn_amplitude(elapsed) : ltn_amplitude(epoch * interval);\n"
 	c += "\tfloat wave_t = active_time * 0.01 * WaveMovingSpeed;\n"
 	c += "\tfloat fwaves = Ltn_CurveLen / max(" + u.call("WaveLen_2", "1.0") + ", 0.000001);\n"
-	c += "\tfloat fseg = fwaves / " + segs + ".0;\n"
+	c += "\tfloat fseg = fwaves / " + segs_f + ";\n"
 	c += "\tvec3 cam = (inverse(MODEL_MATRIX) * vec4(INV_VIEW_MATRIX[3].xyz, 1.0)).xyz;\n\n"
 
 	c += "\t// --- TickAdd / TickList: aktive Zeit des Elements (ResetLoopEnd: je Wiederholung neu) ---\n"
@@ -86,11 +91,11 @@ func _gen_vertex_body(declared: Dictionary) -> String:
 	c += "\tbool lx_grow = " + u.call("isappend", "true") + ";\n"
 	c += "\tif (lx_grow) {\n"
 	c += "\t\t// nTimePerVertAdd = m_nTimeSpan / m_nVertPairNum (int, Richtung 0)\n"
-	c += "\t\tlx_per = trunc(" + u.call("KP_0_TimeSpan", "0.0") + " / " + pairs + ".0);\n"
+	c += "\t\tlx_per = trunc(" + kp0_ts + " / " + pairs_f + ");\n"
 	c += "\t\tif (lx_per <= 0.0) {\n"
 	c += "\t\t\tlx_count = 0;\n"
 	c += "\t\t} else {\n"
-	c += "\t\t\tint lx_added = int(min(" + pairs + ".0, floor(lx_t / lx_per)));\n"
+	c += "\t\t\tint lx_added = int(min(" + pairs_f + ", floor(lx_t / lx_per)));\n"
 	c += "\t\t\tif (" + u.call("istaildisappear", "true") + ") {\n"
 	c += "\t\t\t\t// Punkt k entsteht bei (k + 1) * per und lebt vertslife ms\n"
 	c += "\t\t\t\tlx_first = int(max(0.0, floor((lx_t - lx_life) / lx_per)));\n"
@@ -154,4 +159,7 @@ func _gen_vertex_body(declared: Dictionary) -> String:
 	c += "\tv_color = vec4(k_color.rgb, alpha * k_color.a);\n"
 	c += "\tcell_uv.x = " + u.call("UReverse", "false") + " ? 1.0 - ratio : ratio;\n"
 	c += "\tcell_uv.y = (side < 0.5) != " + u.call("VReverse", "false") + " ? 1.0 : 0.0;\n"
+	if uni:
+		# beide Wege im Text: Kurvenmodus von 152 bzw. der Blitz von 150
+		return "\tif (Ltn_Curved && Ltn_Valid) {\n" + _indent(_curve_fetch(c)) + "\t} else {\n" + _indent(super._gen_vertex_body(declared)) + "\t}\n"
 	return c

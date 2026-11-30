@@ -19,6 +19,7 @@ extends Object
 
 const DEFAULT_SECTS = 36 # _default_sects in A3DGFXRing.cpp
 const KeyPointShader = preload("gfx_keypoint_shader.gd")
+const UNIVERSAL_TIME_RANGE = 60000.0 # ms, Regler "Time" im Inspektor (Universal-Modus: für alle Elemente gleich)
 
 func execute(root_node: Node):
 	var target_nodes = _find_target_nodes(root_node)
@@ -233,13 +234,26 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	if local_total_time <= start_time and not is_endless:
 		local_total_time = start_time + 3000.0
 
+	var universal = KeyPointShader.universal and _universal_ok()
 	shader_code += "group_uniforms Time_Settings;\n"
 	shader_code += "uniform bool Time_Manual = false;\n"
-	shader_code += "uniform float Time : hint_range(0.0, " + _f(max_group_time) + ") = 0.0;\n"
-	shader_code += "uniform float GlobalLoopTime = " + _f(max_group_time) + ";\n"
-	shader_code += "uniform float LocalStartTime = " + _f(start_time) + ";\n"
-	shader_code += "uniform float LocalTotalTime = " + _f(local_total_time) + ";\n"
-	shader_code += "uniform bool Is_Endless = " + ("true" if is_endless else "false") + ";\n"
+	if universal:
+		# Universal-Modus (Performance-Fahrplan P1-e): Werte im Material, nicht im Text
+		shader_code += "uniform float Time : hint_range(0.0, " + _f(UNIVERSAL_TIME_RANGE) + ") = 0.0;\n"
+		shader_code += "uniform float GlobalLoopTime;\n"
+		shader_code += "uniform float LocalStartTime;\n"
+		shader_code += "uniform float LocalTotalTime;\n"
+		shader_code += "uniform bool Is_Endless;\n"
+		uniform_assignments["GlobalLoopTime"] = max_group_time
+		uniform_assignments["LocalStartTime"] = start_time
+		uniform_assignments["LocalTotalTime"] = local_total_time
+		uniform_assignments["Is_Endless"] = is_endless
+	else:
+		shader_code += "uniform float Time : hint_range(0.0, " + _f(max_group_time) + ") = 0.0;\n"
+		shader_code += "uniform float GlobalLoopTime = " + _f(max_group_time) + ";\n"
+		shader_code += "uniform float LocalStartTime = " + _f(start_time) + ";\n"
+		shader_code += "uniform float LocalTotalTime = " + _f(local_total_time) + ";\n"
+		shader_code += "uniform bool Is_Endless = " + ("true" if is_endless else "false") + ";\n"
 	shader_code += "group_uniforms;\n\n"
 	for n in ["Time_Manual", "Time", "GlobalLoopTime", "LocalStartTime", "LocalTotalTime", "Is_Endless"]:
 		declared[n] = true
@@ -248,7 +262,16 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# HAUPT-PARAMETER (inkl. Element-Geometrie)
 	# ====================================================
 	shader_code += "group_uniforms Main_Parameters;\n"
-	for key in parsed_data.keys():
+	if universal:
+		# Alle Haupt-Parameter des Typs (fester Text), TexFile immer (fehlt die Textur: weiß wie Godots Standard)
+		shader_code += KeyPointShader.declare_main_universal(parent_node, parsed_data, param_types, declared, uniform_assignments, _skip_main_param)
+		shader_code += KeyPointShader.declare(declared, "sampler2D", "TexFile", " : hint_default_white" + (", repeat_enable" if tile_mode else ""))
+		var tex_raw = str(parsed_data.get("TexFile", ""))
+		if tex_raw != "":
+			var tex = preload("gfx_sources.gd").texture(tex_raw)
+			if tex != null:
+				uniform_assignments["TexFile"] = tex
+	for key in ([] if universal else parsed_data.keys()):
 		if key.begins_with("_") or _skip_main_param(key): continue
 		var godot_type = param_types.get(key, TYPE_STRING)
 		if godot_type == TYPE_STRING:
@@ -275,7 +298,10 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# ====================================================
 	# KEYPOINTS + CTRLMETHODS
 	# ====================================================
-	var kp_array = parsed_data.get("_keypoints", [])
+	var kp_array = parsed_data.get("_keypoints", []) if not universal else []
+	if universal:
+		uniform_assignments["GFX_Data"] = KeyPointShader.pack_data(parent_node, parsed_data, ctrl_methods, param_types,
+			_universal_extra(parent_node, parsed_data, ctrl_methods))
 	for k in range(kp_array.size()):
 		shader_code += "group_uniforms KeyPoint_" + str(k) + ";\n"
 		for kp_key in kp_array[k].keys():
@@ -286,13 +312,17 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 				shader_code += KeyPointShader.declare(declared, glsl_type, uniform_name)
 				uniform_assignments[uniform_name] = parent_node.get("KeyPoint " + str(k) + "/" + kp_key)
 		shader_code += "group_uniforms;\n\n"
-	shader_code += KeyPointShader.declare_ctrl_uniforms(ctrl_methods, declared, uniform_assignments)
+	if not universal:
+		shader_code += KeyPointShader.declare_ctrl_uniforms(ctrl_methods, declared, uniform_assignments)
 
 	# Element-spezifische Uniforms (Hook)
 	shader_code += _gen_element_uniforms(parent_node, parsed_data, declared, uniform_assignments, ctrl_methods)
 
-	shader_code += KeyPointShader.gen_helper_functions(ctrl_methods)
-	shader_code += KeyPointShader.gen_kp_state(parsed_data, ctrl_methods, declared)
+	shader_code += KeyPointShader.gen_helper_functions(ctrl_methods, universal)
+	if universal:
+		shader_code += KeyPointShader.gen_universal_kp()
+	else:
+		shader_code += KeyPointShader.gen_kp_state(parsed_data, ctrl_methods, declared)
 	# Element-spezifische Funktionen (Hook)
 	shader_code += _gen_element_functions(declared)
 
@@ -371,6 +401,8 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 		shader_code += "\tALBEDO = tex_color.rgb;\n"
 		shader_code += "\tALPHA = tex_color.a;\n"
 	shader_code += "}\n"
+	if universal:
+		KeyPointShader.finish_universal(parsed_data, declared, uniform_assignments)
 	return shader_code
 
 
@@ -379,6 +411,15 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 # ====================================================
 func _element_id() -> String:
 	return "140"
+
+# Kann der Typ den Universal-Modus (Performance-Fahrplan P1-e)? Die Hooks dürfen dann nichts aus den Daten in den Text
+# schreiben (Werte als Uniforms ins Material); noch nicht umgestellte Typen liefern false und bauen wie bisher.
+func _universal_ok() -> bool:
+	return true
+
+# Universal-Modus: Zusatz-Texel des Typs für die Datentextur (Vector4, gelesen ab gd(0).z); läuft vor den übrigen Hooks
+func _universal_extra(_parent_node: Node, _parsed_data: Dictionary, _ctrl_methods: Array) -> Array:
+	return []
 
 func _node_name() -> String:
 	return "Ring_GFX"

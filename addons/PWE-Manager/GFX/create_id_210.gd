@@ -28,6 +28,7 @@ const MAX_ANIM_KEYS = 5
 const STRUCTURE_PARAMS = ["wNumber", "hNumber", "keyNumber"]
 
 var _grid = {}
+var _uni = false # Universal-Modus (Performance-Fahrplan P1-e): Gitter-Breite, Schlüssel und Zeiten als Uniforms
 
 
 func _element_id() -> String:
@@ -107,8 +108,26 @@ func _argb_to_color(argb: int) -> Color:
 # ====================================================
 func _gen_element_uniforms(_parent_node: Node, parsed_data: Dictionary, declared: Dictionary, uniform_assignments: Dictionary, _ctrl_methods: Array) -> String:
 	_grid = read_grid(parsed_data)
-	var c = "const int GD_W = " + str(maxi(1, _grid["w"])) + ";\n"
+	_uni = KeyPointShader.universal_on(declared)
 	var keys = _grid["key_times"].size()
+	if _uni:
+		var times = PackedFloat32Array()
+		for k in range(MAX_ANIM_KEYS):
+			times.append(float(_grid["key_times"][k]) if k < keys else 0.0)
+		var u = "uniform int GD_W;\n"
+		u += "uniform int GD_KEYS; // Grid-Animation: Anzahl Schlüssel (0 = keine)\n"
+		u += "uniform float GD_KEY_TIME[" + str(MAX_ANIM_KEYS) + "];\n"
+		u += "group_uniforms Grid_Animation;\n"
+		u += "// Zeile 2k = Positionen, 2k + 1 = Farben (0..255) von Schlüssel k\n"
+		u += KeyPointShader.declare(declared, "sampler2D", "Grid_Anim_Keys", " : filter_nearest")
+		u += "group_uniforms;\n"
+		uniform_assignments["GD_W"] = maxi(1, _grid["w"])
+		uniform_assignments["GD_KEYS"] = keys
+		uniform_assignments["GD_KEY_TIME"] = times
+		if keys > 0:
+			uniform_assignments["Grid_Anim_Keys"] = _grid["key_tex"]
+		return u + "\n"
+	var c = "const int GD_W = " + str(maxi(1, _grid["w"])) + ";\n"
 	c += "const int GD_KEYS = " + str(keys) + "; // Grid-Animation: Anzahl Schlüssel\n"
 	if keys > 0:
 		var t = []
@@ -124,7 +143,7 @@ func _gen_element_uniforms(_parent_node: Node, parsed_data: Dictionary, declared
 
 
 func _gen_element_functions(_declared: Dictionary) -> String:
-	if _grid["key_times"].is_empty():
+	if _grid["key_times"].is_empty() and not _uni:
 		return ""
 	var c = "// A3DGfxGridAnimation::GetValue (t = ms ab StartTime)\n"
 	c += "void gd_grid_anim(float t, int idx, out vec3 pos, out vec4 col) {\n"
@@ -165,7 +184,11 @@ func _gen_grid_point() -> String:
 	var c = "\t// --- Gitterpunkt (UV2 = Spalte, Zeile): Datei bzw. Grid-Animation ---\n"
 	c += "\tvec3 gd_pos = VERTEX;\n"
 	c += "\tvec4 gd_col = floor(COLOR * 255.0 + 0.5);\n"
-	if not _grid["key_times"].is_empty():
+	if _uni:
+		c += "\tif (GD_KEYS > 0) {\n"
+		c += "\t\tgd_grid_anim(max(0.0, v_current_time - LocalStartTime), int(UV2.y) * GD_W + int(UV2.x), gd_pos, gd_col);\n"
+		c += "\t}\n"
+	elif not _grid["key_times"].is_empty():
 		c += "\tgd_grid_anim(max(0.0, v_current_time - LocalStartTime), int(UV2.y) * GD_W + int(UV2.x), gd_pos, gd_col);\n"
 	c += "\n\t// --- _setColorComposed: (Punktfarbe * KeyPoint-Farbe) >> 8 ---\n"
 	c += "\tvec4 gd_diffuse = floor(k_color * 255.0 + 0.5);\n"
