@@ -80,6 +80,9 @@ Aufbau
   client/npc_data.gd      NPC- / Monster-Vorlagen: Name, Titel, Namensfarbe, Modell (elements.data
                           in der Sprache des Clients, Modelle aus dem Map-Import)
   client/world_npc.gd     NPC / Monster in der Welt: Modell, Name, Stehen / Leerlauf / Gehen
+  client/anim_lod.gd      Animationen nach Abstand: schiebt die AnimationPlayer der NPCs, fremden Figuren und Map-Modelle
+                          weiter - nah jedes Bild, ab 20 / 45 / 90 m mit 30 / 15 / 8 Schritten je Sekunde, außerhalb des
+                          Bildes 4-mal je Sekunde (Performance-Fahrplan P6)
   client/client.gd        einfaches Anmelde-Fenster, wenn keine Spieldaten da sind
   tests/bot.gd            Test-Bot (189 Prüfungen inkl. Figuren, Welt, NPCs, Ziel, Chat, Quests, Startquest jeder
                           Rasse / Klasse, Inventar, Kampf, Fertigkeiten einsetzen, Tod), auch als Knopf

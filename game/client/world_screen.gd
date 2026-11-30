@@ -102,6 +102,7 @@ const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GF
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
+const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
 const TELEPORT_TILE_RADIUS = 48.0 # m: nach einem Teleport hält die Figur, bis die Kacheln so weit um das Ziel da sind
 const TILE_STAGE_US = 4000 # µs je Bild für das Einhängen nachgeladener Kacheln (angelica_tiles.gd Stage_Budget_Us)
@@ -217,6 +218,7 @@ var target_id = 0
 var target_kind = ""
 var remotes = {} # Figuren-ID -> remote_player.gd
 var npcs = {} # NPC-ID -> world_npc.gd
+var anim_lod = AnimLod.new() # schiebt die Animationen von NPCs, fremden Figuren und Map-Modellen weiter (nah oft, fern selten)
 var npc_data: NpcData
 var quest_data: QuestData
 var item_data: ItemData
@@ -562,6 +564,8 @@ func _load() -> String:
 		_lt("Kacheln (%d von %d)" % [tiles.loaded.size(), tiles.Tiles.size()])
 		print("Welt: Kacheln %s" % ", ".join(tiles.loaded.keys().map(func(k): return "%s Laden %d ms, Einhängen %.0f ms %s" % [
 			k, int(tiles.load_ms.get(k, 0)), float(tiles.attach_ms.get(k, 0.0)), str(tiles.attach_parts.get(k, []))])))
+	if tiles == null:
+		anim_lod.add_models(map_root.get_node_or_null("Objects/Models"))
 	_setup_fog()
 	_lt("Nebel")
 	_progress(0.65)
@@ -1157,6 +1161,7 @@ func _add_npc(e) -> void:
 # Modelle der Warteschlange bauen (je Bild höchstens BUILD_BUDGET_US, mindestens eins); Ring
 # unter dem Ziel und Minimap nachführen
 func _process(delta: float) -> void:
+	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values())
 	_update_ring()
 	if fog != null and player != null:
 		fog.update(_environment(), delta, player.global_position, _night())
@@ -1301,6 +1306,7 @@ func _scan_map_gfx(top: Node = null) -> void:
 
 # Nachgeladene Kachel (P5-D): ihre Karten-Effekte aus einem älteren Import wie beim Laden der Map merken
 func _on_tile_loaded(tile: Node3D) -> void:
+	anim_lod.add_models(tile.get_node_or_null("Objects/Models"))
 	if attack_fx != null:
 		_scan_map_gfx(tile)
 

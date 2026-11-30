@@ -70,6 +70,10 @@ func _rebuild() -> void:
 	_player.animation_finished.connect(func(_name): _player.play(_anim))
 	_player.play(_anim)
 
+# AnimationPlayer des Modells (null ohne / vor dem Aufbau), z.B. für die Animationen nach Abstand des Clients (anim_lod.gd)
+func animation_player() -> AnimationPlayer:
+	return _player
+
 func _find_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
 		return node
