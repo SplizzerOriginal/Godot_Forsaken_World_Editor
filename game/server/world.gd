@@ -449,6 +449,28 @@ func transmit(peer: int, npc_id: int, target: int) -> Array:
 		str(dest.get("name", target)), _fmt(pos), fee, from_bind, fee - from_bind])
 	return [Proto.Code.OK, out]
 
+# Test (nur mit debug_commands, Performance-Fahrplan P5-A): Figur in die Welt dest_world an pos setzen wie ein Teleport mit
+# Weltwechsel (ohne NPC, Gebühr, Stufe); auch dieselbe Welt lädt neu. -> wie transmit mit change (server.gd lädt die Figur neu)
+func debug_world(peer: int, dest_world: int, pos: Vector3) -> Array:
+	var p = players.get(peer)
+	if p == null:
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	var dest_map = map_of_world(dest_world)
+	if dest_map == "":
+		return [Proto.Code.TRANSMIT_WORLD, {"world": dest_world}]
+	if combat != null:
+		combat.stop(p)
+	if inventory != null:
+		inventory.cancel_gather(peer, p, npc_maps.get(p["map"]), false)
+		inventory.cancel_use(peer, p, false)
+	var old_map = str(p["map"])
+	p["map"] = dest_map
+	p["world"] = dest_world
+	p["pos"] = pos
+	leave(peer)
+	log_line.call("Test: %s von %s nach %s (Welt %d) %s" % [p["name"], old_map, dest_map, dest_world, _fmt(pos)])
+	return [Proto.Code.OK, {"change": true, "map": dest_map, "world": dest_world, "pos": [pos.x, pos.y, pos.z]}]
+
 # Teleport-Netz für die Autoroute über Teleporter (B31d): alle Teleport-Dienste, die NPCs der geladenen Maps anbieten, samt
 # ihrer Ziele (services: ID -> Dienst wie npc_services, mit targets), und diese NPCs (stones: Map, Vorlage, Dienst, Ort);
 # einmal gebaut (die Spawns ändern sich nicht)

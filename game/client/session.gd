@@ -214,6 +214,10 @@ func item_destroy(pos: int, id: int) -> Dictionary:
 func debug_item(id: int, count: int = 1) -> Dictionary:
 	return await net.request("debug_item", {"id": id, "count": count})
 
+# Test: Weltwechsel ohne Teleporter (nur Testserver mit debug_commands, P5-A) -> wie transmit mit change
+func debug_world(world: int, pos: Vector3) -> Dictionary:
+	return await net.request("debug_world", {"world": world, "pos": [pos.x, pos.y, pos.z]})
+
 func debug_char(level: int, money: int, bind_money: int = -1) -> Dictionary:
 	var args = {"level": level, "money": money}
 	if bind_money >= 0:

@@ -144,6 +144,8 @@ extends RefCounted
 #   Teleporter der geladenen Maps (Autoroute über Teleporter, B31d)
 #   debug_state {state, target, time, values} -> {ok}   Effekt anlegen (Tests; nur mit Server-Einstellung
 #                                       debug_commands, sonst NOT_ALLOWED); target 0 = die eigene Figur
+#   debug_world {world, pos} (Tests, nur mit debug_commands; Performance-Fahrplan P5-A): Weltwechsel ohne Teleporter wie
+#   transmit mit change (Antwort change, map, world, pos, enter)
 # Welt (nach world_ready):
 #   MOVE   Client -> Server, unzuverlässig, 10 / s: Position x, y, z, Richtung (Bogenmaß), Zustand
 #   STATE  Server -> Client, unzuverlässig, bis 10 / s: [[id, x, y, z, Richtung, Zustand], ...] der

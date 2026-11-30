@@ -115,7 +115,8 @@ func _ready() -> void:
 		"attack": _attack, "attack_stop": _attack_stop, "revive": _revive, "skill_seen": _skill_seen, "shortcut": _shortcut,
 		"skill_cast": _skill_cast, "skill_cancel": _skill_cancel, "debug_state": _debug_state,
 		"debug_skill": _debug_skill, "skill_learn": _skill_learn, "debug_char": _debug_char, "quest_where": _quest_where,
-		"debug_item": _debug_item, "transmit": _transmit, "npc_services": _npc_services, "transmit_graph": _transmit_graph}
+		"debug_item": _debug_item, "transmit": _transmit, "npc_services": _npc_services, "transmit_graph": _transmit_graph,
+		"debug_world": _debug_world}
 	log_line("%s startet (Port %d, Protokoll %d, Prozess %d)" % [SERVER_NAME, port, Proto.VERSION, OS.get_process_id()])
 	var err = _open_database()
 	if err == "":
@@ -694,6 +695,24 @@ func _transmit(id: int, _p: Dictionary, args: Dictionary) -> Array:
 	var r = game_world.transmit(id, npc, target)
 	if r[0] == Proto.Code.OK and r[1].get("change", false):
 		# Weltwechsel (B31c): die Figur ist aus der Welt (gespeichert) - neu laden wie char_enter, der Client lädt die Map
+		var e = _load_char(id, _p, {"id": int(_p["char_id"])})
+		if e[0] != Proto.Code.OK:
+			return e
+		r[1]["enter"] = e[1]
+	return r
+
+# Test (nur mit debug_commands, P5-A): Weltwechsel ohne Teleporter {world, pos} -> wie transmit mit change, samt enter
+func _debug_world(id: int, _p: Dictionary, args: Dictionary) -> Array:
+	if not debug_commands:
+		return [Proto.Code.NOT_ALLOWED, {}]
+	if not game_world.has(id):
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	var dest = args.get("world")
+	var at = args.get("pos")
+	if not (dest is int or dest is float) or not at is Array or at.size() != 3:
+		return [Proto.Code.BAD_REQUEST, {}]
+	var r = game_world.debug_world(id, int(dest), Vector3(float(at[0]), float(at[1]), float(at[2])))
+	if r[0] == Proto.Code.OK:
 		var e = _load_char(id, _p, {"id": int(_p["char_id"])})
 		if e[0] != Proto.Code.OK:
 			return e

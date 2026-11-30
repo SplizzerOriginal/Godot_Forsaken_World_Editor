@@ -7,9 +7,15 @@ extends SceneTree
 # Karten-Objekte (angelica_world_objects.gd apply_time, alle 0,25 s) dauert. Die längsten Bilder stehen mit Ort und
 # Knoten-Zuwachs im Bericht.
 #   godot [--headless | --rendering-driver vulkan | --rendering-method gl_compatibility] --path <Projekt>
-#         -s res://game/tests/walk_test.gd -- --port=29000 [--frame-limit=<ms>]
+#         -s res://game/tests/walk_test.gd -- --port=29000 [--frame-limit=<ms>] [--wechsel=s31,s1,s9] [--ohne-runde]
 # Ohne --frame-limit nur Messung (Prüfungen: Welt geladen, alle Punkte erreicht); mit Grenze auch "längstes Bild < Grenze".
-# Ende: "LAUF-TEST OK" (Exit 0) oder "LAUF-TEST FEHLER" (Exit 1), nach 400 s Abbruch (Exit 2).
+# --wechsel (Performance-Fahrplan P5-A): danach nacheinander in diese Maps wechseln (Server-Befehl debug_world, derselbe Weg
+# wie ein Teleport mit Weltwechsel, an den Start STARTS) - je Wechsel Dauer, Ladezeiten der Welt, Speicher (RSS des
+# Prozesses, statisch, Grafik), Knoten, Objekte, Ressourcen; am Ende je mehrfach besuchter Map der Zuwachs gegenüber dem
+# ersten Besuch. Prüft je Wiederbesuch, dass die alte Welt frei ist: statischer Speicher höchstens REVISIT_STATIC_MB und
+# Ressourcen höchstens REVISIT_RES über dem ersten Besuch (vorher hielten die GFX-Vorräte jede besuchte Map fest), und je
+# Wechsel höchstens CHANGE_LIMIT_MS. --ohne-runde: ohne die Runde über WAYPOINTS (nur Betreten und Wechsel messen).
+# Ende: "LAUF-TEST OK" (Exit 0) oder "LAUF-TEST FEHLER" (Exit 1), nach 400 s (+ 90 s je Wechsel) Abbruch (Exit 2).
 # ====================================================
 
 const Settings = preload("../common/settings.gd")
@@ -19,6 +25,12 @@ const PASSWORD = "geheim-123"
 const LOOK = {"face": 0, "hair": 0, "skin": 0, "hair_color": 0}
 # Runde um den Menschen-Start von s9 (Punkte, die der Welt-Test schon zu Fuß erreicht: Giftjagdhunde, Wiederbelebung)
 const WAYPOINTS = [Vector2(-54.0, 23.0), Vector2(20.0, 84.0), Vector2(-60.0, 120.0), Vector2(-151.0, 42.0)]
+# Startpunkte der Maps für --wechsel (Menschen-Start s9, Werwolf-Start s31, Teleporter in Port Kalaires s1)
+const STARTS = {"s9": Vector3(-144.556, 101.998, 34.636), "s31": Vector3(-294.964, 254.501, 239.983),
+	"s1": Vector3(-44.52, 210.0, -108.9)}
+const REVISIT_STATIC_MB = 200.0 # --wechsel: statischer Speicher beim Wiederbesuch höchstens so viel über dem ersten Besuch
+const REVISIT_RES = 0.1 # ebenso die Zahl der Ressourcen (Anteil)
+const CHANGE_LIMIT_MS = 30000 # ein Weltwechsel bis zum Spiel
 const SLOW_MS = 50.0 # Bilder ab hier zählen als Ruckler
 const TOP = 12 # so viele längste Bilder im Bericht
 
@@ -34,13 +46,19 @@ var _last_res = 0
 var _marks = {} # Bild (Engine.get_process_frames) -> {Abschnitt: µs}: physics, process, pre_draw, post_draw
 var _measuring = false
 var _w = null
+var _changes: Array = [] # --wechsel: Maps nacheinander
+var _waypoints: Array = WAYPOINTS
 
 
 func _initialize() -> void:
-	frame_limit = float(Settings.user_args().get("frame-limit", "0"))
+	var args = Settings.user_args()
+	frame_limit = float(args.get("frame-limit", "0"))
+	_changes = Array(str(args.get("wechsel", "")).split(",", false))
+	if args.has("ohne-runde"):
+		_waypoints = []
 	var game = load("res://game/main.tscn").instantiate()
 	root.add_child(game)
-	create_timer(400.0).timeout.connect(func(): _end(2))
+	create_timer(400.0 + 90.0 * _changes.size()).timeout.connect(func(): _end(2))
 	_run.call_deferred(game)
 
 func _process(_delta: float) -> bool:
@@ -82,6 +100,8 @@ func _run(game: Node) -> void:
 	_check("Figur angelegt", r["code"] == Proto.Code.OK)
 	await ls.chars.refresh()
 	ls.chars.show_list()
+	print("LAUF-TEST: Speicher in der Figurenauswahl: RSS %.0f MB, statisch %.0f MB, Grafik %.0f MB" % [_rss_mb(),
+		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
 	var t_enter = Time.get_ticks_msec()
 	ls.chars._on_enter_command("Btn_EnterWorld")
 	await _until(func(): return ls.world != null and ls.world.ready_in_world, 120.0)
@@ -105,7 +125,7 @@ func _run(game: Node) -> void:
 	var t0 = Time.get_ticks_msec()
 	var reached = 0
 	var route_info = []
-	for wp in WAYPOINTS:
+	for wp in _waypoints:
 		var t_ray = Time.get_ticks_usec()
 		var y = w._ground_y(Vector3(wp.x, 300.0, wp.y)) # Bodenhöhe des Punkts (Strahl des Tests, nicht des Spiels)
 		var ray_ms = (Time.get_ticks_usec() - t_ray) / 1000.0
@@ -133,7 +153,7 @@ func _run(game: Node) -> void:
 	_measuring = false
 	var secs = (Time.get_ticks_msec() - t0) / 1000.0
 	var mem1 = _memory()
-	_check("Runde gelaufen: %d / %d Punkte in %.0f s (%s)" % [reached, WAYPOINTS.size(), secs, "; ".join(route_info)], reached == WAYPOINTS.size())
+	_check("Runde gelaufen: %d / %d Punkte in %.0f s (%s)" % [reached, _waypoints.size(), secs, "; ".join(route_info)], reached == _waypoints.size())
 	var sorted = _frames_ms.duplicate()
 	sorted.sort_custom(func(a, b): return a[0] > b[0])
 	var slow = _frames_ms.filter(func(f): return f[0] >= SLOW_MS)
@@ -170,7 +190,71 @@ func _run(game: Node) -> void:
 	if frame_limit > 0.0:
 		_check("längstes Bild %.1f ms < %.0f ms" % [sorted[0][0] if not sorted.is_empty() else 0.0, frame_limit],
 			not sorted.is_empty() and sorted[0][0] < frame_limit)
+	if not _changes.is_empty():
+		await _world_changes(w.map_name, Time.get_ticks_msec() - t_enter)
 	_end(0 if failures == 0 else 1)
+
+# --wechsel: nacheinander in die Maps _changes wechseln (debug_world wie ein Teleport mit Weltwechsel), je Wechsel messen
+func _world_changes(first_map: String, _first_ms: int) -> void:
+	var visits = {} # Map -> [RSS je Besuch]
+	visits[first_map] = [_rss_mb()]
+	var first = {} # Map -> [statisch MB, Ressourcen] beim ersten Besuch
+	first[first_map] = [Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))]
+	var n = 0
+	for m in _changes:
+		n += 1
+		var w_old = ls.world
+		var old_id = w_old.get_instance_id() # die alte Welt wird frei: das Lambda darf sie nicht festhalten
+		var t = Time.get_ticks_msec()
+		var r = await ls.session.debug_world(int(str(m).trim_prefix("s")), STARTS.get(m, Vector3.ZERO))
+		var ok = r["code"] == Proto.Code.OK and r["data"].get("enter") is Dictionary
+		if ok:
+			w_old.ready_in_world = false
+			if w_old.player != null:
+				w_old.player.input_enabled = false
+			ls.change_world(r["data"]["enter"])
+			ok = await _until(func(): return ls.world != null and ls.world.get_instance_id() != old_id and ls.world.ready_in_world, 120.0)
+		var ms = Time.get_ticks_msec() - t
+		_check("Weltwechsel %d nach %s (%d ms, Grenze %d ms)" % [n, m, ms, CHANGE_LIMIT_MS], ok and ms <= CHANGE_LIMIT_MS)
+		if not ok:
+			return
+		_w = ls.world
+		var lt: Dictionary = _w.load_times
+		await create_timer(3.0).timeout # Nachlaufen (Modelle, Effekte) wie beim ersten Betreten
+		var rss = _rss_mb()
+		visits[m] = visits.get(m, []) + [rss]
+		var st = Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
+		var res = int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))
+		if first.has(m):
+			_check("Wiederbesuch %s: statisch %.0f MB (erster Besuch %.0f, Grenze +%.0f), Ressourcen %d (erster %d, Grenze +%.0f %%)" % [
+				m, st, first[m][0], REVISIT_STATIC_MB, res, first[m][1], REVISIT_RES * 100.0],
+				st <= first[m][0] + REVISIT_STATIC_MB and res <= int(first[m][1] * (1.0 + REVISIT_RES)))
+		else:
+			first[m] = [st, res]
+		var keys = lt.keys()
+		keys.sort_custom(func(a, b): return int(lt[a]) > int(lt[b]))
+		print("LAUF-TEST: Wechsel %d nach %s: %d ms (%s); RSS %.0f MB, statisch %.0f MB (Höchststand bisher %.0f), Grafik %.0f MB, Knoten %d, Objekte %d, Ressourcen %d" % [
+			n, m, ms, ", ".join(keys.slice(0, 5).map(func(k): return "%s %d" % [k, int(lt[k])])), rss,
+			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, Performance.get_monitor(Performance.MEMORY_STATIC_MAX) / 1048576.0,
+			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+			int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+			int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))])
+	for m in visits:
+		var v: Array = visits[m]
+		if v.size() > 1:
+			print("LAUF-TEST: %s: RSS je Besuch %s MB (%+.0f MB gegenüber dem ersten)" % [m, ", ".join(v.map(func(x): return "%.0f" % x)),
+				float(v.back()) - float(v[0])])
+
+# Belegter Speicher dieses Prozesses (Linux /proc/self/status VmRSS) in MB, 0 wenn unbekannt
+static func _rss_mb() -> float:
+	var f = FileAccess.open("/proc/self/status", FileAccess.READ)
+	if f == null:
+		return 0.0
+	while not f.eof_reached():
+		var l = f.get_line()
+		if l.begins_with("VmRSS:"):
+			return float(l.trim_prefix("VmRSS:").strip_edges().split(" ")[0]) / 1024.0
+	return 0.0
 
 # Knoten der Karten-Objekte (angelica_world_objects.gd, Sichtweite / Tageszeit) unter der Map
 static func _world_objects(map_root: Node) -> Node:
