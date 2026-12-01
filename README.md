@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor, names and water</summary>
+<summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor, names, water, character eyes and skin</summary>
 
 **Frame rate**
 - Effects that show a small sub-effect at every particle (e.g. the mage's *Finsterer Schutz* with about 1,400 copies)
@@ -36,6 +36,10 @@ an editor plugin that reads the original game data, plus a playable client/serve
   showing through walls.
 - Water refracts the ground through the area's underwater fog and reflects the area's sky, so it turns dark at night
   instead of glowing turquoise (e.g. in the werewolf forest).
+- Player characters have eyes again. The eyeballs sit in a part of the face texture whose alpha is 0; like the
+  original's body shader, that alpha now only masks the skin colour instead of cutting the eyes out.
+- Player skin and hair no longer look pale: a material's glow now scales the texture like the original's lighting
+  (plus its 0.22 extra glow for characters) instead of adding the whole texture on top.
 
 </details>
 
