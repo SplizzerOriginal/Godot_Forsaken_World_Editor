@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor</summary>
+<summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor, names and water</summary>
 
 **Frame rate**
 - Effects that show a small sub-effect at every particle (e.g. the mage's *Finsterer Schutz* with about 1,400 copies)
@@ -30,6 +30,12 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Terrain collision uses height fields instead of triangle meshes: 2.5 → 1.45 million collision triangles, about
   65 MB less RAM. Walking, NPC ground height and auto-pathing behave the same (checked against the old meshes, at most
   3 mm apart).
+
+**Fixes**
+- NPC and player names and quest icons are hidden behind buildings, terrain and trees like in the original instead of
+  showing through walls.
+- Water refracts the ground through the area's underwater fog and reflects the area's sky, so it turns dark at night
+  instead of glowing turquoise (e.g. in the werewolf forest).
 
 </details>
 
