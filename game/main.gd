@@ -22,6 +22,7 @@ const LoginScreen = preload("client/login_screen.gd")
 const Bot = preload("tests/bot.gd")
 const Smoke = preload("tests/smoke.gd")
 const Renderer = preload("client/renderer.gd")
+const TEXTURE_ARRAY = "res://addons/PWE-Manager/MAP/angelica_texture_array.gd"
 const Audio = preload("client/audio.gd")
 const ResourceMonitor = preload("client/resource_monitor.gd")
 
@@ -54,6 +55,9 @@ func _ready() -> void:
 				get_tree().quit() # der neue Start mit dem gewählten Renderer übernimmt
 				return
 			Renderer.apply_vsync(bool(Settings.new("client").value("vsync")))
+			# Gelände-Arrays: Bilder nach dem Aufbau freigeben (angelica_texture_array.gd keep_images, P7 F)
+			if ResourceLoader.exists(TEXTURE_ARRAY):
+				load(TEXTURE_ARRAY).keep_images = false
 			_add(Audio.new(), "Klang")
 			_add(ResourceMonitor.new(), "Ressourcenmonitor") # an / aus im Einstellungsfenster (Einstellung resmon)
 			_add(Net.new(), "Net")

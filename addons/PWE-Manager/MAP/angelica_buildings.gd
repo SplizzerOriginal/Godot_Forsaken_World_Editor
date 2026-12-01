@@ -417,7 +417,7 @@ func _material(tex_name: String, two_sided: bool) -> ShaderMaterial:
 		if src == "":
 			_warn("Gebäude-Textur " + tex_name + " nicht gefunden")
 		else:
-			var tex = _builder.texture_file(src, "Gebäude-Textur " + tex_name)
+			var tex = _builder.texture_file(src, "Gebäude-Textur " + tex_name, true)
 			importer.take_builder(_builder) # Hinweise und geschriebene Dateien
 			if tex != null:
 				mat.set_shader_parameter("texture_albedo", tex)

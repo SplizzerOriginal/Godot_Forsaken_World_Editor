@@ -425,12 +425,16 @@ func _texture(ski: Dictionary, tex_name: String) -> Texture2D:
 	if src == "":
 		_warn(ski["path"].get_file() + ": Textur " + tex_name + " nicht gefunden")
 		return null
-	return texture_file(src, ski["path"].get_file() + ": Textur " + tex_name)
+	return texture_file(src, ski["path"].get_file() + ": Textur " + tex_name, true)
 
 # Textur der Spieldaten laden (kopiert bzw. als .res gespeichert, siehe texture_dest), auch für GFX
-func texture_file(src: String, label: String) -> Texture2D:
-	if _tex_cache.has(src):
-		return _tex_cache[src]
+# compress: Bilder, die als .res gespeichert werden (.tga / .bmp, selbst entpackte .dds), mit Mipmaps und DXT1 / DXT5 (wie die
+# .dds des Originals) - für Gebäude und Modelle (Performance-Fahrplan P7 F: s1 hatte 49 MB unkomprimierte RGB8-Texturen,
+# 1024 x 1024 = 4 MB statt 0,7 MB); Effekte, Oberfläche und Normal-Maps bleiben unverändert
+func texture_file(src: String, label: String, compress: bool = false) -> Texture2D:
+	var key = src + ("|c" if compress else "")
+	if _tex_cache.has(key):
+		return _tex_cache[key]
 	var tex: Texture2D = null
 	var dest: String = texture_dest.call(src)
 	var dds = src.get_extension().to_lower() == "dds"
@@ -463,6 +467,8 @@ func texture_file(src: String, label: String) -> Texture2D:
 		if not dds:
 			img = _fs().image_from_bytes(bytes, src.get_extension())
 		if img != null and not img.is_empty():
+			if compress:
+				img = compressed(img)
 			tex = ImageTexture.create_from_image(img)
 			if dest != "":
 				dest = dest.get_basename() + ".res"
@@ -473,8 +479,19 @@ func texture_file(src: String, label: String) -> Texture2D:
 				written.append(dest)
 	if tex == null:
 		_warn(label + " nicht lesbar")
-	_tex_cache[src] = tex
+	_tex_cache[key] = tex
 	return tex
+
+# Mipmaps und S3TC: ohne Alpha DXT1, mit Alpha DXT5 (schon komprimierte Bilder bleiben)
+static func compressed(img: Image) -> Image:
+	if img.is_compressed():
+		return img
+	if img.detect_alpha() == Image.ALPHA_NONE and img.get_format() != Image.FORMAT_RGB8:
+		img.convert(Image.FORMAT_RGB8)
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_SRGB)
+	return img
 
 # Datei-Zugriff (angelica_files.gd); Bauer nur für Bilder (z.B. der Oberfläche) haben keinen und
 # bekommen hier einen, Pfade sind dann absolut
