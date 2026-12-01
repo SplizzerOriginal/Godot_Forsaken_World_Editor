@@ -376,6 +376,13 @@ func _npcs(w) -> void:
 	_check("Lady Vestry mit Namen in NPC-Farbe (%s)" % (vestry.label.text.replace("\n", " ") if vestry != null else "fehlt"),
 		vestry != null and vestry.label.text.length() > 2 and not vestry.label.text.is_valid_int()
 		and vestry.label.modulate.is_equal_approx(NpcData._argb(NpcData.NPC_COLOR)))
+	# B11: Namen und Quest-Symbole mit Tiefentest wie im Original (CECNPC::FillPateContent: Text in der Tiefe des Kopfpunkts) -
+	# Gebäude davor verdecken sie. Ohne Fenster nur die Einstellung; mit Fenster ein Brett zwischen Kamera und einem freien Namen
+	var depth_set = w.npcs.values().all(func(n): return (n.label == null or not n.label.no_depth_test) and (n.quest_icon == null or not n.quest_icon.no_depth_test))
+	var cover = ["ohne Fenster nur die Einstellung", true]
+	if DisplayServer.get_name() != "headless":
+		cover = await _name_cover(w)
+	_check("Namen und Quest-Symbole mit Tiefentest: %s" % cover[0], depth_set and cover[1])
 	await _physics(2)
 	var off = []
 	for n in w.npcs.values():
@@ -2686,6 +2693,91 @@ func _action_files(w, act: String) -> Array:
 # Von diesen Dateien die, die erst beim Abspielen geladen wurden: [[Datei, ms], ...]
 func _late_loads(w, files: Array) -> Array:
 	return w.attack_fx.late_loads.filter(func(l): return str(l[0]) in files)
+
+# B11: ein freier NPC-Name (6 - 30 m, kein Gebäude dazwischen) ist im Bild zu sehen; ein undurchsichtiges Brett auf halbem
+# Weg zur Kamera verdeckt ihn ganz -> [Text, ok]
+func _name_cover(w) -> Array:
+	var cam: Camera3D = w.player.camera
+	var size = Vector2(root.get_visible_rect().size)
+	var space = w.player.get_world_3d().direct_space_state
+	var best = null
+	var best_d = INF
+	for n in w.npcs.values():
+		if n.dead or n.label == null or not n.label.is_visible_in_tree():
+			continue
+		var p: Vector3 = n.label.global_position
+		var d = p.distance_to(cam.global_position)
+		if d < 6.0 or d > 30.0 or cam.is_position_behind(p):
+			continue
+		var s = cam.unproject_position(p)
+		if s.x < 100.0 or s.y < 100.0 or s.x > size.x - 100.0 or s.y > size.y - 100.0:
+			continue
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(cam.global_position, p, 1)).is_empty():
+			continue
+		if d < best_d:
+			best = n
+			best_d = d
+	if best == null:
+		return ["kein freier Name 6 - 30 m im Bild", false]
+	var r = _label_rect(cam, best.label, size)
+	var on = await _capture()
+	best.label.visible = false
+	var off = await _capture()
+	best.label.visible = true
+	var seen = _px_diff(on, off, r)
+	# Brett: undurchsichtig, ohne Licht, auf halbem Weg zur Kamera, quer zum Blick
+	var board = MeshInstance3D.new()
+	var bm = BoxMesh.new()
+	bm.size = Vector3(4.0, 3.0, 0.05)
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.2, 0.6, 0.9)
+	bm.material = mat
+	board.mesh = bm
+	w.add_child(board)
+	var mid = cam.global_position.lerp(best.label.global_position, 0.5)
+	board.global_position = mid
+	board.look_at(cam.global_position, Vector3.UP)
+	var on2 = await _capture()
+	best.label.visible = false
+	var off2 = await _capture()
+	best.label.visible = true
+	board.queue_free()
+	var hidden = _px_diff(on2, off2, r)
+	return ["%s in %.0f m: frei %d Bildpunkte des Namens, hinter einem Brett %d (Bereich %s)" % [best.label.text.replace("\n", " "),
+		best_d, seen, hidden, str(r)], seen > 30 and hidden <= 2]
+
+func _capture() -> Image:
+	await _frames(2)
+	await RenderingServer.frame_post_draw
+	return root.get_texture().get_image()
+
+# Bildschirm-Rechteck eines Billboard-Labels (zur Kamera gedreht: Breite / Höhe entlang der Kamera-Achsen)
+func _label_rect(cam: Camera3D, l: Label3D, size: Vector2) -> Rect2i:
+	var ab = l.get_aabb()
+	var c = l.global_transform * ab.get_center()
+	var right = cam.global_basis.x.normalized() * ab.size.x * 0.5
+	var up = cam.global_basis.y.normalized() * ab.size.y * 0.5
+	var lo = Vector2(INF, INF)
+	var hi = Vector2(-INF, -INF)
+	for corner in [c - right - up, c + right - up, c - right + up, c + right + up]:
+		var s = cam.unproject_position(corner)
+		lo = lo.min(s)
+		hi = hi.max(s)
+	lo = lo.clamp(Vector2.ZERO, size - Vector2.ONE)
+	hi = hi.clamp(Vector2.ZERO, size - Vector2.ONE)
+	return Rect2i(Vector2i(lo), Vector2i(hi - lo) + Vector2i.ONE)
+
+# Bildpunkte, die sich im Rechteck unterscheiden
+func _px_diff(a: Image, b: Image, r: Rect2i) -> int:
+	var n = 0
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var ca = a.get_pixel(x, y)
+			var cb = b.get_pixel(x, y)
+			if absf(ca.r - cb.r) + absf(ca.g - cb.g) + absf(ca.b - cb.b) > 0.1:
+				n += 1
+	return n
 
 func _shot(shot_name: String) -> void:
 	await _frames(3)

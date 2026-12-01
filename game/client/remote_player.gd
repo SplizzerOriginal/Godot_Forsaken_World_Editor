@@ -61,8 +61,7 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 	label.pixel_size = 0.004
 	label.font_size = 40
 	label.outline_size = 10
-	label.modulate = Color(1.0, 0.95, 0.75)
-	label.no_depth_test = true
+	label.modulate = Color(1.0, 0.95, 0.75) # mit Tiefentest wie die NPC-Namen (B11)
 	add_child(label)
 	var pick = Area3D.new()
 	pick.name = "Auswahl"

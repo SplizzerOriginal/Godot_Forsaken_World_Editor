@@ -8,7 +8,9 @@ extends Node3D
 # Server (npc_enter);
 # npc_move: läuft mit dem Tempo des Servers geradeaus zum Ziel, die Höhe folgt dem Boden
 # (Strahl nach unten auf Ebene 1: Terrain und Gebäude) und endet genau am Ziel.
-# Namen ab NAME_RANGE ausgeblendet. Fehlt das Modell, steht ein Platzhalter (Kapsel) da.
+# Namen ab NAME_RANGE weich ausgeblendet. Namen und Quest-Symbol mit Tiefentest wie im Original (CECNPC::FillPateContent:
+# der Text liegt in der Tiefe des Kopfpunkts) - Gebäude, Gelände und Bäume davor verdecken sie Pixel für Pixel (B11).
+# Fehlt das Modell, steht ein Platzhalter (Kapsel) da.
 # Gedreht wird nur bis zur Richtung (P7 D: sonst bekam jedes Modell jedes Bild eine neue Lage samt Skelett und Netzen).
 # Klick-Auswahl: Kapsel in Modellhöhe auf Ebene PICK_LAYER (Meta "pick_id" = ID, local_player.gd).
 # Quest-Symbol über dem Namen (set_quest_icon, Bild aus quest_data.gd: annehmbar / abschließbar ...).
@@ -76,7 +78,6 @@ func setup(entry: Array, info: Dictionary, scene: PackedScene, display_name: Str
 	label.font_size = 36
 	label.outline_size = 10
 	label.modulate = color
-	label.no_depth_test = true
 	label.visibility_range_end = NAME_RANGE
 	label.visibility_range_end_margin = NAME_FADE
 	label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
@@ -138,7 +139,6 @@ func set_quest_icon(tex: Texture2D) -> void:
 		quest_icon.name = "QuestSymbol"
 		quest_icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		quest_icon.pixel_size = 0.012
-		quest_icon.no_depth_test = true
 		quest_icon.render_priority = 1
 		quest_icon.visibility_range_end = NAME_RANGE
 		quest_icon.visibility_range_end_margin = NAME_FADE
