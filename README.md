@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor, names, water, character eyes and skin</summary>
+<summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor, names, water, character eyes and skin, day and night, real shadows</summary>
 
 **Frame rate**
 - Effects that show a small sub-effect at every particle (e.g. the mage's *Finsterer Schutz* with about 1,400 copies)
@@ -30,6 +30,23 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Terrain collision uses height fields instead of triangle meshes: 2.5 → 1.45 million collision triangles, about
   65 MB less RAM. Walking, NPC ground height and auto-pathing behave the same (checked against the old meshes, at most
   3 mm apart).
+
+**Light, day and night**
+- Characters, NPCs, monsters and map models are lit like the original's fixed-function lighting: texture × (glow +
+  ambient + sun) computed in the same colour values as the original, so the lit side is no longer too dark and NPCs no
+  longer look pale. NPCs and monsters get the original's 0.22 extra glow. The sun wraps softly around to the shadow
+  side instead of cutting off sharply. Vulkan and OpenGL give the same values.
+- Day and night follow the server clock like the original: one game day lasts four real hours, with dawn from 3:00 to
+  7:00 and dusk from 18:00 to 21:00 game time. Terrain and buildings blend from their day to their night lighting, as do
+  sun, ambient light, fog and sky; effects, sounds and music switch to night past the halfway point. Each area of a map
+  now uses its own light, with the original's transition time.
+- The vampire area (Morgental), the werewolf forest (Dunkelmond-Wald) and the Düsterwald stay at night with a brighter
+  moonlight.
+- Real shadows of the sun: buildings, characters, NPCs and map models cast them onto characters, terrain and buildings.
+  The "Shadow" slider in the settings now works (off, 40, 80, 160 or 320 m). Baked building shadows and real ones don't
+  stack, so only characters' shadows and characters standing in a building's shadow are new.
+- Hovering the area name above the minimap shows realm, region and server, ping and server time like the original.
+- Needs a new **EXPORT** for the night lighting of terrain and buildings; older exports stay at day lighting.
 
 **Fixes**
 - NPC and player names and quest icons are hidden behind buildings, terrain and trees like in the original instead of
