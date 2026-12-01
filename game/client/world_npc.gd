@@ -9,6 +9,7 @@ extends Node3D
 # npc_move: läuft mit dem Tempo des Servers geradeaus zum Ziel, die Höhe folgt dem Boden
 # (Strahl nach unten auf Ebene 1: Terrain und Gebäude) und endet genau am Ziel.
 # Namen ab NAME_RANGE ausgeblendet. Fehlt das Modell, steht ein Platzhalter (Kapsel) da.
+# Gedreht wird nur bis zur Richtung (P7 D: sonst bekam jedes Modell jedes Bild eine neue Lage samt Skelett und Netzen).
 # Klick-Auswahl: Kapsel in Modellhöhe auf Ebene PICK_LAYER (Meta "pick_id" = ID, local_player.gd).
 # Quest-Symbol über dem Namen (set_quest_icon, Bild aus quest_data.gd: annehmbar / abschließbar ...).
 # Kampf (configs\actions_npc.txt): play_attack 普通攻击1 / 2 (sonst 攻击1 / 攻击), play_hurt 受伤1,
@@ -27,6 +28,7 @@ const RUN_FROM = 2.5 # m/s
 const IDLE_MIN = 8.0
 const IDLE_MAX = 20.0
 const TURN_RATE = 10.0
+const TURN_DONE = 0.0005 # rad: so nah an der Richtung wird nicht mehr gedreht
 const GROUND_UP = 0.6 # Strahl ab so weit über der Höhe (nicht höher: Vordächer, Tische über NPCs) ...
 const GROUND_DOWN = 4.0 # ... bis so weit darunter
 const LABEL_GAP = 0.35
@@ -232,7 +234,8 @@ func _play_once(act: String) -> void:
 	_idle_end = anim.get_animation(act).length
 
 func _process(delta: float) -> void:
-	if model != null:
+	# mit Toleranz: rotation.y ist float32, _dir float64 - gleich sind sie fast nie
+	if model != null and absf(angle_difference(model.rotation.y, _dir)) > TURN_DONE:
 		model.rotation.y = lerp_angle(model.rotation.y, _dir, clampf(TURN_RATE * delta, 0.0, 1.0))
 	if dead:
 		return

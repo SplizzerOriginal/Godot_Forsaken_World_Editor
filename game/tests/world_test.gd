@@ -424,6 +424,31 @@ func _npcs(w) -> void:
 	var arrived = walker != null and is_instance_valid(walker) and not walker.is_moving() \
 		and Vector2(walker.position.x - goal.x, walker.position.z - goal.z).length() < 0.01
 	_check("Monster läuft umher und hält am Ziel des Servers (%s, %.0f m entfernt)" % [str(tid) if tid != 0 else "keins", best], arrived)
+	# P7 D: stehende NPCs drehen nicht weiter (Modell genau in Richtung); Effekt-Lichter fern / außerhalb des Bildes seltener
+	await create_timer(1.5).timeout
+	var turning = 0
+	var standing = 0
+	for n in w.npcs.values():
+		if not n.dead and n.model != null and not n.is_moving():
+			standing += 1
+			turning += int(absf(angle_difference(n.model.rotation.y, n._dir)) > n.TURN_DONE)
+	var l_near = 0
+	var l_near_every = 0
+	var l_far = 0
+	var l_far_slow = 0
+	var cam_pos = w.player.camera.global_position
+	for l in get_root().find_children("*", "OmniLight3D", true, false):
+		if not "lod_step" in l or not l.is_visible_in_tree() or not l.can_process(): # ferne Map-Objekte ruhen
+			continue
+		var d = l.global_position.distance_to(cam_pos) - l.omni_range
+		if d <= 0.0:
+			l_near += 1
+			l_near_every += int(l.lod_step == 0.0)
+		elif d > 30.0:
+			l_far += 1
+			l_far_slow += int(l.lod_step > 0.0)
+	_check("je Bild nur das Nötige: %d von %d stehenden NPCs drehen noch; Effekt-Lichter in Reichweite %d (jedes Bild %d), weiter als 30 m %d (seltener %d)" % [
+		turning, standing, l_near, l_near_every, l_far, l_far_slow], turning <= 2 and l_near_every == l_near and l_far_slow == l_far)
 
 
 # HUD: Werte, Ziel (Tab, Klick, F1, Esc), Chat, Skin-Wechsel
