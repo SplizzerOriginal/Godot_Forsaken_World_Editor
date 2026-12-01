@@ -101,6 +101,8 @@ const Audio = preload("../client/audio.gd")
 const Music = preload("../client/music.gd")
 const Renderer = preload("../client/renderer.gd")
 const ResourceMonitor = preload("../client/resource_monitor.gd")
+const DayNight = preload("../client/day_night.gd")
+const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const VESTRY = 14429
 const ADAM = 14432
 const JOHNNY = 21041
@@ -192,6 +194,7 @@ func _run(game: Node) -> void:
 	_gfx_refresh(w)
 	_shader_pool(w)
 	await _fog_and_sight(w)
+	await _light(w)
 	await _settings_and_music(w)
 	await _midmap(w)
 	# Kollision: mit Kacheln (P5-C) in den Kacheln, sonst vorab beim Map-Import gespeichert (P2b)
@@ -1297,6 +1300,103 @@ func _mage_projectile(w) -> void:
 # Alte Importe (B10 Teil 4): beim Laden neu gebaute Modelle / Karten-Effekte zählen, Warteschlange leer; dazu der Weg selbst
 # an einer künstlich veralteten Modell-Szene (Stempel entfernt: CoGfx neu, Stempel aktuell) und einem getauschten Karten-Effekt
 # Nebel und Sichtweite (Performance-Fahrplan P5-B): am Start von s9 der Standardbereich (Tag 50 - 200 m, #66b5c6), Sichtstufe 3
+# Licht (Licht-Fahrplan L1 - L4): Server-Uhr und Namen aus world_ready, Tag-Nacht-Faktor nach der Tageszeit, Licht der
+# Gegend auf Sonne / Umgebung / Shader, feste Tageszeit Mitternacht und Mittag (Nacht für Effekte, Nachtwerte), NPCs mit
+# Licht-Teil und Zusatz-Leuchten, Tooltip der Minikarte, Schatten-Stufen und Regler, Schattenwerfer
+func _light(w) -> void:
+	var dn_obj = w.day_night
+	var lag = absf(dn_obj.server_unix() - Time.get_unix_time_from_system())
+	_check("Server-Uhr aus world_ready: Abstand %.1f s, Zone %d s; Realm %s, Region %s, Server %s" % [lag, dn_obj.zone,
+		w.server_info.get("realm", ""), w.server_info.get("region", ""), w.server_info.get("server", "")],
+		dn_obj.has_time and lag < 5.0 and str(w.server_info.get("server", "")) != "")
+	var want = DayNight.factor(dn_obj.time_of_day())
+	var sun: DirectionalLight3D = w.map_root.get_node_or_null("Sun")
+	var env: Environment = w._environment()
+	var l: Dictionary = w.fog.light() if w.fog != null else {}
+	_check("Tag-Nacht-Faktor %.3f (Tageszeit %.3f -> %.3f), Sonne %s, Umgebung %s wie die Gegend, Licht der Map nicht mehr umgeschaltet" % [
+		w.dn, dn_obj.time_of_day(), want, sun.light_color.to_html(false) if sun != null else "-", env.ambient_light_color.to_html(false) if env != null else "-"],
+		absf(w.dn - want) < 0.01 and not l.is_empty() and sun != null and sun.light_color.is_equal_approx(l["sun"])
+		and env.ambient_light_color.is_equal_approx(l["ambient"]) and w.tiles != null and not w.tiles.Switch_Light)
+	var area = w.fog.area_at(w.player.global_position) if w.fog != null else {}
+	for t in [[0.0, 1.0], [0.5, 0.0]]:
+		dn_obj.fixed_time = t[0]
+		await _frames(3)
+		var lt: Dictionary = area.get("light", {})
+		var sun_want: Color = lt.get("sun_n" if t[1] > 0.5 else "sun", Color.BLACK)
+		# zuletzt an die Shader gegebene Werte (global_shader_parameter_get ist nur im Editor erlaubt: "should never be used
+		# outside the editor")
+		var g = w._light_key[3] if w._light_key.size() > 3 else null
+		_check("Feste Tageszeit %02d:00: Faktor %.2f, Nacht %s, Sonne %s (Bereich %s), Shader-Wert %s" % [int(t[0] * 24.0), w.dn,
+			str(w.tiles.Night), sun.light_color.to_html(false), sun_want.to_html(false), str(g)],
+			absf(w.dn - t[1]) < 0.001 and w.tiles.Night == (t[1] > 0.5) and sun.light_color.is_equal_approx(sun_want)
+			and g != null and absf(float(g) - t[1]) < 0.002)
+	dn_obj.fixed_time = -1.0
+	await _frames(2)
+	# NPCs: Licht-Teil und Zusatz-Leuchten
+	var n_ok = 0
+	var n_bad = []
+	for n in w.npcs.values():
+		if n.model == null or n.anim == null:
+			continue
+		for mi in n.model.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh == null or _in_gfx(mi, n.model):
+				continue
+			for s in mi.mesh.get_surface_count():
+				var m = mi.get_active_material(s)
+				if m is ShaderMaterial and m.has_meta(ModelLight.META) and float(m.get_meta(ModelLight.META)) > 0.2199:
+					n_ok += 1
+				else:
+					n_bad.append("%s %s" % [n.name, m.get_class() if m != null else "ohne"])
+		if n_ok > 30:
+			break
+	_check("NPC-Flächen mit Licht-Teil und Zusatz-Leuchten 0,22: %d%s" % [n_ok, (" - ohne: " + ", ".join(n_bad.slice(0, 5))) if not n_bad.is_empty() else ""],
+		n_ok > 0 and n_bad.is_empty())
+	# Tooltip der Minikarte
+	var h = w.hud
+	h._on_bar_entered()
+	await _frames(1)
+	var tip: String = h.tooltip_text()
+	h._on_bar_exited()
+	var re = RegEx.create_from_string("\\d\\d:\\d\\d")
+	_check("Tooltip Gebietsname: '%s'" % tip.replace("\n", " | "), tip.contains("Ping") and re.search(tip) != null
+		and tip.contains(str(w.server_info.get("server", "?"))) and h.tooltip_text() == "")
+	# Schatten: Stufe aus den Einstellungen beim Betreten, Regler wirkt sofort, Verwerfen stellt zurück
+	var saved = int(Settings.new("client").value("shadow"))
+	var casters = w.map_nodes("Buildings").all(func(b): return b.find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.layers & ModelLight.SHADOW_LAYER))
+	var own = w.player.model.find_children("*", "MeshInstance3D", true, false).filter(func(mi): return mi.layers & ModelLight.SHADOW_LAYER).size() if w.player.model != null else 0
+	_check("Schatten beim Betreten: Stufe %d (Einstellung %d), Sonne %s, Werfer-Maske %s; Gebäude werfen %s, eigene Figur %d Netze" % [
+		w.shadow_level, saved, str(sun.shadow_enabled), str(sun.shadow_caster_mask == ModelLight.SHADOW_LAYER), str(casters), own],
+		w.shadow_level == saved and sun.shadow_enabled == (saved > 0) and (saved == 0 or sun.shadow_caster_mask == ModelLight.SHADOW_LAYER)
+		and casters and own > 0)
+	h.open_settings()
+	await _frames(1)
+	var d = h.dlg(h.SETTINGS)
+	var slider = d.item("Slider_Shadow") if d != null else null
+	if slider == null:
+		_check("Regler Schatten im Einstellungsfenster", false)
+		return
+	d.set_level("Slider_Shadow", 0)
+	h._on_settings_command("shadow")
+	await _frames(1)
+	var off = not sun.shadow_enabled and w.shadow_level == 0
+	d.set_level("Slider_Shadow", 4)
+	h._on_settings_command("shadow")
+	await _frames(1)
+	var far = sun.shadow_enabled and absf(sun.directional_shadow_max_distance - 320.0) < 0.1
+	h.close_settings(true)
+	await _frames(1)
+	_check("Regler Schatten: 0 -> aus %s, 4 -> 320 m %s, Verwerfen -> Stufe %d" % [str(off), str(far), w.shadow_level],
+		off and far and w.shadow_level == saved and sun.shadow_enabled == (saved > 0))
+
+# Liegt node in einem Effekt (CoGfx: Knoten mit Skript aus GFX/) unter stop?
+func _in_gfx(node: Node, stop: Node) -> bool:
+	var p = node
+	while p != null and p != stop:
+		if ModelLight._is_gfx(p):
+			return true
+		p = p.get_parent()
+	return false
+
 # (Faktor 0,8): Tiefennebel 40 - 160 m, Hintergrund = Nebelfarbe, Kamera 1.000 m, Gebäude und Effekte / Modelle bis 120 + 64 m;
 # der Regler Sichtweite auf 4 wirkt sofort (Nebel 50 - 200 m, Weiten 160 + 64 m), Verwerfen stellt Stufe 3 wieder her
 func _fog_and_sight(w) -> void:
@@ -1407,7 +1507,7 @@ func _settings_and_music(w) -> void:
 	var m = ls.music
 	var keep = Settings.new("client")
 	var orig = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon", "vsync"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync"]:
 		orig[k] = keep.value(k)
 	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
 	var pos = w.player.global_position
