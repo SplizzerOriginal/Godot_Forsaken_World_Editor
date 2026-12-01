@@ -25,6 +25,13 @@ extends CharacterBody3D
 # Kampfzustand (wie CECPlayer::SetIsFighting(true, 6000)): mark_fight() bei Angriff und Treffer, bis
 # FIGHT_TIME s nach dem letzten; dann hängen die Waffen in der Hand (angelica_player.gd place_weapons),
 # Stehen / Rennen sind 战斗站立 / 战斗奔跑_<Waffenart>; danach wieder Rücken bzw. Gürtel.
+# Seitenrichtig (MIRROR_VIEW, Wunsch des Spielers 01.12.): Maps und Modelle behalten die Angelica-Koordinaten (Direct3D rechnet
+# linkshändig, Godot rechtshändig), mit einer normalen Kamera erscheint daher alles seitenverkehrt - die Map wie die Figuren
+# (gemessen: der Haken der rechten Hand HH_righthandweapon liegt zur Laufrichtung links). Die Kamera ist deshalb waagrecht
+# gespiegelt (Skalierung -1 auf ihrer X-Achse; Godot zeichnet das richtig, Vulkan und GL, Rückseiten inklusive): Welt, Figuren
+# und Schrift auf Texturen wie im Original; Billboards (Namen, GFX) entstehen im Kamera-Raum und bleiben lesbar; Mausstrahl
+# (project_ray_*), unproject_position und 3D-Ton (Kamera als Hörer) rechnen mit derselben Kamera und passen von selbst. Nur
+# was die Kamera-Rechte als Bildschirm-Rechts nimmt, dreht sich um: A / D und das Drehen mit der rechten Maustaste.
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
@@ -51,6 +58,7 @@ const ANIM = {"stand": "站立_通用", "walk": "行走_通用", "run": "奔跑_
 const FIGHT_ANIM = {"stand": "战斗站立_%s", "run": "战斗奔跑_%s"} # Waffenart
 const FIGHT_TIME = 6.0 # s
 const PLAYER_MODEL = "res://addons/PWE-Manager/ECM/angelica_player.gd"
+const MIRROR_VIEW = true # Kamera gespiegelt = Ansicht wie das Original (auch char_preview.gd, Minimap in hud.gd)
 
 signal picked(id: int)
 signal route_finished(arrived: bool)
@@ -122,10 +130,16 @@ func setup(p_model: Node3D, p_height: float) -> void:
 	arm.margin = 0.2
 	arm.add_excluded_object(get_rid())
 	cam_pitch.add_child(arm)
+	# der SpringArm setzt die Lage seines Kindes jedes Bild neu (ohne Skalierung): die Spiegelung sitzt daher eine Ebene tiefer
+	var holder = Node3D.new()
+	holder.name = "Kamerahalter"
+	arm.add_child(holder)
 	camera = Camera3D.new()
 	camera.far = 2000.0
 	camera.fov = 60.0
-	arm.add_child(camera)
+	if MIRROR_VIEW:
+		camera.scale = Vector3(-1, 1, 1)
+	holder.add_child(camera)
 	camera.current = true
 	_play("stand")
 
@@ -330,6 +344,8 @@ func _physics_process(delta: float) -> void:
 	var wish = Vector2.ZERO
 	if input_enabled and not rooted:
 		wish.x = _axis(KEY_D, KEY_RIGHT) - _axis(KEY_A, KEY_LEFT)
+		if MIRROR_VIEW:
+			wish.x = -wish.x # Bildschirm-Rechts = -X der gespiegelten Kamera
 		wish.y = _axis(KEY_S, KEY_DOWN) - _axis(KEY_W, KEY_UP)
 	if rooted:
 		stop_route(false)
@@ -464,7 +480,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var mm = event as InputEventMouseMotion
 	if mm != null and _turning:
-		cam_yaw.rotation.y -= mm.relative.x * MOUSE_TURN
+		cam_yaw.rotation.y += mm.relative.x * MOUSE_TURN * (1.0 if MIRROR_VIEW else -1.0)
 		cam_pitch.rotation.x = clampf(cam_pitch.rotation.x - mm.relative.y * MOUSE_TURN, PITCH_MIN, PITCH_MAX)
 		return
 	var k = event as InputEventKey

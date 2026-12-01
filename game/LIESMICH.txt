@@ -434,13 +434,16 @@ In der Welt
   Minimap läuft zu diesem Punkt (Ziel-Marke auf der Minimap). Bewegungstasten oder ein Klick in die
   Welt brechen ab; kommt die Figur nicht weiter, sucht sie bis zu zweimal neu, dann bricht sie mit
   einer Meldung ab. Die Minimap zeigt das Kartenbild (surfaces\minimaps, Lage aus
-  script\InstanceWorld.lua) waagrecht gespiegelt, weil die Maps in Godot die Angelica-Koordinaten
-  behalten und die Welt dadurch gespiegelt erscheint; so passt sie zur sichtbaren Welt (die
-  Buchstaben O / W am Rahmen gehören zum Original-Bild).
+  script\InstanceWorld.lua) wie das Original (Osten rechts).
+  Seitenrichtig (01.12.): Maps und Modelle behalten die Angelica-Koordinaten (Direct3D rechnet linkshändig, Godot
+  rechtshändig) - mit einer normalen Kamera erschien alles seitenverkehrt, die Map wie die Figuren (Haken der rechten
+  Hand zur Laufrichtung links). Die Kamera ist daher waagrecht gespiegelt (client/local_player.gd MIRROR_VIEW, ebenso
+  die Figurenvorschau): Welt, Figuren, Schrift auf Texturen, Minimap und Gebietskarte passen zusammen wie im Original;
+  A / D und das Drehen mit der rechten Maustaste sind darauf abgestimmt.
   Gebietskarte (M, Win_MidMap, Bug-Fahrplan B31a): Bild des Gebiets am Ort (surfaces\midmaps, Bereich und
   Markierungen aus script\InstanceWorld.lua; Detailkarte mit "Höher" zur ganzen Map, "Zurück" zum eigenen
-  Gebiet) wie im Original und lesbar - also nicht gespiegelt, Cursor (Host.tga, Spitze in Blickrichtung) und
-  Marken nach den Angelica-Koordinaten.
+  Gebiet) wie im Original und lesbar, Cursor (Host.tga, Spitze in Blickrichtung) und Marken nach den
+  Angelica-Koordinaten.
   Maus = Koordinaten, Klick = Autoroute zum Kartenpunkt; "NPC-Liste" = Namen der Markierungen des Gebiets
   (Doppelklick läuft hin), "NPC-Symbolliste" = Häkchen nach Name bzw. nach Funktion (Teleporter, Lehrer,
   Laden ...), sie bestimmen die Marken auf der Karte; Monster-Liste aus den Spawns der Map mit Stufe, Häkchen

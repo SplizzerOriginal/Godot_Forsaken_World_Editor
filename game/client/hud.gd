@@ -33,9 +33,9 @@ extends Node
 #                    Linksklick auf die Karte = Autoroute dorthin (Signal map_route_requested; world_screen nimmt
 #                    einen Teleporter, wenn er den Weg abkürzt, B31e); Name der
 #                    Map aus InstanceStr.lua.
-#                    Die Maps behalten die Angelica-Koordinaten, in Godot ist die Welt dadurch gespiegelt
-#                    (Blick nach +Z: +X links): Bild und Marken sind deshalb waagrecht gespiegelt, damit
-#                    die Minimap zur sichtbaren Welt passt
+#                    Bild und Marken wie im Original (+X rechts, +Z oben): die Kamera ist gespiegelt
+#                    (local_player.gd MIRROR_VIEW), die Welt erscheint seitenrichtig; ohne die Spiegelung
+#                    wäre die Welt seitenverkehrt und die Minimap müsste es auch sein
 #   Win_Inventory    Inventar (B oder Knopf "Inventar", CDlgInventory): Plätze Item_00 - 47 (ab der Größe
 #                    der Tasche gesperrt), Symbole mit Anzahl, Goldmünzen und Seelenmünzen (Z4; Diamant / Gold / Silber / Kupfer wie
 #                    SetMoneyTextCtrl), Belegung; Rechtsklick benutzt (Quest-Würfel wie der EXP-Cocktail) bzw. legt
@@ -100,6 +100,7 @@ const Audio = preload("audio.gd")
 const Renderer = preload("renderer.gd")
 const ResourceMonitor = preload("resource_monitor.gd")
 const Proto = preload("../common/protocol.gd")
+const LocalPlayer = preload("local_player.gd")
 const LUA = "res://addons/PWE-Manager/Data/angelica_lua.gd"
 const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
 const DOMAIN = "res://addons/PWE-Manager/Data/angelica_domain.gd" # Gebiete der Weltkarte (data\domain.dat)
@@ -3583,7 +3584,7 @@ func _setup_minimap() -> void:
 	mat.set_shader_parameter("mask_tex", aui.texture("InGame\\MiniMapMask.tga"))
 	var half = RADAR_DIAMETER * MAP_ZOOM * 0.5
 	if _map_rect.size.x != 0.0:
-		mat.set_shader_parameter("half_size", Vector2(-half / absf(_map_rect.size.x), half / absf(_map_rect.size.y))) # gespiegelt
+		mat.set_shader_parameter("half_size", Vector2(_radar_mx() * half / absf(_map_rect.size.x), half / absf(_map_rect.size.y)))
 	_radar.material = mat
 	area.add_child(_radar)
 	_radar_marks = RadarMarks.new()
@@ -3607,7 +3608,7 @@ func _setup_minimap() -> void:
 func set_route_target(pos) -> void:
 	route_target = pos
 
-# Linksklick auf die Minimap -> Weltpunkt (gespiegelt wie die Anzeige)
+# Linksklick auf die Minimap -> Weltpunkt
 func _on_radar_input(event: InputEvent) -> void:
 	var mb = event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
@@ -3618,7 +3619,11 @@ func _on_radar_input(event: InputEvent) -> void:
 
 # Abstand zur Mitte der Minimap (Pixel) -> Weltpunkt (x, z)
 func radar_to_world(off: Vector2) -> Vector2:
-	return Vector2(_radar_pos.x - off.x / _radar_scale, _radar_pos.z - off.y / _radar_scale)
+	return Vector2(_radar_pos.x + _radar_mx() * off.x / _radar_scale, _radar_pos.z - off.y / _radar_scale)
+
+# +X der Welt auf der Minimap: rechts wie im Original (1), bei ungespiegelter Kamera links (-1) wie die sichtbare Welt
+static func _radar_mx() -> float:
+	return 1.0 if LocalPlayer.MIRROR_VIEW else -1.0
 
 # Jedes Bild: eigene Position / Richtung und die Figuren in der Nähe ([Vector3, Art], Art wie MARKS)
 func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
@@ -3629,7 +3634,7 @@ func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 	if _map_rect.size.x != 0.0:
 		var uv = Vector2((pos.x - _map_rect.position.x) / _map_rect.size.x, (pos.z - _map_rect.position.y) / _map_rect.size.y)
 		_radar.material.set_shader_parameter("center", uv)
-	_arrow.rotation = -dir # Blick +Z = nach oben, +X (in Godot links) = nach links
+	_arrow.rotation = dir * _radar_mx() # Blick +Z = nach oben, +X nach rechts (wie die Gebietskarte)
 	var radius = _radar.size.x / 2.0
 	var scale_px = radius / (RADAR_DIAMETER * MAP_ZOOM * 0.5)
 	_radar_pos = pos
@@ -3639,7 +3644,7 @@ func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 	var marks = []
 	for o in others:
 		var p: Vector3 = o[0]
-		var off = Vector2(-(p.x - pos.x), -(p.z - pos.z)) * scale_px
+		var off = Vector2(_radar_mx() * (p.x - pos.x), -(p.z - pos.z)) * scale_px
 		if o[1] == "route" and off.length() >= radius - 8.0:
 			off = off.limit_length(radius - 8.0) # Ziel außerhalb: am Rand in seiner Richtung
 		if off.length() < radius - 3.0:
@@ -3655,8 +3660,8 @@ func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 # rectMap; Gebiet am Ort der Figur wie CECInstance::GetPrecinctExtraInfo (Gebiete aus precinct.clt am Punkt, höchste Priorität =
 # kleinster Wert zuerst, das erste mit Kartendaten; sonst Eintrag 0), eine Detailkarte (ohne Kartennebel, anderer Bereich als
 # das unterste Gebiet) hat dieses als übergeordnetes (Btn_ReturnUp), Btn_Return zurück zum Gebiet der Figur. Das Bild bleibt wie
-# im Original (Entscheidung des Spielers: Schrift lesbar) - Marken und Pfeil nach den Angelica-Koordinaten (+X rechts), auch
-# wenn die 3D-Welt in Godot seitenverkehrt erscheint. Marken: feste Markierungen des Gebiets (marks, z.B. Teleportstein mit
+# im Original (Entscheidung des Spielers: Schrift lesbar) - Marken und Pfeil nach den Angelica-Koordinaten (+X rechts); die
+# 3D-Welt passt dazu, seit die Kamera gespiegelt ist (local_player.gd MIRROR_VIEW). Marken: feste Markierungen des Gebiets (marks, z.B. Teleportstein mit
 # transfernpc_far.tga), Ziel der Autoroute, Spawns der angehakten Monster; Maus -> Lab_Coordinate (x, z), Klick -> Autoroute
 # (Signal map_route_requested). NPC-Teil (Sub_Npc_Name) wie CDlgMidMap::UpdateNpcList: Rdo_Map1 "NPC-Liste" = Namen der
 # Markierungen (List_Region, Doppelklick -> hinlaufen), Rdo_Map2 "NPC-Symbolliste" = Zeilen mit Häkchen, Combo_Npc (GameUI.stf

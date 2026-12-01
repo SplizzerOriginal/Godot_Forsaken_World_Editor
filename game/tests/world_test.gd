@@ -502,6 +502,55 @@ func _hud(w, other) -> void:
 	_key(KEY_ESCAPE, false)
 	await _frames(3)
 	_check("Esc wählt ab", w.target_id == 0 and not h.dlg("TargetPlayer").visible and not h.menu_open())
+	# Seitenrichtige Ansicht (local_player.gd MIRROR_VIEW): Kamera gespiegelt wie Direct3D; Blick nach Norden (+Z): Osten (+X)
+	# rechts wie im Original und auf Minimap / Gebietskarte; der Haken der rechten Hand erscheint von hinten rechts; D läuft auf
+	# dem Bildschirm nach rechts, Ziehen mit der rechten Maustaste nach rechts dreht die Ansicht nach rechts (ein Punkt vor der
+	# Kamera wandert nach links); der Mausstrahl trifft, was unter der Maus zu sehen ist
+	var cam: Camera3D = w.player.camera
+	var det = cam.get_camera_transform().basis.determinant()
+	var q0 = w.player.global_position
+	_key(KEY_D, true)
+	await create_timer(0.3).timeout
+	_key(KEY_D, false)
+	await _physics(3)
+	var q1 = w.player.global_position
+	var strafe = cam.unproject_position(q1).x - cam.unproject_position(q0).x
+	var ahead = cam.global_position - cam.global_basis.z * 10.0
+	var ax0 = cam.unproject_position(ahead).x
+	var rb = InputEventMouseButton.new()
+	rb.button_index = MOUSE_BUTTON_RIGHT
+	rb.pressed = true
+	w.player._unhandled_input(rb)
+	var drag = InputEventMouseMotion.new()
+	drag.relative = Vector2(40, 0)
+	w.player._unhandled_input(drag)
+	rb.pressed = false
+	w.player._unhandled_input(rb)
+	await _frames(2)
+	var ax1 = cam.unproject_position(ahead).x
+	var ray = cam.project_ray_normal(cam.unproject_position(ahead))
+	var yaw0 = w.player.cam_yaw.rotation.y
+	w.player.cam_yaw.rotation.y = PI
+	await _frames(2)
+	var mid_n = w.player.global_position + Vector3(0, 1, 12)
+	var east = cam.unproject_position(mid_n + Vector3(3, 0, 0)).x - cam.unproject_position(mid_n).x
+	# rechte Hand: Kamera hinter der Figur (Blickrichtung der Figur), Haken HH_righthandweapon gegenüber der Figurenmitte
+	var hand = 0.0
+	var sk_list = w.player.model.find_children("*", "Skeleton3D", true, false) if w.player.model != null else []
+	if not sk_list.is_empty():
+		var sk: Skeleton3D = sk_list[0]
+		var bi = sk.find_bone("HH_righthandweapon")
+		if bi >= 0:
+			w.player.cam_yaw.rotation.y = w.player.model.rotation.y + PI
+			await _frames(2)
+			var hp = sk.global_transform * sk.get_bone_global_pose(bi).origin
+			hand = cam.unproject_position(hp).x - cam.unproject_position(w.player.model.global_position + Vector3(0, hp.y - w.player.model.global_position.y, 0)).x
+	w.player.cam_yaw.rotation.y = yaw0
+	await _frames(2)
+	_check("Seitenrichtige Ansicht: Kamera gespiegelt (Det. %.0f), Blick nach Norden: Osten rechts (%+.0f px), rechte Hand von hinten rechts (%+.0f px), D läuft nach rechts (%+.0f px), Ziehen nach rechts dreht nach rechts (%+.0f px), Mausstrahl %.3f" % [
+		det, east, hand, strafe, ax1 - ax0, ray.dot((ahead - cam.global_position).normalized())], (det < 0.0) == w.LocalPlayer.MIRROR_VIEW
+		and (east > 0.5) == w.LocalPlayer.MIRROR_VIEW and (hand > 0.5) == w.LocalPlayer.MIRROR_VIEW and q1.distance_to(q0) > 0.3
+		and strafe > 0.5 and ax1 < ax0 - 0.5 and ray.dot((ahead - cam.global_position).normalized()) > 0.999) # ohne Fenster nur 64 px breit
 	# Chat
 	_key(KEY_ENTER, true)
 	_key(KEY_ENTER, false)
@@ -681,8 +730,8 @@ func _quests(w) -> void:
 			and not h.chat_lines.slice(lines_moved).any(func(l): return Hud_plain(l).contains(far_text)))
 		w.cancel_route()
 		await _frames(3)
-	# Klick auf die Minimap: rechts / links / unten / oben der Mitte, der erste begehbare Punkt (Karte
-	# gespiegelt: rechts = Welt -x)
+	# Klick auf die Minimap: rechts / links / unten / oben der Mitte, der erste begehbare Punkt (Karte wie das Original:
+	# rechts = Welt +x, oben = Welt +z; hud._radar_mx)
 	var area: Control = h._radar_marks
 	var off = Vector2.ZERO
 	for r in [20, 10, 30, 40]:
@@ -700,10 +749,10 @@ func _quests(w) -> void:
 	var me_pos = w.player.global_position
 	area.gui_input.emit(ev)
 	await _until(func(): return w.player.following(), 3.0)
-	var mirrored = (off.x > 0 and expect.x < me_pos.x) or (off.x < 0 and expect.x > me_pos.x) or (off.y > 0 and expect.y < me_pos.z) \
-		or (off.y < 0 and expect.y > me_pos.z)
-	_check("Klick auf die Minimap %s startet die Autoroute (Ziel %s, gespiegelt)" % [off, expect], off != Vector2.ZERO and w.routing()
-		and h.route_target != null and Vector2(h.route_target.x, h.route_target.z).distance_to(expect) < 0.01 and mirrored)
+	var side = Vector2(expect.x - me_pos.x, expect.y - me_pos.z).normalized().dot(Vector2(h._radar_mx() * off.x, -off.y).normalized())
+	_check("Klick auf die Minimap %s startet die Autoroute (Ziel %s, Richtung passt %.2f)" % [off, expect, side], off != Vector2.ZERO
+		and w.routing() and h.route_target != null and Vector2(h.route_target.x, h.route_target.z).distance_to(expect) < 0.01
+		and side > 0.9 and h._radar_mx() == (1.0 if w.LocalPlayer.MIRROR_VIEW else -1.0))
 	await _shot("9b_route")
 	_key(KEY_W, true)
 	await _physics(3)
@@ -1460,10 +1509,10 @@ func _midmap(w) -> void:
 		if view.arrow != null else "-", str(tip.snappedf(0.01)), str(walked.normalized().snappedf(0.01)),
 		tip.dot(walked.normalized()) if walked.length() > 0.0 else 0.0], view.arrow != null and view.arrow.get_size() == Vector2(20, 20)
 		and walked.length() > 0.5 and tip.dot(walked.normalized()) > 0.95)
-	# Minimap ebenso (gespiegelt: +X nach links, +Z nach oben)
+	# Minimap ebenso (wie das Original: +X nach rechts, +Z nach oben)
 	var mini = h._arrow
 	var mini_tip = Vector2(sin(mini.rotation), -cos(mini.rotation))
-	var mini_walk = Vector2(-(p1.x - p0.x), -(p1.z - p0.z)).normalized()
+	var mini_walk = Vector2(h._radar_mx() * (p1.x - p0.x), -(p1.z - p0.z)).normalized()
 	_check("Minimap: Cursor %s statt Kompassrose, Spitze %s zeigt in Laufrichtung %s (%.3f)" % [str(mini.size), str(mini_tip.snappedf(0.01)),
 		str(mini_walk.snappedf(0.01)), mini_tip.dot(mini_walk)], mini.texture != null and mini.texture.get_size() == Vector2(20, 20)
 		and mini_tip.dot(mini_walk) > 0.95)

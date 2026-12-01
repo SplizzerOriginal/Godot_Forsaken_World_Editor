@@ -9,11 +9,15 @@ extends Node
 #   screen_x: Anteil der Bildschirmbreite, auf dem die Figur steht; close_up: Kopf groß (Aussehen)
 #   turn(Richtung -1 / 0 / 1) dreht, zoom(1 vor / -1 zurück / 0) fährt die Kamera, solange gesetzt
 # Die Figur steht in Leerlauf-Haltung (站立_通用).
+# Kamera waagrecht gespiegelt wie in der Welt (local_player.gd MIRROR_VIEW: die Modelle behalten die Angelica-Koordinaten und
+# erschienen sonst seitenverkehrt); turn dreht deshalb andersherum, damit die Knöpfe die Figur wie bisher auf dem Bildschirm
+# drehen.
 # Im Charakter-Fenster (hud.gd): setup(data_root, false) = feste Größe (resize), set_equipment(...) legt
 # die Ausrüstung an (angelica_player.gd set_equipment), set_active schaltet das Rendern an / aus.
 # ====================================================
 
 const PLAYER = "res://addons/PWE-Manager/ECM/angelica_player.gd"
+const LocalPlayer = preload("local_player.gd")
 const FOV = 30.0
 const TURN_SPEED = 120.0 # Grad je Sekunde
 const ZOOM_SPEED = 0.8 # Anteil des Abstands je Sekunde
@@ -129,7 +133,7 @@ func reset_zoom() -> void:
 
 func _process(delta: float) -> void:
 	if _turn != 0:
-		pivot.rotate_y(deg_to_rad(TURN_SPEED * delta * _turn))
+		pivot.rotate_y(deg_to_rad(TURN_SPEED * delta * _turn) * (-1.0 if LocalPlayer.MIRROR_VIEW else 1.0))
 	if _zoom_dir != 0:
 		_zoom = clampf(_zoom - ZOOM_SPEED * delta * _zoom_dir, ZOOM_MIN, ZOOM_MAX)
 		_frame()
@@ -148,8 +152,10 @@ func _frame() -> void:
 		span = 0.55 * clampf(h / 1.8, 0.6, 1.3)
 	var half = tan(deg_to_rad(FOV) / 2.0)
 	var d = span / 2.0 / half * _zoom
-	camera.position = Vector3(0, target_y, d)
-	camera.look_at(Vector3(0, target_y, 0))
+	var b = Basis.looking_at(Vector3(0, 0, -d))
+	if LocalPlayer.MIRROR_VIEW:
+		b.x = -b.x
+	camera.transform = Transform3D(b, Vector3(0, target_y, d))
 	var aspect = float(viewport.size.x) / maxf(1.0, viewport.size.y)
 	camera.h_offset = -(screen_x - 0.5) * 2.0 * d * half * aspect
 
