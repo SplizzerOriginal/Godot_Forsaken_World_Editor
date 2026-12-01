@@ -29,6 +29,7 @@ const TILES_NODE = "Kacheln"
 const COLLISION_BLOCK = 64.0 # m: Gebäude-Kollision einer Kachel in Stücken dieser Größe (4 x 4 je Kachel)
 const BUILDING_COLLISION = "KollisionGebaeude" # Körper der Gebäude-Kollision einer Kachel
 const OCCLUDERS = preload("angelica_occluders.gd") # Verdecker je Kachel (Performance-Fahrplan P6 E)
+const HEIGHTFIELD = preload("angelica_heightfield.gd") # Gelände-Kollision als Höhenfeld (Performance-Fahrplan P7 H)
 # Gebäude einer Kachel je Block dieser Größe und Material zu einem Netz (Performance-Fahrplan P6 D); 0 = einzeln lassen
 const BUILDING_BLOCK = 64.0
 const T2BK_ID = 0x54424B42 # "TBKB"
@@ -394,7 +395,7 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 # ====================================================
 # Gelände, Gebäude, Objekte und Kollision je Kachel (angelica_tiles.gd TILE_SIZE = ein Bereich des Geländes) als eigene Szene
 # <out_dir>/tiles/<map>_<Spalte>_<Zeile>.scn: Knoten Terrain (Bereich), Buildings (je 64-m-Block und Material ein Netz, Block_<x>_<z>/Netz_<n>; die einzelnen Gebäude in <map>_buildings.scn),
-# Objects (angelica_world_objects.gd mit Effects / Models / Sounds), Kollision (StaticBody3D: Gelände als Dreiecksnetz) und
+# Objects (angelica_world_objects.gd mit Effects / Models / Sounds), Kollision (StaticBody3D: Gelände als Höhenfeld, mit Löchern als Dreiecksnetz) und
 # KollisionGebaeude (die Gebäude-Flächen der Kachel nach dem Schwerpunkt) - der Client rechnet keine Kollision mehr. Die Map-Szene behält Licht,
 # Umgebung, Wasser, Spawns und den Knoten Kacheln (angelica_tiles.gd) mit dem Verzeichnis. -> Anzahl Kacheln (0: nichts geteilt)
 func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: PackedVector3Array) -> int:
@@ -418,12 +419,14 @@ func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: Pa
 		var ab: AABB = mi.transform * mi.mesh.get_aabb()
 		var tile = _tile(t, ab.get_center())
 		_move(mi, _part(tile, "Terrain"), tile["root"], root)
-		var shape = mi.mesh.create_trimesh_shape()
+		# Höhenfeld (eine Höhe je Punkt statt Dreiecksnetz mit Suchbaum); mit Löchern im Gelände das Dreiecksnetz
+		var hf = HEIGHTFIELD.build(mi.mesh)
+		var shape: Shape3D = hf[0] if not hf.is_empty() else mi.mesh.create_trimesh_shape()
 		if shape != null:
 			var cs = CollisionShape3D.new()
 			cs.name = "Gelaende_" + String(mi.name)
 			cs.shape = shape
-			cs.transform = mi.transform
+			cs.transform = (mi.transform * hf[1]) if not hf.is_empty() else mi.transform
 			_collision(tile).add_child(cs)
 			cs.owner = tile["root"]
 	# Gebäude: jedes Netz nach seinem Ort, in seine Gruppe
