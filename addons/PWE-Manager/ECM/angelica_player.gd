@@ -8,9 +8,10 @@ extends RefCounted
 #   head   Kopf  <Rasse><m/w>头<Gesicht + 1>-<Maske>.ski
 #   hair   Haare <Rasse><m/w>头发<Frisur + 1>.ski
 #   body / leg / foot / wrist  Standardkleidung der Klasse (默认_...), fehlt sie: Standard-Mode
-# Tabellen in angelica_player_data.json (tools/player_data/). Haut- und Haarfarbe färben wie
-# body.sdr / hair.sdr (Textur * Farbfaktor) die Flächen mit der ersten Textur eines Skins:
-# Hautfarbe Kopf und Kleidung, Haarfarbe die Haare.
+# Tabellen in angelica_player_data.json (tools/player_data/). Haut- und Haarfarbe färben die Flächen mit der ersten Textur
+# eines Skins: Hautfarbe Kopf und Kleidung wie body.sdr (alle Skins außer den Haaren, body_slot: nur wo das Alpha der Textur 1
+# ist - die Augäpfel der Köpfe liegen in einem Feld mit Alpha 0, angelica_body.gdshaderinc), Haarfarbe die Haare (Textur *
+# Farbfaktor).
 #   var p = PlayerModel.new("res://Stock-PWE-Client")
 #   p.build(Rasse, Geschlecht 0 / 1, Klasse, {face, mask, hair, skin, hair_color}[, Aktionen, Ausrüstung])
 #         -> "" / Fehler
@@ -639,12 +640,19 @@ func set_skin(slot: String, rel: String) -> void:
 	if ski.has("error"):
 		_warn(ski["error"])
 		return
+	_builder.player_figure = true
+	_builder.player_body = body_slot(slot)
 	var mi = _builder.build_mesh_instance(ski, skeleton, _bon)
 	if mi == null:
 		return
 	mi.set_meta("slot", slot)
 	skeleton.add_child(mi)
 	_meshes[slot] = mi
+
+# Zeichnet das Original die erste Textur dieses Platzes mit body.sdr? Alle Skins außer den Haaren (LoadPlayerSkin:
+# glb_ReplaceShaderBody, Haare glb_ReplaceShader); siehe angelica_model_builder.gd player_body
+static func body_slot(slot: String) -> bool:
+	return slot != "hair"
 
 func play(action: String) -> bool:
 	if animation == null or not animation.has_animation(action):
@@ -700,6 +708,13 @@ func _tint(slot: String, color: Color) -> void:
 	for s in surfaces:
 		var mat = mi.mesh.surface_get_material(s)
 		var own = mi.get_surface_override_material(s)
+		if mat != null and mat.get_meta("body_shader", false):
+			# body.sdr: Hautfarbe nur, wo das Alpha der Textur 1 ist (angelica_body.gdshaderinc), Augäpfel bleiben ungefärbt
+			if own == null:
+				own = mat.duplicate()
+				mi.set_surface_override_material(s, own)
+			own.set_shader_parameter("skin_color", color)
+			continue
 		if own == null:
 			own = mat.duplicate()
 			if mat is StandardMaterial3D:

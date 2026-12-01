@@ -18,7 +18,9 @@ extends RefCounted
 #   Materialien     StandardMaterial3D mit der .dds (wird kopiert, Godot lädt .dds direkt; .dds,
 #                   die Godot nicht liest, DXT1 mit 1-Bit-Alpha und .tga & Co. werden ImageTexture-.res),
 #                   2Sided -> ohne Culling, Textur mit Alpha -> Alpha-Test 84 / 255;
-#                   Texturen "r_..." (Waffen) -> Reflexions-Shader wie Shaders\armor.sdr im Spiel
+#                   Texturen "r_..." (Waffen) -> Reflexions-Shader wie Shaders\armor.sdr im Spiel;
+#                   Spieler-Skins (player_body, angelica_player.gd): erste Textur -> angelica_body.gdshader wie body.sdr
+#                   (deckend, Textur-Alpha = Maske der Hautfarbe)
 # ====================================================
 
 const SafeWrite = preload("safe_write.gd") # Zwischendatei + Umbenennen (mehrere Umwandlungs-Prozesse, P4-C)
@@ -38,6 +40,14 @@ const DDS_FORMATS = {"DXT1": Image.FORMAT_DXT1, "DXT3": Image.FORMAT_DXT3, "DXT5
 # Das Alpha der Textur ist also Maske für Glanz und Reflexion, keine Transparenz. Die Kugel-Map
 # wird über die Normale im Kamera-Raum gelesen (TCI_CAMERASPACENORMAL, textrans 0.5 / -0.5 + 0.5).
 const REFLECT_PREFIX = "r_"
+# Spieler-Skins (glb_ReplaceShaderBody des Originals, für alle Skins einer Spielerfigur außer den Haaren): die erste Textur
+# zeichnet body.sdr (ps\bodyrender.txt, siehe angelica_body.gdshaderinc) - außer "bt_..." (halbdurchsichtig, armor1.sdr)
+const BODY_SHADER = preload("angelica_body.gdshader")
+const BODY_SHADER_2SIDED = preload("angelica_body_2s.gdshader")
+const BODY_ALPHA_PREFIX = "bt_"
+# Zusatz-Leuchten jeder Spielerfigur (ObjectUtil::SetExtraEmissive, Standard 0,22, in _LoadPlayerModel): kommt im Original
+# zum Leuchten der Materialien dazu
+const PLAYER_EXTRA_EMISSIVE = 0.22
 const REFLECT_MAP = "Textures/reflect/armorreflect.bmp"
 const REFLECT_SHADER = """shader_type spatial;
 render_mode {cull};
@@ -65,6 +75,8 @@ var warnings: Array = []
 var written: Array = [] # kopierte / gespeicherte Texturen (für den Editor, siehe ecm_importer.gd)
 var hook_bones = {} # Hook-Name in Kleinbuchstaben -> Bone-Index (GetSkeletonHook ohne Groß/Klein)
 var extra_roots: Array = [] # weitere Spielordner (z.B. für die Reflexions-Map), nach files.root
+var player_figure = false # Skins einer Spielerfigur: Leuchten + PLAYER_EXTRA_EMISSIVE, mit der Textur multipliziert (_material)
+var player_body = false # Skins einer Spielerfigur außer den Haaren: erste Textur wie body.sdr (_body_material)
 var _stck_cache = {}
 var _tex_cache = {}
 var _reflect_shaders = {} # "<2Sided>_<transparent>" -> Shader
@@ -355,7 +367,11 @@ func _material(ski: Dictionary, tex_index: int, mat_index: int) -> Material:
 	var data = ski["materials"][mat_index] if mat_index >= 0 and mat_index < ski["materials"].size() else {}
 	var tex_name: String = ski["textures"][tex_index] if tex_index >= 0 and tex_index < ski["textures"].size() else ""
 	var tex = _texture(ski, tex_name) if tex_name != "" else null
-	if tex != null and tex_name.replace("\\", "/").get_file().to_lower().begins_with(REFLECT_PREFIX):
+	var file_name = tex_name.replace("\\", "/").get_file().to_lower()
+	if player_body and tex_index == 0 and tex != null and not file_name.begins_with(BODY_ALPHA_PREFIX):
+		return _body_material(data, tex)
+	# glb_ReplaceShaderBody kennt kein "r_" (weitere Texturen -> armor1.sdr ohne Reflexion)
+	if tex != null and file_name.begins_with(REFLECT_PREFIX) and not player_body:
 		var reflect_map = _reflect_map()
 		if reflect_map != null:
 			return _reflect_material(data, tex, reflect_map)
@@ -366,7 +382,7 @@ func _material(ski: Dictionary, tex_index: int, mat_index: int) -> Material:
 		var d: Color = data.get("diffuse", Color.WHITE)
 		mat.albedo_color = Color(d.r, d.g, d.b, d.a)
 		mat.metallic_specular = clampf(data.get("specular", Color.BLACK).get_luminance(), 0.0, 1.0)
-		var e: Color = data.get("emissive", Color.BLACK)
+		var e: Color = _emissive(data)
 		if e.r + e.g + e.b > 0.0:
 			mat.emission_enabled = true
 			mat.emission = Color(e.r, e.g, e.b)
@@ -379,6 +395,10 @@ func _material(ski: Dictionary, tex_index: int, mat_index: int) -> Material:
 		# Emissive wirkt im Spiel (Fixed Function: Textur * (Emissive + Licht)) über die Textur, nicht flach
 		if mat.emission_enabled:
 			mat.emission_texture = tex
+			# Godot addiert sonst die ganze Textur zum Leuchten (EMISSION = Farbe + Textur): die Spielerfigur war blass
+			# (Bug-Liste "Haut blass"); übrige Modelle noch wie bisher
+			if player_figure:
+				mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 		if mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and tex is ImageTexture and (tex as ImageTexture).get_format() in ALPHA_FORMATS:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 			mat.alpha_scissor_threshold = ALPHA_REF
@@ -406,6 +426,28 @@ func _reflect_material(data: Dictionary, tex: Texture2D, reflect_map: Texture2D)
 	mat.set_shader_parameter("specular", clampf(data.get("specular", Color.BLACK).get_luminance(), 0.0, 1.0))
 	mat.set_shader_parameter("emission", Color(e.r, e.g, e.b))
 	return mat
+
+# body.sdr (siehe BODY_SHADER): deckend, kein Alpha-Test; Hautfarbe setzt angelica_player.gd (skin_color), Material-Farbe,
+# -Glanz und -Leuchten wie beim StandardMaterial3D. Meta body_shader für angelica_player.gd _tint
+func _body_material(data: Dictionary, tex: Texture2D) -> ShaderMaterial:
+	var d: Color = data.get("diffuse", Color.WHITE)
+	var e: Color = _emissive(data)
+	var mat = ShaderMaterial.new()
+	mat.shader = BODY_SHADER_2SIDED if data.get("two_sided", false) else BODY_SHADER
+	mat.resource_name = data.get("name", "")
+	mat.set_shader_parameter("albedo", Color(d.r, d.g, d.b, 1.0))
+	mat.set_shader_parameter("texture_albedo", tex)
+	mat.set_shader_parameter("specular", clampf(data.get("specular", Color.BLACK).get_luminance(), 0.0, 1.0))
+	mat.set_shader_parameter("emission", Color(e.r, e.g, e.b))
+	mat.set_meta("body_shader", true)
+	return mat
+
+# Leuchten eines Materials, bei einer Spielerfigur samt Zusatz (PLAYER_EXTRA_EMISSIVE)
+func _emissive(data: Dictionary) -> Color:
+	var e: Color = data.get("emissive", Color.BLACK)
+	if player_figure:
+		e = Color(minf(e.r + PLAYER_EXTRA_EMISSIVE, 1.0), minf(e.g + PLAYER_EXTRA_EMISSIVE, 1.0), minf(e.b + PLAYER_EXTRA_EMISSIVE, 1.0))
+	return e
 
 func _reflect_map() -> Texture2D:
 	var src = files.resolve(REFLECT_MAP)

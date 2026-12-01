@@ -76,6 +76,7 @@ func figures(importer) -> Dictionary:
 			collect(importer)
 	# Skins der Figuren: Köpfe, Frisuren, Standardkleidung, Standard-Mode
 	var skins = {} # .ski (wirklicher Pfad) -> Skelett-ECM
+	var hair_skins = {} # Frisuren: ohne body.sdr (Player.body_slot)
 	for race in data["ecm"]:
 		for g in data["ecm"][race]:
 			var rel: String = data["ecm"][race][g]
@@ -87,6 +88,8 @@ func figures(importer) -> Dictionary:
 				for f in importer.files.list_dir(dir)["files"]:
 					if str(f).to_lower().ends_with(".ski"):
 						_add_skin(skins, dir.path_join(f), rel)
+						if not Player.body_slot(key):
+							hair_skins[dir.path_join(f)] = true
 			for slot in data.get("fashion", {}):
 				var p = str(data["fashion"][slot].get(race, {}).get(g, ""))
 				if p != "":
@@ -109,7 +112,7 @@ func figures(importer) -> Dictionary:
 			if builder != null:
 				importer.take_builder(builder)
 			builder = importer.new_builder()
-		var err = convert_skin(importer, builder, ski_path, fig["sk"], fig["bon"], stamp)
+		var err = convert_skin(importer, builder, ski_path, fig["sk"], fig["bon"], stamp, not hair_skins.has(ski_path))
 		if err != "":
 			importer.warn(err)
 			failed += 1
@@ -210,11 +213,14 @@ func _figure(importer, rel: String, stamp: String) -> Dictionary:
 	importer.written.append(bundle_path)
 	return {"root": root, "sk": sk, "bon": bon, "ecm": ecm, "ecm_path": ecm_path, "actions": n}
 
-# Ein Skin gegen ein Skelett -> <ski>_ski.scn; "" oder Fehler
-static func convert_skin(importer, builder, ski_path: String, sk: Skeleton3D, bon: Dictionary, stamp: String) -> String:
+# Ein Skin gegen ein Skelett -> <ski>_ski.scn; "" oder Fehler. body: erste Textur wie body.sdr (alle Spieler-Skins außer den
+# Frisuren, angelica_player.gd body_slot)
+static func convert_skin(importer, builder, ski_path: String, sk: Skeleton3D, bon: Dictionary, stamp: String, body: bool = true) -> String:
 	var ski: Dictionary = importer.reader.read_ski(ski_path)
 	if ski.has("error"):
 		return ski_path.get_file() + ": " + str(ski["error"])
+	builder.player_figure = true
+	builder.player_body = body
 	var mi: MeshInstance3D = builder.build_mesh_instance(ski, sk, bon)
 	if mi == null:
 		return ski_path.get_file() + ": keine Meshes"
