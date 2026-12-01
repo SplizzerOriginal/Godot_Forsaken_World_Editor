@@ -11,12 +11,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-01</b> – faster particle effects</summary>
+<summary><b>2026-12-01</b> – faster particle effects, detailed resource monitor</summary>
 
 **Frame rate**
 - Effects that show a small sub-effect at every particle (e.g. the mage's *Finsterer Schutz* with about 1,400 copies)
   now place those copies on the graphics card instead of in a script every frame: the shield costs about 0.5 ms per
   frame instead of 7.3 ms (Port Kalaires: 200 instead of 84 FPS with the shield on). The picture stays the same.
+- **F11** shows a detailed resource monitor below the character panel: frame time (average and longest of the last
+  second), scripts, physics, render CPU/GPU, draw calls, triangles, nodes, texture and buffer memory, how many effects
+  and animations update per frame. It also works when the short monitor is off.
 
 </details>
 
