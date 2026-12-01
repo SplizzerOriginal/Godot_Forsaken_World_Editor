@@ -9,7 +9,8 @@ extends RefCounted
 #                zlib bzw. inkrementell gepackt (A3DTrn2SubLoaderB::ReadBlockData)
 #   <sub>.t2mk   Textur-Ebenen (Textur, UV-Skalierung, Projektionsachse) und je Maskenbereich
 #                seine Ebenen mit 8-Bit-Masken; die erste Ebene hat keine Maske (voll)
-#   <sub>.t2lm   Lightmap (Tag) je Maskenbereich, meist als DDS; .t2lm1 (Nacht) bleibt ungenutzt
+#   <sub>.t2lm   Lightmap (Tag) je Maskenbereich, meist als DDS; .t2lm1 (Nacht) ebenso, der Shader blendet nach dem
+#                Tag-Nacht-Faktor über (Licht-Fahrplan L2)
 # Ergebnis: <map>.tscn mit Node "Terrain", darunter je Maskenbereich (MaskBlock x MaskBlock
 # Blöcke) ein MeshInstance3D "Area_<Nr>" mit Material (angelica_terrain.gdshader), und den
 # Gebäuden der Map als eingebundene Szene "Buildings" (<map>_buildings.scn, angelica_buildings.gd),
@@ -32,6 +33,8 @@ const OCCLUDERS = preload("angelica_occluders.gd") # Verdecker je Kachel (Perfor
 const HEIGHTFIELD = preload("angelica_heightfield.gd") # Gelände-Kollision als Höhenfeld (Performance-Fahrplan P7 H)
 # Gebäude einer Kachel je Block dieser Größe und Material zu einem Netz (Performance-Fahrplan P6 D); 0 = einzeln lassen
 const BUILDING_BLOCK = 64.0
+# Nachtfarben der Gebäude in CUSTOM0 (RGBA8, angelica_buildings.gd NIGHT_FORMAT): beim Zusammenlegen mitnehmen
+const NIGHT_FORMAT = Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 const T2BK_ID = 0x54424B42 # "TBKB"
 const T2MK_ID = 0x544D4B42 # "TMKB"
 const T2LM_ID = 0x54324C4D # "T2LM"
@@ -343,6 +346,7 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 		var lightmaps = read_lightmaps(_find(base + ".t2lm"))
 		if lightmaps.is_empty():
 			_warn(t["subs"][s]["name"] + ": keine Lightmap, Terrain ohne Licht")
+		var lightmaps_n = read_lightmaps(_find(base + ".t2lm1")) if not lightmaps.is_empty() else [] # Nacht (L2)
 		# Blöcke nach Zeile / Spalte in der Map
 		var by_pos = {}
 		for k in blocks:
@@ -355,7 +359,8 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 			var mesh = _area_mesh(t, by_pos, mr, mc)
 			if mesh == null:
 				continue
-			mesh.surface_set_material(0, _area_material(t, masks, a, lightmaps[a] if a < lightmaps.size() else null, layer_array, t["subs"][s]["min_height"]))
+			mesh.surface_set_material(0, _area_material(t, masks, a, lightmaps[a] if a < lightmaps.size() else null,
+				lightmaps_n[a] if a < lightmaps_n.size() else null, layer_array, t["subs"][s]["min_height"]))
 			var index = mr * mask_pitch + mc
 			importer.save_resource(mesh, out_dir.path_join("terrain/area_%03d.res" % index))
 			var mi = MeshInstance3D.new()
@@ -535,6 +540,74 @@ func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: Pa
 # Mitte, angelica_tiles.gd zählt ihn zur Weite dazu - so ist das Netz sichtbar, sobald eines seiner Gebäude es einzeln wäre
 # (ohne ihn verschwand bei Sicht 3 ein Turm am Rand der Sicht). Die einzelnen Gebäude bleiben in <map>_buildings.scn.
 # Danach: Buildings/Block_<x>_<z>/Netz_<n> -> [Netze vorher, nachher]
+# Sammler für zusammengelegte Gebäude-Netze. Statt SurfaceTool: der liest die Nachtfarben (CUSTOM0 RGBA8) nicht ("Extracting
+# Byte/Half formats is not supported") und ließ sie weg - nachts wären die Gebäude schwarz (Licht-Fahrplan L2)
+static func _merge_new() -> Dictionary:
+	return {"pos": PackedVector3Array(), "nrm": PackedVector3Array(), "uv": PackedVector2Array(), "col": PackedColorArray(),
+		"night": PackedByteArray(), "idx": PackedInt32Array()}
+
+static func _merge_add(acc: Dictionary, mesh: Mesh, s: int, x: Transform3D) -> void:
+	var a = mesh.surface_get_arrays(s)
+	var pos: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var n = pos.size()
+	var base = acc["pos"].size()
+	acc["pos"].append_array(x * pos)
+	var nrm = a[Mesh.ARRAY_NORMAL]
+	if nrm is PackedVector3Array and nrm.size() == n:
+		acc["nrm"].append_array(Transform3D(x.basis.inverse().transposed(), Vector3.ZERO) * nrm)
+	else:
+		var up = PackedVector3Array()
+		up.resize(n)
+		up.fill(Vector3.UP)
+		acc["nrm"].append_array(up)
+	var uv = a[Mesh.ARRAY_TEX_UV]
+	if uv is PackedVector2Array and uv.size() == n:
+		acc["uv"].append_array(uv)
+	else:
+		var z = PackedVector2Array()
+		z.resize(n)
+		acc["uv"].append_array(z)
+	var col = a[Mesh.ARRAY_COLOR]
+	if not (col is PackedColorArray and col.size() == n):
+		col = PackedColorArray()
+		col.resize(n)
+		col.fill(Color(0.5, 0.5, 0.5))
+	acc["col"].append_array(col)
+	var night = a[Mesh.ARRAY_CUSTOM0]
+	if night is PackedByteArray and night.size() == n * 4:
+		acc["night"].append_array(night)
+	else: # ohne Nachtfarben: wie Tag
+		var nb = PackedByteArray()
+		nb.resize(n * 4)
+		for i in n:
+			var c: Color = col[i]
+			nb[i * 4] = c.r8
+			nb[i * 4 + 1] = c.g8
+			nb[i * 4 + 2] = c.b8
+			nb[i * 4 + 3] = 255
+		acc["night"].append_array(nb)
+	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	if base > 0:
+		idx = idx.duplicate()
+		for i in idx.size():
+			idx[i] += base
+	acc["idx"].append_array(idx)
+
+static func _merge_mesh(acc: Dictionary) -> ArrayMesh:
+	if acc["pos"].is_empty():
+		return null
+	var arrays = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = acc["pos"]
+	arrays[Mesh.ARRAY_NORMAL] = acc["nrm"]
+	arrays[Mesh.ARRAY_TEX_UV] = acc["uv"]
+	arrays[Mesh.ARRAY_COLOR] = acc["col"]
+	arrays[Mesh.ARRAY_CUSTOM0] = acc["night"]
+	arrays[Mesh.ARRAY_INDEX] = acc["idx"]
+	var mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | NIGHT_FORMAT)
+	return mesh
+
 func _merge_buildings(tile: Dictionary) -> Vector2i:
 	var root: Node3D = tile["root"]
 	var b: Node3D = root.get_node_or_null("Buildings")
@@ -542,7 +615,7 @@ func _merge_buildings(tile: Dictionary) -> Vector2i:
 		return Vector2i.ZERO
 	var r: Rect2 = tile["rect"]
 	var n = ceili(r.size.x / BUILDING_BLOCK)
-	var blocks = {} # "x_z" -> {Material-ID -> [Material, SurfaceTool]}
+	var blocks = {} # "x_z" -> {Material-ID -> [Material, Sammler (_merge_add), Mitten]}
 	var count = 0
 	for mi in b.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
@@ -559,10 +632,8 @@ func _merge_buildings(tile: Dictionary) -> Vector2i:
 				mat = mi.mesh.surface_get_material(s)
 			var mk = mat.get_instance_id() if mat != null else 0
 			if not blocks[bk].has(mk):
-				var st = SurfaceTool.new()
-				st.begin(Mesh.PRIMITIVE_TRIANGLES)
-				blocks[bk][mk] = [mat, st, PackedVector3Array()]
-			blocks[bk][mk][1].append_from(mi.mesh, s, x)
+				blocks[bk][mk] = [mat, _merge_new(), PackedVector3Array()]
+			_merge_add(blocks[bk][mk][1], mi.mesh, s, x)
 			blocks[bk][mk][2].append(c)
 		count += 1
 	if count == 0:
@@ -580,7 +651,7 @@ func _merge_buildings(tile: Dictionary) -> Vector2i:
 		block.owner = root
 		var i = 0
 		for mk in blocks[bk]:
-			var mesh: ArrayMesh = blocks[bk][mk][1].commit(null, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) # verdichtet wie die Gebäude (P7 G)
+			var mesh: ArrayMesh = _merge_mesh(blocks[bk][mk][1]) # verdichtet wie die Gebäude (P7 G)
 			if mesh == null or mesh.get_surface_count() == 0:
 				continue
 			mesh.surface_set_material(0, blocks[bk][mk][0])
@@ -734,7 +805,7 @@ func _area_mesh(t: Dictionary, by_pos: Dictionary, mr: int, mc: int) -> ArrayMes
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
-func _area_material(t: Dictionary, masks: Dictionary, a: int, lightmap: Image, layer_array: Texture2DArray, min_height: float) -> ShaderMaterial:
+func _area_material(t: Dictionary, masks: Dictionary, a: int, lightmap: Image, lightmap_n: Image, layer_array: Texture2DArray, min_height: float) -> ShaderMaterial:
 	var area: Array = masks["areas"][a]
 	if area.size() > MAX_LAYERS:
 		_warn("Maskenbereich mit %d Ebenen, nur %d genutzt" % [area.size(), MAX_LAYERS])
@@ -776,14 +847,21 @@ func _area_material(t: Dictionary, masks: Dictionary, a: int, lightmap: Image, l
 	mat.set_shader_parameter("layer_uv", uv)
 	mat.set_shader_parameter("min_height", min_height)
 	if lightmap != null and not lightmap.is_empty():
-		if lightmap.is_compressed():
-			lightmap.decompress()
-		lightmap.generate_mipmaps()
-		lightmap.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_SRGB)
-		mat.set_shader_parameter("lightmap", ImageTexture.create_from_image(lightmap))
+		mat.set_shader_parameter("lightmap", _lightmap_texture(lightmap))
+		if lightmap_n != null and not lightmap_n.is_empty():
+			mat.set_shader_parameter("lightmap_night", _lightmap_texture(lightmap_n))
+			mat.set_shader_parameter("has_night", true)
 	else:
 		mat.set_shader_parameter("use_lightmap", false)
 	return mat
+
+# Lightmap mit Mipmaps, DXT1
+static func _lightmap_texture(img: Image) -> ImageTexture:
+	if img.is_compressed():
+		img.decompress()
+	img.generate_mipmaps()
+	img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_SRGB)
+	return ImageTexture.create_from_image(img)
 
 # Alle Bodentexturen der Map als ein Array: gleiche Größe (größte, höchstens MAX_TEXTURE_SIZE),
 # RGB mit Mipmaps, DXT1. Das Alpha der Bodentexturen (Glanz) bleibt ungenutzt.

@@ -20,12 +20,16 @@ extends Node3D
 
 const UPDATE_INTERVAL = 0.25 # Sekunden zwischen zwei Prüfungen
 const Hold = preload("../GFX/gfx_hold.gd")
+const ModelLight = preload("../ECM/angelica_model_light.gd")
 
 ## Nacht statt Tag
 @export var Night: bool = false:
 	set(value):
 		Night = value
 		_due = true
+## Night schaltet auch Sonne / Umgebung der Map um (aus im Spiel: dort blendet der Client Tag und Nacht stetig über,
+## Licht-Fahrplan L2)
+@export var Switch_Light: bool = true
 ## Effekte und Modelle nur bis zu diesem Abstand von der Kamera (Meter), 0 = alle
 @export var Load_Radius: float = 250.0:
 	set(value):
@@ -76,7 +80,7 @@ func apply_time() -> void:
 
 func _apply_light() -> void:
 	var map = get_parent()
-	if map == null:
+	if map == null or not Switch_Light:
 		return
 	var key = "night" if Night else "day"
 	var sun = map.get_node_or_null("Sun")
@@ -86,6 +90,7 @@ func _apply_light() -> void:
 	if we is WorldEnvironment and we.environment != null and we.has_meta(key + "_ambient"):
 		we.environment.ambient_light_color = we.get_meta(key + "_ambient")
 		we.environment.background_color = we.get_meta(key + "_background")
+		ModelLight.set_ambient(we.environment.ambient_light_color) # Figuren-Shader (Licht-Fahrplan L1)
 
 func _apply(node: Node, cam_pos) -> void:
 	for child in node.get_children():

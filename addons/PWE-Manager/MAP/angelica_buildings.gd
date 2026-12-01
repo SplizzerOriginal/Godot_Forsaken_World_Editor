@@ -17,7 +17,8 @@ extends RefCounted
 #   Scaling(Scale) * TransformMatrix(Dir, Up, Pos), Z = Dir, X = Up x Z, Y = Z x X
 # Je Gebäude ein MeshInstance3D "litmodel_<n>" unter einem Node je Teilordner, alle zusammen in
 # <map>_buildings.scn (binär). Material je Textur und Seitigkeit geteilt (angelica_litmodel.gdshader
-# bzw. _2s). Gebäude nur für die Kollision bleiben weg. Koordinaten wie in Angelica, Dreiecke
+# bzw. _2s). Vertexfarben Tag als COLOR, Nacht als CUSTOM0 (RGBA8; der Shader blendet nach dem Tag-Nacht-Faktor über,
+# A3DLitModelRender::SetDNFactor, Licht-Fahrplan L2). Gebäude nur für die Kollision bleiben weg. Koordinaten wie in Angelica, Dreiecke
 # umgedreht wie bei den Modellen (angelica_model_reader.gd).
 # ====================================================
 
@@ -27,6 +28,7 @@ const SHADER_2SIDED = preload("../ECM/angelica_litmodel_2s.gdshader")
 const BUILDING_FLAGS_VERSION = 0x80000001
 const MESH_VERSIONS = [0x10000002, 0x10000003, 0x10000004, 0x10000005, 0x10000006, 0x10000100]
 const MESH_LIGHTMAP_VERSION = 0x10000100
+const NIGHT_FORMAT = Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT # Nachtfarben in CUSTOM0
 # Gebäude-Kollision vorab (Performance-Fahrplan P2b): der Map-Import speichert sie als <map><COLLISION_SUFFIX> neben die
 # Map-Szene, der Client lädt sie statt sie bei jedem Betreten aus den Hüllen zu rechnen (s9 3,1 s, s31 2,1 s)
 const COLLISION_SUFFIX = "_collision.res"
@@ -234,6 +236,7 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 	var nf32 = b.slice(p, p + nv * 12).to_float32_array()
 	p += nv * 12
 	var cb: PackedByteArray # Tagfarben je Vertex (A3DCOLOR, ARGB)
+	var cbn: PackedByteArray # Nachtfarben (A3DCOLOR, ARGB; ältestes Format ohne: wie Tag)
 	var c_stride = 4
 	var c_off = 0
 	if ver == 0x10000002:
@@ -242,6 +245,7 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 		c_off = 12
 	else:
 		cb = b.slice(p, p + nv * 4)
+		cbn = b.slice(p + nv * 4, p + nv * 8)
 		p += nv * 8 # Tag + Nacht
 	if extra:
 		p += nv * 8 # zusätzliche Tag- / Nachtfarben (nicht genutzt)
@@ -264,10 +268,12 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 	var normals = PackedVector3Array()
 	var uvs = PackedVector2Array()
 	var colors = PackedColorArray()
+	var night = PackedByteArray() # RGBA8 je Vertex (CUSTOM0)
 	positions.resize(nv)
 	normals.resize(nv)
 	uvs.resize(nv)
 	colors.resize(nv)
+	night.resize(nv * 4)
 	for i in nv:
 		var k = i * stride
 		positions[i] = Vector3(vf[k], vf[k + 1], vf[k + 2])
@@ -275,6 +281,11 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 		normals[i] = Vector3(nf32[i * 3], nf32[i * 3 + 1], nf32[i * 3 + 2])
 		var c = cb.decode_u32(i * c_stride + c_off)
 		colors[i] = Color8((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF)
+		var cn = cbn.decode_u32(i * 4) if not cbn.is_empty() else c
+		night[i * 4] = (cn >> 16) & 0xFF
+		night[i * 4 + 1] = (cn >> 8) & 0xFF
+		night[i * 4 + 2] = cn & 0xFF
+		night[i * 4 + 3] = 255
 	# WORD-Indizes, Dreiecke umgedreht (gespiegelte Koordinaten)
 	var indices = PackedInt32Array()
 	indices.resize(nf * 3)
@@ -291,6 +302,7 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 	m["normals"] = normals
 	m["uvs"] = uvs
 	m["colors"] = colors
+	m["night"] = night
 	m["indices"] = indices
 	return m
 
@@ -401,8 +413,9 @@ func _mesh(d: Dictionary) -> ArrayMesh:
 		arrays[Mesh.ARRAY_NORMAL] = m["normals"]
 		arrays[Mesh.ARRAY_TEX_UV] = m["uvs"]
 		arrays[Mesh.ARRAY_COLOR] = m["colors"]
+		arrays[Mesh.ARRAY_CUSTOM0] = m["night"]
 		arrays[Mesh.ARRAY_INDEX] = m["indices"]
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | NIGHT_FORMAT)
 		var s = mesh.get_surface_count() - 1
 		mesh.surface_set_name(s, m["name"])
 		mesh.surface_set_material(s, _material(m["texture"], m["two_sided"]))
@@ -415,6 +428,7 @@ func _material(tex_name: String, two_sided: bool) -> ShaderMaterial:
 		return _materials[key]
 	var mat = ShaderMaterial.new()
 	mat.shader = SHADER_2SIDED if two_sided else SHADER
+	mat.set_shader_parameter("has_night", true) # Nachtfarben in CUSTOM0
 	if tex_name != "":
 		var src = importer.find_game_file(tex_name)
 		if src == "":

@@ -327,8 +327,9 @@ func _build_light(w: Dictionary, root: Node3D) -> bool:
 
 # Nebel-Bereiche der Map (Box-Bereiche der .ecbsd, ECBSDFILEBOXAREA15-Felder wie CECScnBoxArea; Performance-Fahrplan P5-B):
 # [{id, default, priority, xform (Achsen + Mitte), ext (halbe Ausdehnung), day / night / uw / uw_night: [Start, Ende, Farbe],
-# trans_ms (Übergangszeit)}]. Die Dichte bleibt weg: das Spiel setzt linearen Nebel (A3DFOG_LINEAR), D3D nimmt sie dabei
-# nicht. Bereiche mit Zeitfenster (tmBorn / tmDie, Priorität 2: Feste) fehlen, solange es keine Serverzeit gibt.
+# trans_ms (Übergangszeit), light: {ambient, sun, ambient_n, sun_n} (Gamma-Farben; Sonne mal fSunPower wie
+# CECScene::AdjustEnvironment, Licht-Fahrplan L2), flags}]. Die Dichte bleibt weg: das Spiel setzt linearen Nebel
+# (A3DFOG_LINEAR), D3D nimmt sie dabei nicht. Bereiche mit Zeitfenster (tmBorn / tmDie, Priorität 2: Feste) fehlen noch.
 func fog_areas(trn2_path: String) -> Array:
 	var w = _read(trn2_path)
 	var out = []
@@ -345,8 +346,15 @@ func fog_areas(trn2_path: String) -> Array:
 		out.append({"id": int(id), "default": b.decode_s32(o) != 0, "priority": 1,
 			"xform": Transform3D(basis, _vec(b, o + 8)), "ext": _vec(b, o + 20),
 			"day": _fog(b, o + 68), "uw": _fog(b, o + 84), "night": _fog(b, o + 100), "uw_night": _fog(b, o + 208),
-			"trans_ms": b.decode_u32(o + 156)})
+			"trans_ms": b.decode_u32(o + 156), "flags": b.decode_u32(o + 4), "light": _area_light(b, o)})
 	return out
+
+# Licht eines Box-Bereichs (ECBSDFILEBOXAREA: dwAmbient 128, dwDirLtCol 132, *_n 136 / 140, fSunPower 184 / 188)
+static func _area_light(b: PackedByteArray, o: int) -> Dictionary:
+	var sp = b.decode_float(o + 184) if o + 192 <= b.size() else 1.0
+	var sp_n = b.decode_float(o + 188) if o + 192 <= b.size() else 1.0
+	return {"ambient": _rgb(b.decode_u32(o + 128)), "sun": _rgb(b.decode_u32(o + 132)) * sp,
+		"ambient_n": _rgb(b.decode_u32(o + 136)), "sun_n": _rgb(b.decode_u32(o + 140)) * sp_n}
 
 static func _fog(b: PackedByteArray, p: int) -> Array:
 	return [b.decode_float(p), b.decode_float(p + 4), _rgb(b.decode_u32(p + 12))]

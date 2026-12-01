@@ -26,6 +26,7 @@ const UPDATE_INTERVAL = 0.2 # s zwischen zwei Prüfungen
 const Loader = preload("angelica_tile_loader.gd")
 const RANGE_EXTRA_META = &"range_extra" # zusammengelegte Gebäude (angelica_terrain.gd): Zuschlag zu Building_Range in m
 const Occluders = preload("angelica_occluders.gd") # Verdecker der Kachel (P6 E): angelegt erst hier auf dem Hauptthread
+const ModelLight = preload("../ECM/angelica_model_light.gd")
 const TILE_PARTS = ["Kollision", "KollisionGebaeude", "Terrain", "Buildings", "Objects"] # Reihenfolge beim Einhängen
 const FLAT_PARTS = ["Kollision", "KollisionGebaeude", "Terrain"] # Teile, deren Kinder einzeln eingehängt werden (sonst Enkel)
 
@@ -43,6 +44,9 @@ const FLAT_PARTS = ["Kollision", "KollisionGebaeude", "Terrain"] # Teile, deren 
 		for t in loaded.values():
 			_apply_night(t)
 		_apply_light()
+## Night schaltet auch Sonne / Umgebung der Map um (aus im Spiel: dort blendet der Client Tag und Nacht stetig über,
+## Licht-Fahrplan L2)
+@export var Switch_Light: bool = true
 ## Effekte und Modelle der Kacheln bis zu diesem Abstand (angelica_world_objects.gd Load_Radius)
 @export var Object_Radius: float = 250.0:
 	set(value):
@@ -343,7 +347,7 @@ static func _free_units(units: Array) -> void:
 # Licht der Map Tag / Nacht ("Sun" / "Environment" daneben, Werte als Meta von angelica_world.gd; vorher der Knoten Objects)
 func _apply_light() -> void:
 	var map = get_parent()
-	if map == null:
+	if map == null or not Switch_Light:
 		return
 	var key = "night" if Night else "day"
 	var sun = map.get_node_or_null("Sun")
@@ -353,6 +357,7 @@ func _apply_light() -> void:
 	if we is WorldEnvironment and we.environment != null and we.has_meta(key + "_ambient"):
 		we.environment.ambient_light_color = we.get_meta(key + "_ambient")
 		we.environment.background_color = we.get_meta(key + "_background")
+		ModelLight.set_ambient(we.environment.ambient_light_color) # Figuren-Shader (Licht-Fahrplan L1)
 
 func _apply_night(tile: Node) -> void:
 	var o = tile.get_node_or_null("Objects")
@@ -371,3 +376,4 @@ func _apply_buildings(tile: Node) -> void:
 	for gi in b.find_children("*", "GeometryInstance3D", true, false):
 		gi.visibility_range_end = Building_Range + float(gi.get_meta(RANGE_EXTRA_META, 0.0)) if Building_Range > 0.0 else 0.0
 		gi.visibility_range_end_margin = Building_Margin if Building_Range > 0.0 else 0.0
+		gi.layers |= ModelLight.SHADOW_LAYER # Gebäude werfen Schatten (Licht-Fahrplan L4)
