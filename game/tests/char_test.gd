@@ -7,8 +7,8 @@ extends SceneTree
 # Legt ein Konto an, meldet sich an und prüft: leere Liste, Erstellung Phase 1 (Elf, weiblich,
 # Barde; Vorschau gebaut), Phase 2 (Gesicht, Haut, Haarfarbe; Kopf groß), Esc zurück, Phase 3
 # (ungültiger Name, gültiger Name), Figur in der Liste mit Vorschau, Welt betreten (Startmap
-# s10; ohne Import Meldung und zurück), Löschen mit Rückfrage, "Beenden"; Knochen-Maßstäbe der .ecm (B9). Mit --shots ein Bild je
-# Schritt (nur mit Fenster).
+# s10; ohne Import Meldung und zurück), Löschen mit Rückfrage, "Beenden"; Knochen-Maßstäbe der .ecm, Skins wie body.sdr
+# (B9: Augen). Mit --shots ein Bild je Schritt (nur mit Fenster).
 # Ende: "FIGUREN-TEST OK" (Exit 0) oder "FIGUREN-TEST FEHLER" (Exit 1), nach 150 s Abbruch (Exit 2).
 # ====================================================
 
@@ -84,6 +84,7 @@ func _run(game: Node) -> void:
 	await _frames(3)
 	_check("Gesicht 1, Haut 2, Haarfarbe Vorgabe 16", cs.look["face"] == 1 and cs.look["skin"] == 2
 		and cs.look["hair_color"] == 0x43B8FF)
+	_check("Skins wie body.sdr (Augen deckend, Hautfarbe als Maske): %s" % _body_skins_text(cs.preview.model), _body_skins_ok(cs.preview.model))
 	await _shot("3_phase2")
 	await _key(KEY_ESCAPE)
 	_check("Esc -> Phase 1", cs.phase == 1)
@@ -187,6 +188,48 @@ func _bone_scales() -> void:
 			and sk.get_bone_rest(0).basis.get_scale().is_equal_approx(Vector3.ONE * w0) and played.abs().is_equal_approx(Vector3.ONE * w0)
 			and not in_tracks and low > -0.15 and low < 0.2)
 		root.queue_free()
+
+
+# Augen (Bug-Liste B9): das Original zeichnet die erste Textur aller Skins einer Spielerfigur außer den Haaren wie body.sdr -
+# deckend, das Alpha der Textur ist die Maske der Hautfarbe (angelica_body.gdshaderinc). Als Alpha-Test fehlten die Augäpfel
+# (die liegen im Kopfbild in einem Feld mit Alpha 0). Je Platz: Flächen mit body.sdr und Hautfarbe, Flächen mit Alpha-Test
+# (am Kopf die Wimpern), an den Haaren kein body.sdr. Erwartet: jede Fläche mit der ersten Textur des Skins (tint_surfaces) hat
+# body.sdr - manche Skins führen sie nur, ohne ein Netz damit (Schuhe der Elfin: Fuß-Bild, nur der Schuh wird gezeichnet).
+func _body_skins(p) -> Dictionary:
+	var want = Color.WHITE
+	var sc: Array = p.data.get("skin_colors", {}).get(str(p.race), [])
+	var si = int(p.appearance.get("skin", 0))
+	if si >= 0 and si < sc.size():
+		want = Color8(int(sc[si][0]), int(sc[si][1]), int(sc[si][2]))
+	var ok = not p._meshes.is_empty()
+	var parts = []
+	for slot in p._meshes:
+		var mi: MeshInstance3D = p._meshes[slot]
+		var body = 0
+		var scissor = 0
+		var colored = true
+		for s in mi.mesh.get_surface_count():
+			var m = mi.get_active_material(s)
+			if m is ShaderMaterial and m.get_meta("body_shader", false):
+				body += 1
+				colored = colored and (m.get_shader_parameter("skin_color") as Color).is_equal_approx(want)
+			elif m is BaseMaterial3D and m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+				scissor += 1
+		var first = p.tint_surfaces(mi, p._builder, p._ski_cache.get(p.importer.find_game_file(p._paths[slot]), {})).size()
+		parts.append("%s %d body (erste Textur %d) / %d Alpha-Test" % [slot, body, first, scissor])
+		if slot == "hair":
+			ok = ok and body == 0
+		else:
+			ok = ok and body == first and colored
+		if slot == "head":
+			ok = ok and body > 0 and scissor > 0
+	return {"ok": ok, "text": ", ".join(parts) + ", Haut " + want.to_html(false)}
+
+func _body_skins_ok(p) -> bool:
+	return p != null and _body_skins(p)["ok"]
+
+func _body_skins_text(p) -> String:
+	return "keine Figur" if p == null else str(_body_skins(p)["text"])
 
 
 # ====================================================
