@@ -14,6 +14,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 <summary><b>2026-11-30</b> – world map and teleporters, map streaming, fog, settings and music, multi-core export</summary>
 
 **World map & travel**
+- The 3D world is no longer mirrored: the camera renders like the original's left-handed Direct3D view, so maps,
+  characters (weapon in the right hand) and texture lettering face the right way; the minimap shows east on the right
+  like the original, and A/D and right-drag turning are adjusted.
 - **M** opens the area map like the original: zone image, marks, monsters with levels, your own cursor;
   a click starts auto-pathing.
 - World view with the regions of the original world map: white outline on hover, a click opens that world's zone map.
