@@ -24,6 +24,7 @@ const DEFAULTS = {
 		"renderer": "vulkan", # vulkan (Forward+) / opengl (Kompatibilität), gilt ab dem nächsten Start (client/renderer.gd)
 		"resmon": false, # Ressourcenmonitor oben links: VRAM / RAM / CPU / GPU (client/resource_monitor.gd)
 		"vsync": true, # V-Sync: höchstens so viele Bilder je Sekunde wie der Bildschirm zeigt; aus = so viele wie möglich
+		"resmon_detail": false, # Ressourcenmonitor ausführlich (F11): Bildzeiten, Szene, Speicher, Effekte (P7 K)
 		"music": true, # "Spielsounds": Hintergrundmusik an
 		"sound": true, # "Effekte": Klangeffekte und Umgebungsklang an
 		"music_vol": 50, # 0 - 99 wie die Regler des Originals (Standard 50, EC_Configs DefaultUserSettings)
@@ -50,6 +51,7 @@ var section: String
 var _path: String
 var _cfg = ConfigFile.new()
 var _args: Dictionary
+var _changed = {} # mit set_value gesetzte Schlüssel (nur sie schreibt save)
 
 
 func _init(p_section: String, path: String = FILE) -> void:
@@ -72,10 +74,17 @@ static func data_dir(path: String) -> String:
 
 func set_value(key: String, v: Variant) -> void:
 	_cfg.set_value(section, key, v)
+	_changed[key] = v
 
+# Nur die selbst gesetzten Schlüssel in die Datei, wie sie jetzt ist: mehrere Einstellungs-Objekte (Oberfläche, Login,
+# Ressourcenmonitor mit F11) überschreiben so nicht gegenseitig ihre Werte mit einem alten Stand
 func save() -> Error:
 	DirAccess.make_dir_recursive_absolute(_path.get_base_dir())
-	return _cfg.save(_path)
+	var fresh = ConfigFile.new()
+	fresh.load(_path)
+	for k in _changed:
+		fresh.set_value(section, k, _changed[k])
+	return fresh.save(_path)
 
 static func _convert(v: Variant, def: Variant) -> Variant:
 	match typeof(def):
