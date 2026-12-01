@@ -127,6 +127,8 @@ var player_paused = false
 # Welcher Header welches Material steuert (Material-ID -> Header-ID). Nur zur Laufzeit:
 # Instanz-IDs gelten nur in einer Sitzung und dürfen nicht mit der Szene gespeichert werden.
 static var _material_owners: Dictionary = {}
+static var alive = 0 # Köpfe im Baum (Ressourcenmonitor des Clients, ausführlich)
+static var ticked = 0 # Takte mit Arbeit je Bild, laufend gezählt (ebenso; Köpfe im Freilauf schlafen)
 
 # Zuordnung vergessen (Weltwechsel, P5-A: die Köpfe der alten Map sind weg)
 static func release_material_owners() -> void:
@@ -216,11 +218,13 @@ func _ready() -> void:
 	_watch_tree_changes(get_tree(), get_script())
 
 func _enter_tree() -> void:
+	alive += 1
 	_passive = is_passive()
 	if _free:
 		set_process(true) # neu eingehängt: einmal neu einrichten
 
 func _exit_tree() -> void:
+	alive -= 1
 	_shake_stop()
 	_unclaim()
 	_dirty = true
@@ -255,6 +259,7 @@ func tick(dt_ms: float) -> void:
 		if is_inside_tree() and not Engine.is_editor_hint():
 			set_process(false)
 		return
+	ticked += 1
 	var step = dt_ms * _speed * Play_Speed if (Playing and not Time_Manual and not player_paused) else 0.0
 	_t += step
 	var t = gfx_time()

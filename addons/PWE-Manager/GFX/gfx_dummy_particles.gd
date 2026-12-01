@@ -138,6 +138,8 @@ static var _dup_count = 0
 static var copies_made = 0 # neu kopiert (Test)
 static var copies_reused = 0 # aus dem Vorrat (Test)
 static var _gpu_variants = {} # "Kopie-Shader|Emitter-Shader" (Instanz-IDs) -> GPU-Variante
+static var gpu_ticks = 0 # Takte der Treiber im GPU-Weg, laufend gezählt (Ressourcenmonitor des Clients, ausführlich)
+static var cpu_ticks = 0 # ebenso im CPU-Weg (Instanzen oder Knoten-Kopien)
 
 ## Name des Dummy-Elements (DummyEle) in derselben GFX
 @export var Dummy_Element: String = "":
@@ -468,8 +470,10 @@ func _find_dummy(header: Node, element: Node) -> Node:
 # Ein Frame: Partikel zur Header-Zeit, Kopien nachführen (TickDummy)
 func tick() -> void:
 	if _gpu:
+		gpu_ticks += 1
 		_tick_gpu()
 		return
+	cpu_ticks += 1
 	# nie gesetzte Uniforms liefern null (bool(null) bricht ab: SCRIPT ERROR "Nonexistent 'bool' constructor")
 	var active_time = KP.material_clock_ms(_mat)
 	if _off_screen():

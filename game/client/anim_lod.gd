@@ -17,6 +17,8 @@ const VIEW_RADIUS = 5.0 # m: Kugel um die Figur für den Blick-Test (auch große
 const ACC_META = &"anim_lod_acc"
 const OWN_META = &"anim_lod" # dieser Mixer steht auf MANUAL, weil anim_lod ihn führt
 
+static var last_managed = 0 # Ressourcenmonitor (ausführlich): geführte Mixer im letzten update
+static var advanced_total = 0 # ebenso: Schritte insgesamt (je Bild = Zuwachs / Bilder)
 var _models: Array = [] # Map-Modelle (animation_player()), aus den Kacheln
 var advanced = 0 # Messung / Test: Schritte im letzten update
 var managed = 0 # Messung / Test: geführte Mixer im letzten update
@@ -49,6 +51,8 @@ func update(delta: float, cam: Camera3D, figures: Array) -> void:
 		if p != null:
 			_step(p, m, delta, planes, cam_pos)
 		i += 1
+	last_managed = managed
+	advanced_total += advanced
 
 func _step(a: AnimationMixer, at: Node3D, delta: float, planes: Array, cam_pos: Vector3) -> void:
 	if not is_instance_valid(a):

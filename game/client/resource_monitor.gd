@@ -7,42 +7,90 @@ extends CanvasLayer
 #   CPU   Rechenzeit des Prozesses über alle Kerne (Linux: /proc/self/stat, 100 Takte je s), sonst -
 #   GPU   Auslastung der Grafikkarte (AMD unter Linux: gpu_busy_percent der DRM-Karte), sonst GPU-Zeit je Bild / Bildzeit
 #   FPS   Bilder je Sekunde
-# main.gd legt ihn für den Client an; das Einstellungsfenster schaltet ihn mit show_monitor (Vorschau, Übernehmen,
-# Verwerfen). Die Dateien unter /proc und /sys melden die Größe 0 - darum zeilenweise lesen (get_as_text liefert "").
+# Ausführlich (DETAIL_KEY = F11 schaltet, Einstellung resmon_detail; Performance-Fahrplan P7 K) - drei Zeilen mehr:
+#   Bild     Mittel der letzten UPDATE_SEC und längstes Bild der letzten WINDOW_SEC (selbst gemessen zwischen zwei Bildern);
+#            Skripte / Physik: Godots längste Zeit der letzten Sekunde (Performance TIME_PROCESS / TIME_PHYSICS_PROCESS);
+#            Zeichnen CPU / GPU des Bildes (viewport_get_measured_render_time_*)
+#   Szene    Draw-Calls, Objekte, Dreiecke im Bild, Knoten im Baum
+#   Speicher Texturen / Puffer auf der Grafikkarte, Godots statischer Speicher; Effekte: GFX-Köpfe im Baum und wie viele davon
+#            je Bild takten (gfx_data_node.gd, die übrigen schlafen im Freilauf); Kopien an Partikeln: Treiber auf der GPU /
+#            CPU je Bild (gfx_dummy_particles.gd); Animationen: geführte Mixer und Schritte je Bild (anim_lod.gd)
+# Die ausführlichen Zeilen stehen in einem eigenen Kasten unter dem Figurenfeld (DETAIL_POS), damit Name und Balken der
+# eigenen Figur frei bleiben. Ausführlich zeigt den Monitor auch, wenn resmon aus ist. main.gd legt ihn für den Client an; das Einstellungsfenster schaltet
+# die kurze Zeile mit show_monitor (Vorschau, Übernehmen, Verwerfen). Die Dateien unter /proc und /sys melden die Größe 0 -
+# darum zeilenweise lesen (get_as_text liefert "").
 # ====================================================
 
 const Settings = preload("res://game/common/settings.gd")
+const AnimLod = preload("anim_lod.gd")
+const GFX_HEADER = "res://addons/PWE-Manager/GFX/gfx_data_node.gd"
+const GFX_DUMMIES = "res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd"
 const UPDATE_SEC = 0.5
+const WINDOW_SEC = 1.0 # längstes Bild über diese Zeit
 const CLK_TCK = 100.0 # Takte je Sekunde in /proc/self/stat (Linux-Standard)
+const DETAIL_KEY = KEY_F11
+const SEP = "  ·  "
+const DETAIL_POS = Vector2(8, 172) # unter dem Figurenfeld oben links (Win_CharHead)
 
 static var instance = null
 
 var _panel: PanelContainer
 var _label: Label
+var _dpanel: PanelContainer # ausführliche Zeilen
+var _dlabel: Label
 var _t = 0.0
 var _cpu_ticks = -1.0
 var _cpu_at = 0
 var _gpu_file = "" # /sys/class/drm/cardN/device/gpu_busy_percent oder ""
 var _measuring = false
+var _resmon = false # kurze Zeile (Einstellung resmon)
+var _detail = false # ausführlich (Einstellung resmon_detail)
+var _frames: Array = [] # [Zeitpunkt µs, Bildzeit ms] der letzten WINDOW_SEC
+var _last_us = 0
+var _header = null # gfx_data_node.gd (Zähler), null ohne PWE-Manager
+var _dummies = null # gfx_dummy_particles.gd
+var _counts = {} # Zählerstände beim letzten Aktualisieren
+var _count_frames = 0 # Bilder seit dem letzten Aktualisieren
 
 
 # An / aus (Einstellung resmon); ohne Monitor (Server, Tests ohne Client) nichts
 static func show_monitor(on: bool) -> void:
 	if instance != null and is_instance_valid(instance):
-		instance._set_on(on)
+		instance._resmon = on
+		instance._apply()
 
 static func shown() -> bool:
 	return instance != null and is_instance_valid(instance) and instance.visible
 
-# Letzte Zeile (Test)
+# Ausführliche Anzeige an / aus (F11; gespeichert als resmon_detail)
+static func set_detail(on: bool) -> void:
+	if instance != null and is_instance_valid(instance):
+		instance._set_detail(on)
+
+static func detail() -> bool:
+	return instance != null and is_instance_valid(instance) and instance._detail
+
+# Letzter Text (Test): die Zeile, ausführlich mit den Zeilen darunter
 static func text() -> String:
-	return instance._label.text if instance != null and is_instance_valid(instance) else ""
+	if instance == null or not is_instance_valid(instance):
+		return ""
+	return instance._label.text + ("\n" + instance._dlabel.text if instance._dpanel.visible and instance._dlabel.text != "" else "")
 
 func _init() -> void:
 	layer = 120 # über HUD und Fenstern
-	_panel = PanelContainer.new()
-	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_panel.position = Vector2(8, 6)
+	var a = _box(Vector2(8, 6))
+	_panel = a[0]
+	_label = a[1]
+	var b = _box(DETAIL_POS)
+	_dpanel = b[0]
+	_dlabel = b[1]
+	_dpanel.visible = false
+
+# Halbdurchsichtiger Kasten mit einer Beschriftung an pos -> [PanelContainer, Label]
+func _box(pos: Vector2) -> Array:
+	var panel = PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.position = pos
 	var sb = StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0.45)
 	sb.set_corner_radius_all(4)
@@ -50,15 +98,16 @@ func _init() -> void:
 	sb.content_margin_right = 6
 	sb.content_margin_top = 2
 	sb.content_margin_bottom = 2
-	_panel.add_theme_stylebox_override("panel", sb)
-	_label = Label.new()
-	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_label.add_theme_font_size_override("font_size", 14)
-	_label.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
-	_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_label.add_theme_constant_override("outline_size", 3)
-	_panel.add_child(_label)
-	add_child(_panel)
+	panel.add_theme_stylebox_override("panel", sb)
+	var label = Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 3)
+	panel.add_child(label)
+	add_child(panel)
+	return [panel, label]
 
 func _ready() -> void:
 	instance = self
@@ -67,33 +116,123 @@ func _ready() -> void:
 		if _read(p) != "":
 			_gpu_file = p
 			break
-	_set_on(bool(Settings.new("client").value("resmon")))
+	if ResourceLoader.exists(GFX_HEADER):
+		_header = load(GFX_HEADER)
+	if ResourceLoader.exists(GFX_DUMMIES):
+		_dummies = load(GFX_DUMMIES)
+	var s = Settings.new("client")
+	_resmon = bool(s.value("resmon"))
+	_detail = bool(s.value("resmon_detail"))
+	_apply()
 
 func _exit_tree() -> void:
 	if instance == self:
 		instance = null
 
-func _set_on(on: bool) -> void:
+func _input(event: InputEvent) -> void:
+	var k = event as InputEventKey
+	if k != null and k.pressed and not k.echo and k.keycode == DETAIL_KEY:
+		_set_detail(not _detail)
+		get_viewport().set_input_as_handled()
+
+func _set_detail(on: bool) -> void:
+	_detail = on
+	var s = Settings.new("client")
+	s.set_value("resmon_detail", on)
+	s.save()
+	_apply()
+
+# Sichtbar mit resmon oder ausführlich; beim Einschalten Vergleichswerte nehmen, die erste Zeile kommt nach UPDATE_SEC / 2
+func _apply() -> void:
+	var on = _resmon or _detail
+	var was = visible
 	visible = on
 	set_process(on)
-	if on:
+	_dpanel.visible = _detail
+	if not _detail:
+		_dlabel.text = ""
+	if not on:
+		return
+	if not was or _label.text == "":
 		_cpu_ticks = -1.0
 		_cpu() # Vergleichswert, die erste Zeile zeigt dann schon die CPU
 		_label.text = "…"
 		_t = UPDATE_SEC * 0.5
-		if _gpu_file == "" and not _measuring:
-			# GPU-Zeit je Bild messen (nur ohne gpu_busy_percent)
-			RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
-			_measuring = true
+		_frames.clear()
+		_last_us = 0
+		_take_counts()
+	if (_gpu_file == "" or _detail) and not _measuring:
+		# Zeichenzeit je Bild messen (GPU-Anteil ohne gpu_busy_percent, ausführlich auch CPU)
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+		_measuring = true
 
 func _process(delta: float) -> void:
+	var now = Time.get_ticks_usec()
+	if _last_us > 0:
+		_frames.append([now, (now - _last_us) / 1000.0])
+	_last_us = now
+	while not _frames.is_empty() and now - int(_frames[0][0]) > int(WINDOW_SEC * 1000000.0):
+		_frames.pop_front()
+	_count_frames += 1
 	_t += delta
 	if _t < UPDATE_SEC:
 		return
 	_t = 0.0
 	var vram = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
-	_label.text = "VRAM %s  ·  RAM %s  ·  CPU %s  ·  GPU %s  ·  %d FPS" % [_bytes(vram), _bytes(_rss()), _cpu(), _gpu(),
+	var line = "VRAM %s%sRAM %s%sCPU %s%sGPU %s%s%d FPS" % [_bytes(vram), SEP, _bytes(_rss()), SEP, _cpu(), SEP, _gpu(), SEP,
 		int(Engine.get_frames_per_second())]
+	_label.text = line
+	if _detail:
+		_dlabel.text = _detail_text(now)
+	_take_counts()
+
+# Drei Zeilen der ausführlichen Anzeige
+func _detail_text(now: int) -> String:
+	var vp = get_viewport().get_viewport_rid()
+	var sum = 0.0
+	var n = 0
+	var longest = 0.0
+	for f in _frames:
+		longest = maxf(longest, float(f[1]))
+		if now - int(f[0]) <= int(UPDATE_SEC * 1000000.0):
+			sum += float(f[1])
+			n += 1
+	var l1 = "Bild Ø %s ms, längstes %s ms%sSkripte max %s ms%sPhysik max %s ms%sZeichnen CPU %s / GPU %s ms" % [
+		_num(sum / maxf(1.0, n), 1), _num(longest, 1), SEP, _num(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, 1), SEP,
+		_num(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, 1), SEP,
+		_num(RenderingServer.viewport_get_measured_render_time_cpu(vp), 1), _num(RenderingServer.viewport_get_measured_render_time_gpu(vp), 1)]
+	var l2 = "Draw-Calls %s%sObjekte %s%sDreiecke %s M%sKnoten %s" % [
+		_int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), SEP,
+		_int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)), SEP,
+		_num(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000000.0, 2), SEP,
+		_int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))]
+	var frames = maxf(1.0, _count_frames)
+	var c = _counters()
+	var l3 = "Texturen %s%sPuffer %s%sGodot statisch %s" % [
+		_bytes(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED)), SEP,
+		_bytes(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED)), SEP,
+		_bytes(int(Performance.get_monitor(Performance.MEMORY_STATIC)))]
+	if c.has("alive"):
+		l3 += "%sEffekte %s (Takt %s je Bild)" % [SEP, _int(c["alive"]), _num((c["ticked"] - _counts.get("ticked", 0)) / frames, 0)]
+	if c.has("gpu"):
+		l3 += "%sKopien GPU %s / CPU %s" % [SEP, _num((c["gpu"] - _counts.get("gpu", 0)) / frames, 0), _num((c["cpu"] - _counts.get("cpu", 0)) / frames, 0)]
+	l3 += "%sAnimationen %s (%s je Bild)" % [SEP, _int(AnimLod.last_managed), _num((c["anim"] - _counts.get("anim", 0)) / frames, 0)]
+	return l1 + "\n" + l2 + "\n" + l3
+
+# Zählerstände der Effekte, Kopien und Animationen (laufen hoch; je Bild = Zuwachs / Bilder seit dem letzten Mal)
+func _counters() -> Dictionary:
+	var c = {"anim": AnimLod.advanced_total}
+	if _header != null:
+		c["alive"] = _header.alive
+		c["ticked"] = _header.ticked
+	if _dummies != null:
+		c["gpu"] = _dummies.gpu_ticks
+		c["cpu"] = _dummies.cpu_ticks
+	return c
+
+func _take_counts() -> void:
+	_counts = _counters()
+	_count_frames = 0
 
 # Arbeitsspeicher des Prozesses in Bytes
 func _rss() -> int:
@@ -135,7 +274,25 @@ func _gpu() -> String:
 static func _bytes(b: int) -> String:
 	if b >= 1024 * 1024 * 1024:
 		return ("%.1f GB" % (b / 1073741824.0)).replace(".", ",")
-	return "%d MB" % int(b / 1048576.0)
+	return "%s MB" % _int(b / 1048576.0)
+
+# Zahl mit Dezimal-Komma
+static func _num(v: float, digits: int) -> String:
+	if digits <= 0:
+		return _int(roundf(v))
+	return (("%." + str(digits) + "f") % v).replace(".", ",")
+
+# Ganze Zahl mit Tausender-Punkt (1.424)
+static func _int(v: float) -> String:
+	var s = str(int(roundf(v)))
+	var neg = s.begins_with("-")
+	if neg:
+		s = s.substr(1)
+	var out = ""
+	while s.length() > 3:
+		out = "." + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return ("-" if neg else "") + s + out
 
 # /proc und /sys melden die Größe 0: zeilenweise lesen
 static func _read(path: String) -> String:

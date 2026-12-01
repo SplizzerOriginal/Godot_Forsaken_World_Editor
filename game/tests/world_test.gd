@@ -1328,6 +1328,22 @@ func _fog_and_sight(w) -> void:
 	await _until(func(): return ResourceMonitor.text().contains("VRAM"), 3.0)
 	var mon_on = ResourceMonitor.shown()
 	var mon_text = ResourceMonitor.text()
+	# ausführlich mit F11 (P7 K): drei Zeilen mehr (Bildzeiten, Szene, Speicher / Effekte / Animationen), gespeichert als
+	# resmon_detail; noch einmal F11 -> wieder kurz
+	var f11 = InputEventKey.new()
+	f11.keycode = KEY_F11
+	f11.pressed = true
+	ResourceMonitor.instance._input(f11)
+	await _until(func(): return ResourceMonitor.text().contains("Draw-Calls"), 3.0)
+	var det_text = ResourceMonitor.text()
+	var det_saved = Settings.new("client").value("resmon_detail")
+	await _shot("7a_monitor_detail")
+	ResourceMonitor.instance._input(f11)
+	await _until(func(): return not ResourceMonitor.text().contains("Draw-Calls"), 3.0)
+	var det_off = not ResourceMonitor.detail() and not ResourceMonitor.text().contains("Draw-Calls") and Settings.new("client").value("resmon_detail") == false
+	_check("Ressourcenmonitor ausführlich (F11, gespeichert %s): %d Zeilen '%s'; F11 wieder kurz %s" % [str(det_saved), det_text.split("\n").size(),
+		det_text.replace("\n", " | "), str(det_off)], det_saved == true and det_text.split("\n").size() == 4 and det_text.contains("längstes")
+		and det_text.contains("Draw-Calls") and det_text.contains("Texturen") and det_text.contains("Animationen") and det_off)
 	# V-Sync: Kästchen frei, aus wirkt sofort (mit Fenster), Verwerfen schaltet wieder ein
 	var windowed = DisplayServer.get_name() != "headless"
 	var vs = d.item("Chk_VerticalSync")
