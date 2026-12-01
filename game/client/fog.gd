@@ -46,6 +46,11 @@ func area_at(pos: Vector3) -> Dictionary:
 			best = a
 	return best if not best.is_empty() else def
 
+# Nebel unter Wasser des Bereichs am Ort pos: [Start, Ende, Farbe] oder [] (Wasser-Shader: der Grund durch das Wasser, B11)
+func underwater_at(pos: Vector3, night: bool) -> Array:
+	var a = area_at(pos)
+	return a.get("uw_night" if night else "uw", []) if not a.is_empty() else []
+
 # Jedes Bild: Ziel nach dem Ort pos bestimmen, Werte nachführen, auf env anwenden. -> false ohne Bereich (dann bleibt alles)
 func update(env: Environment, delta: float, pos: Vector3, night: bool, underwater: bool = false) -> bool:
 	if env == null or areas.is_empty():

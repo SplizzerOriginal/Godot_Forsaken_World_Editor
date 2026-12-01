@@ -213,6 +213,10 @@ var map_name = ""
 var map_root: Node3D
 var player: LocalPlayer
 var fog = null # fog.gd: Nebel nach dem Bereich am Ort der Figur (P5-B), null ohne Nebel-Bereiche
+var _water_mats: Array = [] # Materialien des Wassers der Map (angelica_water.gdshader): Spiegelung und Sonne setzt _update_water
+var _water_key = [] # zuletzt gesetzt: [Himmel, Sonnenfarbe, Sonnenrichtung, Nebel unter Wasser]
+var _water_t = 0.0 # s bis zur nächsten Prüfung (WATER_CHECK)
+const WATER_CHECK = 0.2
 var tiles = null # angelica_tiles.gd der Map (P5-D): lädt die Kacheln um die Figur nach; null bei älteren Importen
 var sight_level = -1 # angewendete Sichtweite (SIGHT)
 var hud: Hud
@@ -571,6 +575,7 @@ func _load() -> String:
 	if tiles == null:
 		anim_lod.add_models(map_root.get_node_or_null("Objects/Models"))
 	_setup_fog()
+	_collect_water()
 	_lt("Nebel")
 	_progress(0.65)
 	await get_tree().process_frame
@@ -836,6 +841,57 @@ func apply_sight(level: int) -> void:
 	var objects = map_root.get_node_or_null("Objects")
 	if objects != null and "Load_Radius" in objects:
 		objects.Load_Radius = s[1] + SIGHT_BLOCK
+
+# Wasser (B11): das Original spiegelt die Szene im Wasser - hier die Farbe von Nebel / Himmel der Gegend (Tag / Nacht, sonst
+# leuchtete es nachts türkis); den Grund sieht man durch den Nebel unter Wasser der Gegend (daher das Türkis im Hafen), dazu
+# Farbe und Richtung der Sonne für das Glanzlicht; gesetzt nur bei Änderung
+func _collect_water() -> void:
+	_water_mats.clear()
+	_water_key = []
+	_water_t = 0.0
+	var wn = map_root.get_node_or_null("Water") if map_root != null else null
+	if wn == null:
+		return
+	for mi in wn.get_children():
+		if mi is MeshInstance3D and mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var m = mi.get_active_material(s)
+				if m is ShaderMaterial and not m in _water_mats:
+					_water_mats.append(m)
+
+func _update_water() -> void:
+	if _water_mats.is_empty():
+		return
+	var sky = Color.BLACK
+	var f: Array = fog.current() if fog != null else []
+	if not f.is_empty():
+		sky = f[2]
+	elif _environment() != null:
+		sky = _environment().background_color
+	var sun = map_root.get_node_or_null("Sun")
+	var sun_col = Color(1.0, 0.95, 0.85)
+	var sun_dir = Vector3(-0.4, -0.8, -0.45)
+	if sun is DirectionalLight3D:
+		sun_col = sun.light_color
+		sun_dir = -sun.global_basis.z.normalized()
+	var uw: Array = fog.underwater_at(player.global_position, _night()) if fog != null and player != null else []
+	var key = [sky, sun_col, sun_dir, uw]
+	if key == _water_key:
+		return
+	_water_key = key
+	for m in _water_mats:
+		m.set_shader_parameter("sky_color", Vector3(sky.r, sky.g, sky.b))
+		m.set_shader_parameter("specular_color", Vector3(sun_col.r, sun_col.g, sun_col.b))
+		m.set_shader_parameter("sun_direction", sun_dir)
+		if uw.size() >= 3:
+			var uc: Color = uw[2]
+			m.set_shader_parameter("uw_color", Vector3(uc.r, uc.g, uc.b))
+			m.set_shader_parameter("uw_start", float(uw[0]))
+			m.set_shader_parameter("uw_end", maxf(float(uw[1]), float(uw[0]) + 0.1))
+
+# Materialien des Wassers (Test)
+func water_materials() -> Array:
+	return _water_mats
 
 func _environment() -> Environment:
 	var we = map_root.get_node_or_null("Environment") if map_root != null else null
@@ -1170,6 +1226,10 @@ func _process(delta: float) -> void:
 	_update_ring()
 	if fog != null and player != null:
 		fog.update(_environment(), delta, player.global_position, _night())
+	_water_t -= delta
+	if _water_t <= 0.0:
+		_water_t = WATER_CHECK
+		_update_water()
 	if _route_thread != null and not _route_thread.is_alive():
 		var res: Array = _route_thread.wait_to_finish()
 		_route_thread = null

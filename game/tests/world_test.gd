@@ -3010,6 +3010,14 @@ func _world_change(ls) -> void:
 		if not changed:
 			return
 		if hop[3] == "s31":
+			# B11: das Wasser spiegelt Himmel / Nebel der Gegend (Tag / Nacht), statt fest türkis zu leuchten
+			await _frames(2)
+			var wm: Array = nw.water_materials()
+			var fc: Array = nw.fog.current() if nw.fog != null else []
+			var sky = wm[0].get_shader_parameter("sky_color") if not wm.is_empty() else null
+			var want = Vector3(fc[2].r, fc[2].g, fc[2].b) if not fc.is_empty() else Vector3(-1, -1, -1)
+			_check("Wasser in s31: %d Material(ien), Spiegelung %s = Nebel der Gegend %s" % [wm.size(), str(sky), str(want)],
+				not wm.is_empty() and sky is Vector3 and (sky as Vector3).is_equal_approx(want))
 			await _shot("23_world_change")
 	_corrections = corrections # der Weltwechsel setzt die Figur absichtlich um
 	_world_done = true
