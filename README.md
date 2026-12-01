@@ -11,6 +11,16 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
+<summary><b>2026-12-01</b> – faster particle effects</summary>
+
+**Frame rate**
+- Effects that show a small sub-effect at every particle (e.g. the mage's *Finsterer Schutz* with about 1,400 copies)
+  now place those copies on the graphics card instead of in a script every frame: the shield costs about 0.5 ms per
+  frame instead of 7.3 ms (Port Kalaires: 200 instead of 84 FPS with the shield on). The picture stays the same.
+
+</details>
+
+<details>
 <summary><b>2026-11-30</b> – world map and teleporters, map streaming, fog, settings and music, multi-core export</summary>
 
 **World map & travel**
