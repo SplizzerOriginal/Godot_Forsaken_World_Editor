@@ -25,20 +25,21 @@ const Hold = preload("../GFX/gfx_hold.gd")
 @export var Night: bool = false:
 	set(value):
 		Night = value
-		_next = 0.0
+		_due = true
 ## Effekte und Modelle nur bis zu diesem Abstand von der Kamera (Meter), 0 = alle
 @export var Load_Radius: float = 250.0:
 	set(value):
 		Load_Radius = value
-		_next = 0.0
+		_due = true
 ## Effekte, Modelle und Dummies im Editor abspielen (aus: sie stehen still, der Editor zeichnet
 ## nicht mehr jedes Frame neu und die CPU-Last fällt)
 @export var Animate_In_Editor: bool = true:
 	set(value):
 		Animate_In_Editor = value
-		_next = 0.0
+		_due = true
 
 var _next = 0.0
+var _due = false # Einstellung geändert: im nächsten Bild prüfen, ohne die eigene Phase zu verlieren
 var _light_night = null # zuletzt gesetztes Licht (Tag / Nacht)
 var _hold = Hold.new()
 
@@ -49,14 +50,21 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	_hold.unwatch()
 
+# Jeder Knoten prüft mit eigener Phase (Performance-Fahrplan P7 B): mit allen Kacheln gleichzeitig geladen liefen sonst alle
+# Prüfungen im selben Bild (Port Kalaires bei Sicht 10: 26 Knoten, 1,9 ms alle 0,25 s)
 func _ready() -> void:
+	_next = randf() * UPDATE_INTERVAL
 	apply_time()
 
 func _process(delta: float) -> void:
 	_hold.tick()
 	_next -= delta
-	if _next <= 0.0:
-		_next = UPDATE_INTERVAL
+	if _next <= 0.0 or _due:
+		if _next <= 0.0:
+			_next += UPDATE_INTERVAL
+			if _next <= 0.0:
+				_next = UPDATE_INTERVAL
+		_due = false
 		apply_time()
 
 func apply_time() -> void:
