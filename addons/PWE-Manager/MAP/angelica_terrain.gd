@@ -686,10 +686,8 @@ func _area_mesh(t: Dictionary, by_pos: Dictionary, mr: int, mc: int) -> ArrayMes
 			line.append(blk)
 		grid.append(line)
 	var verts = PackedVector3Array()
-	var normals = PackedVector3Array()
 	var uvs = PackedVector2Array()
 	verts.resize((n + 1) * (n + 1))
-	normals.resize(verts.size())
 	uvs.resize(verts.size())
 	var k = 0
 	for i in n + 1:
@@ -702,7 +700,6 @@ func _area_mesh(t: Dictionary, by_pos: Dictionary, mr: int, mc: int) -> ArrayMes
 			var blk = grid[bi][bj]
 			var v = li * (bg + 1) + lj
 			verts[k] = Vector3(left + (mc * n + j) * g, blk["heights"][v], z)
-			normals[k] = blk["normals"][v]
 			uvs[k] = Vector2(float(j) / n, float(i) / n)
 			k += 1
 	# Godot: Vorderseite im Uhrzeigersinn (von oben gesehen)
