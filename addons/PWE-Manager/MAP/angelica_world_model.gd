@@ -9,6 +9,8 @@ extends Node3D
 # Das Modell hängt als interner Knoten darunter und wird nicht mit der Map gespeichert.
 # ====================================================
 
+const ModelLight = preload("../ECM/angelica_model_light.gd")
+
 ## Importierte Szene der .ecm
 @export var Model_Scene: PackedScene:
 	set(value):
@@ -53,6 +55,8 @@ func _rebuild() -> void:
 	if Model_Scene == null:
 		return
 	_model = Model_Scene.instantiate()
+	ModelLight.prepare(_model, 0.0) # Licht wie Fixed Function, ohne Zusatz-Leuchten (Licht-Fahrplan L1)
+	ModelLight.cast_shadow(_model) # wirft Schatten (L4)
 	add_child(_model, false, Node.INTERNAL_MODE_BACK)
 	_player = _find_player(_model)
 	if _player == null:

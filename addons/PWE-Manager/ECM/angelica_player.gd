@@ -68,7 +68,8 @@ const SKIN_SCENE = "_ski.scn"
 const CONV_META = "conv_code"
 # bestimmen das Ergebnis (ecm_importer.gd nicht: jede Änderung dort ließe Figuren / Skins im Editor als veraltet gelten -
 # ohne Original-Daten könnte der Client sie dann nicht neu bauen; der Export wandelt bei jeder Code-Änderung ohnehin neu um)
-const CONV_CODE = ["angelica_model_builder.gd", "angelica_model_reader.gd"]
+const CONV_CODE = ["angelica_model_builder.gd", "angelica_model_reader.gd", "angelica_model_light.gd"]
+const ModelLight = preload("angelica_model_light.gd")
 const GfxRefresh = preload("gfx_refresh.gd")
 
 var importer
@@ -565,6 +566,8 @@ func _attach_weapon(rel: String, hand_hook: String, rest_bone: String, node_name
 	if _weapon_cache[p] == null:
 		return null
 	var w: Node3D = _weapon_cache[p].instantiate()
+	ModelLight.prepare(w, ModelLight.EXTRA_EMISSIVE) # Teil der Spielerfigur: Zusatz-Leuchten wie die Skins (Licht-Fahrplan L1)
+	ModelLight.cast_shadow(w)
 	var wsk = w.get_node_or_null("Skeleton3D") as Skeleton3D
 	var cc = _bone(wsk, WEAPON_CC) if wsk != null else -1
 	if cc >= 0:
@@ -626,7 +629,10 @@ func set_skin(slot: String, rel: String) -> void:
 		var packed = load(conv_path) as PackedScene
 		if packed != null and conv_current(str(GfxRefresh._root_meta(packed, CONV_META, ""))):
 			var cmi: MeshInstance3D = packed.instantiate()
+			# ältere Umwandlung (Export vor Licht-Fahrplan L1): auf den Licht-Teil umstellen; ihr Leuchten enthält den Zusatz schon
+			ModelLight.prepare(cmi, 0.0)
 			cmi.set_meta("slot", slot)
+			ModelLight.cast_shadow(cmi) # wirft Schatten (Licht-Fahrplan L4)
 			skeleton.add_child(cmi)
 			cmi.skeleton = NodePath("..")
 			_meshes[slot] = cmi
@@ -640,12 +646,13 @@ func set_skin(slot: String, rel: String) -> void:
 	if ski.has("error"):
 		_warn(ski["error"])
 		return
-	_builder.player_figure = true
+	_builder.extra_emissive = ModelLight.EXTRA_EMISSIVE
 	_builder.player_body = body_slot(slot)
 	var mi = _builder.build_mesh_instance(ski, skeleton, _bon)
 	if mi == null:
 		return
 	mi.set_meta("slot", slot)
+	ModelLight.cast_shadow(mi) # wirft Schatten (Licht-Fahrplan L4)
 	skeleton.add_child(mi)
 	_meshes[slot] = mi
 
@@ -721,10 +728,14 @@ func _tint(slot: String, color: Color) -> void:
 				own.set_meta("base_color", mat.albedo_color)
 				own.set_meta("base_emission", mat.emission)
 			else:
-				own.set_meta("base_color", mat.get_shader_parameter("albedo"))
-				own.set_meta("base_emission", mat.get_shader_parameter("emission"))
+				# Figuren-Shader: albedo ist vec4 ohne source_color (Gamma-Wert) und kommt als Vector4 zurück
+				var av = mat.get_shader_parameter("albedo")
+				own.set_meta("base_color", Color(av.x, av.y, av.z, av.w) if av is Vector4 else (av if av is Color else Color.WHITE))
+				var ev = mat.get_shader_parameter("emission")
+				own.set_meta("base_emission", Color(ev.x, ev.y, ev.z) if ev is Vector3 else (ev if ev is Color else Color.BLACK))
 			mi.set_surface_override_material(s, own)
-		# Farbfaktor wirkt auf das ganze Ergebnis (body.sdr: Stufe 1 = Stufe 0 * TFactor), auch aufs Leuchten
+		# Farbfaktor wirkt auf das ganze Ergebnis (body.sdr: Stufe 1 = Stufe 0 * TFactor), auch aufs Leuchten. Die Figuren-Shader
+		# (Licht-Fahrplan L1) rechnen das Leuchten schon mal Textur und Farbe: dort nur die Farbe
 		var base: Color = own.get_meta("base_color")
 		var glow: Color = own.get_meta("base_emission", Color.BLACK)
 		var c = Color(base.r * color.r, base.g * color.g, base.b * color.b, base.a)
@@ -734,7 +745,8 @@ func _tint(slot: String, color: Color) -> void:
 			own.emission = e
 		else:
 			own.set_shader_parameter("albedo", c)
-			own.set_shader_parameter("emission", e)
+			if not own.has_meta(ModelLight.META):
+				own.set_shader_parameter("emission", e)
 
 # Flächen eines Skins mit seiner ersten Textur (die färbt das Spiel): umgewandelt als Meta tint_surfaces, sonst aus dem Skin
 static func tint_surfaces(mi: MeshInstance3D, builder, ski: Dictionary) -> Array:

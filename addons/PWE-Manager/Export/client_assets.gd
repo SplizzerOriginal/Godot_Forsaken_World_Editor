@@ -219,7 +219,7 @@ static func convert_skin(importer, builder, ski_path: String, sk: Skeleton3D, bo
 	var ski: Dictionary = importer.reader.read_ski(ski_path)
 	if ski.has("error"):
 		return ski_path.get_file() + ": " + str(ski["error"])
-	builder.player_figure = true
+	builder.extra_emissive = Player.ModelLight.EXTRA_EMISSIVE
 	builder.player_body = body
 	var mi: MeshInstance3D = builder.build_mesh_instance(ski, sk, bon)
 	if mi == null:

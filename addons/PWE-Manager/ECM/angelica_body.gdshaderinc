@@ -5,21 +5,26 @@
 //   Farbe = lerp(Textur, Textur * Hautfarbe, Textur.a) * Licht, Alpha = Material (deckend)
 // Das Alpha der Textur ist also die Maske der Hautfarbe, keine Durchsichtigkeit: die Köpfe haben ihre Augäpfel in einem
 // Feld mit Alpha 0 (bleiben ungefärbt; als Alpha-Test waren sie weg und die Augenhöhlen leer, Bug-Liste B9).
-// Licht wie Fixed Function (Licht = Leuchten + Umgebung + Lampen, mal Farbe): das Leuchten (Material + Zusatz 0,22 der
-// Spielerfigur, setzt angelica_model_builder.gd player_figure) wirkt über die (gefärbte) Textur.
+// Licht wie Fixed Function (angelica_model_light.gdshaderinc, Licht-Fahrplan L1): Leuchten (Material + Zusatz 0,22 der
+// Spielerfigur, setzt angelica_model_builder.gd extra_emissive) + Material * (Umgebung + Sonne), mal Farbe. Material-Farbe
+// und Leuchten als Gamma-Werte (ohne source_color).
 // ====================================================
 
-uniform vec4 albedo : source_color = vec4(1.0);
-uniform vec4 skin_color : source_color = vec4(1.0);
+uniform vec4 albedo = vec4(1.0);
+uniform vec4 skin_color = vec4(1.0); // Gamma-Wert wie der TFactor des Originals
 uniform sampler2D texture_albedo : source_color, filter_linear_mipmap, repeat_enable;
-uniform float specular : hint_range(0.0, 1.0) = 0.0;
-uniform vec3 emission : source_color = vec3(0.0);
+uniform vec3 emission = vec3(0.0);
+
+#include "res://addons/PWE-Manager/ECM/angelica_model_light.gdshaderinc"
 
 void fragment() {
 	vec4 t = texture(texture_albedo, UV);
-	vec3 c = mix(t.rgb, t.rgb * skin_color.rgb, t.a);
-	ALBEDO = albedo.rgb * c;
-	ROUGHNESS = 1.0;
-	SPECULAR = specular;
-	EMISSION = emission * c;
+	vec3 t0 = out_tex_srgb(t.rgb);
+	vec3 ts = mix(t0, t0 * skin_color.rgb, t.a); // lerp(t0, t0 * Hautfarbe, t0.a) in Gamma-Werten wie bodyrender.txt
+	ALBEDO = out_albedo(ts);
+	v_ff_tex = ts;
+	v_ff_lin = out_albedo_linear(ts);
+	v_ff_diffuse = albedo.rgb;
+	v_ff_base = ff_base(albedo.rgb, emission);
+	EMISSION = ff_emission(ts, v_ff_base);
 }

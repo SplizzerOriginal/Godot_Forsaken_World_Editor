@@ -85,6 +85,7 @@ func _run(game: Node) -> void:
 	_check("Gesicht 1, Haut 2, Haarfarbe Vorgabe 16", cs.look["face"] == 1 and cs.look["skin"] == 2
 		and cs.look["hair_color"] == 0x43B8FF)
 	_check("Skins wie body.sdr (Augen deckend, Hautfarbe als Maske): %s" % _body_skins_text(cs.preview.model), _body_skins_ok(cs.preview.model))
+	_check("Skins mit Licht wie Fixed Function und Zusatz-Leuchten 0,22 (Licht-Fahrplan L1): %s" % _ff_skins_text(cs.preview.model), _ff_skins_text(cs.preview.model).begins_with("alle"))
 	await _shot("3_phase2")
 	await _key(KEY_ESCAPE)
 	_check("Esc -> Phase 1", cs.phase == 1)
@@ -213,8 +214,8 @@ func _body_skins(p) -> Dictionary:
 			if m is ShaderMaterial and m.get_meta("body_shader", false):
 				body += 1
 				colored = colored and (m.get_shader_parameter("skin_color") as Color).is_equal_approx(want)
-			elif m is BaseMaterial3D and m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-				scissor += 1
+			elif m is ShaderMaterial and m.shader != null and m.shader.resource_path.contains("_scissor"):
+				scissor += 1 # Skin mit Alpha-Test (angelica_skin_scissor*.gdshader, Licht-Fahrplan L1)
 		var first = p.tint_surfaces(mi, p._builder, p._ski_cache.get(p.importer.find_game_file(p._paths[slot]), {})).size()
 		parts.append("%s %d body (erste Textur %d) / %d Alpha-Test" % [slot, body, first, scissor])
 		if slot == "hair":
@@ -224,6 +225,21 @@ func _body_skins(p) -> Dictionary:
 		if slot == "head":
 			ok = ok and body > 0 and scissor > 0
 	return {"ok": ok, "text": ", ".join(parts) + ", Haut " + want.to_html(false)}
+
+# Alle Flächen der Figur mit Figuren-Shader (Meta ff_light) und dem Zusatz-Leuchten der Spieler -> "alle n ..." oder Fehlliste
+func _ff_skins_text(p) -> String:
+	if p == null or p._meshes.is_empty():
+		return "keine Figur"
+	var n = 0
+	var bad = []
+	for slot in p._meshes:
+		var mi: MeshInstance3D = p._meshes[slot]
+		for s in mi.mesh.get_surface_count():
+			var m = mi.get_active_material(s)
+			n += 1
+			if not (m is ShaderMaterial and m.has_meta("ff_light") and float(m.get_meta("ff_light")) > 0.2199):
+				bad.append("%s/%d %s" % [slot, s, m.get_class() if m != null else "ohne"])
+	return "alle %d Flächen" % n if bad.is_empty() else ", ".join(bad)
 
 func _body_skins_ok(p) -> bool:
 	return p != null and _body_skins(p)["ok"]

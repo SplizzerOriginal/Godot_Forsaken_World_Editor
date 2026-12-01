@@ -18,6 +18,7 @@ extends Node
 
 const PLAYER = "res://addons/PWE-Manager/ECM/angelica_player.gd"
 const LocalPlayer = preload("local_player.gd")
+const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const FOV = 30.0
 const TURN_SPEED = 120.0 # Grad je Sekunde
 const ZOOM_SPEED = 0.8 # Anteil des Abstands je Sekunde
@@ -52,6 +53,8 @@ func setup(data_root: String, follow_screen: bool = true) -> void:
 	e.background_mode = Environment.BG_CLEAR_COLOR
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.62, 0.62, 0.66)
+	ModelLight.set_ambient(e.ambient_light_color) # Figuren-Shader (Licht-Fahrplan L1)
+	ModelLight.set_light(0.0, ModelLight.DEFAULT_WRAP, 1.0, false) # Sonne der Vorschau ohne Schatten (nach der Welt zurücksetzen)
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.environment = e
 	viewport.add_child(env)

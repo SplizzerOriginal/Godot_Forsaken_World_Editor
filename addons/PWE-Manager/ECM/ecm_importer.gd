@@ -412,6 +412,7 @@ func _import_smd(smd_path: String) -> Dictionary:
 		return {"error": smd_path + " liegt nicht in den Spieldaten " + data_root}
 	files.root = root_of(smd_path)
 	var builder = _new_builder()
+	builder.ff_light = false # Effekt-Modell: StandardMaterial3D (gfx_model_160.gd ändert Alpha und Mischung)
 	var model = prepare_smd(smd_path, [], builder.warnings)
 	if model.has("error"):
 		return model

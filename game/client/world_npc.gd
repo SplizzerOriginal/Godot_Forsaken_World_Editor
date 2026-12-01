@@ -38,6 +38,7 @@ const NAME_RANGE = 50.0 # m: weiter weg kein Name (sonst winzige Schilder durch 
 const NAME_FADE = 5.0
 const FALLBACK_HEIGHT = 1.8
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl (local_player.gd)
+const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const PICK_RADIUS = 0.5
 
 var id = 0
@@ -113,6 +114,9 @@ func set_model(scene: PackedScene, scale_factor: float) -> void:
 
 func _attach(node: Node3D, scale_factor: float) -> void:
 	model = node
+	# Licht wie Fixed Function, Zusatz-Leuchten der NPCs und Monster (EC_NPC: ObjectUtil::SetExtraEmissive, Licht-Fahrplan L1)
+	ModelLight.prepare(model, ModelLight.EXTRA_EMISSIVE)
+	ModelLight.cast_shadow(model) # wirft Schatten (Licht-Fahrplan L4)
 	model.scale = Vector3.ONE * scale_factor
 	add_child(model)
 	anim = model.get_node_or_null("AnimationPlayer")

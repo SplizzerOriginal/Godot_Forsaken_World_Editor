@@ -42,6 +42,9 @@ func _ready() -> void:
 	# Globaler Nebelwert der GFX-Shader (gfx_parser.gd fog_black), bevor eine Map ihre Shader lädt
 	if ResourceLoader.exists("res://addons/PWE-Manager/GFX/gfx_parser.gd"):
 		load("res://addons/PWE-Manager/GFX/gfx_parser.gd").ensure_fog_global()
+	# globale Licht-Werte der Figuren-Shader (Licht-Fahrplan L1)
+	if ResourceLoader.exists("res://addons/PWE-Manager/ECM/angelica_model_light.gd"):
+		load("res://addons/PWE-Manager/ECM/angelica_model_light.gd").ensure_globals()
 	match role():
 		Role.SERVER:
 			Engine.max_fps = 60 # ohne Fenster sonst Dauerlast

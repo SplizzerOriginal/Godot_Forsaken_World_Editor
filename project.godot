@@ -34,3 +34,11 @@ gfx_fog={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
 }
+angelica_ambient={
+"type": "vec4",
+"value": Vector4(0.42, 0.42, 0.42, 0)
+}
+angelica_light={
+"type": "vec4",
+"value": Vector4(0, 0.5, 1, 0)
+}
