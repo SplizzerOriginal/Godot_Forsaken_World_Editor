@@ -114,11 +114,11 @@ const QUEST_DES = "QuestMinionDes"
 const SETTINGS = "setting_system" # Win_SettingSystem (Datei <Skin>setting_system.xml): Einstellungen Grafik und Audio (B28)
 # noch nicht umgesetzte Grafik-Einstellungen im Fenster (ausgegraut)
 const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
-	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Shadow", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
+	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
 	"Chk_Sunflare", "Chk_FullGlow", "Chk_Mipmap", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
 	"Rdo_1", "Rdo_2"]
 const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol",
-	"Slider_Range": "sight"} # Sichtweite 0 - 4 (TotalLevels 4; P5-B)
+	"Slider_Range": "sight", "Slider_Shadow": "shadow"} # Sichtweite 0 - 4 (TotalLevels 4; P5-B), Schatten 0 - 4 (Licht-Fahrplan L4)
 const RENDERERS = ["vulkan", "opengl"] # Einträge im Auswahlfeld der Grafik-Schnittstelle
 const MIDMAP = "midmap" # Win_MidMap (M, Datei <Skin>midmap.xml): Gebietskarte (Bug-Fahrplan B31a)
 # noch nicht umgesetzt: eigene Markierungen (ausgegraut; DEFAULT_Txt_Name nähme sonst beim Öffnen den Tastaturfokus)
@@ -405,6 +405,7 @@ signal quit_requested
 signal skin_requested(skin: int)
 signal restart_requested(renderer: String) # Einstellungen: andere Grafik-Schnittstelle, jetzt neu starten (B28)
 signal sight_changed(level: int) # Einstellungen: Regler Sichtweite bewegt bzw. verworfen (wirkt sofort, P5-B)
+signal shadow_changed(level: int) # Einstellungen: Regler Schatten bewegt bzw. verworfen (wirkt sofort, Licht-Fahrplan L4)
 signal npc_option(command: int, task: int) # NPC_GIVE_TASK / NPC_COMPLETE_TASK / TALK_GIVEUP_TASK
 signal npc_closed
 signal npc_service_requested(kind: String, id: int) # Dienst im NPC-Fenster ("transmit" = Teleport-Dienst, B31b)
@@ -636,6 +637,10 @@ var option_quest = 0 # Quest des offenen Popups Win_QuestOption / Win_QuestMinio
 var _trace_line_quest: Array = [] # je Zeile (Absatz) der Verfolgung ihre Quest
 var route_target = null # Vector3: Ziel der Autoroute (Minimap)
 var precinct = null # angelica_precinct.gd der Map (setzt world_screen.gd): Gebiete am Ort für die Gebietskarte
+var server_info = {} # Realm / Region / Server (world_screen.gd aus world_ready; Tooltip der Minikarte, Licht-Fahrplan L3)
+var clock = null # day_night.gd: Server-Ortszeit für den Tooltip
+var ping_source: Callable # -> Ping in ms (net.gd ping_ms)
+var _bar_hover = false
 var map_monsters: Array = [] # Gebietskarte: [{tid, name, level, positions: [Vector3]}] aus den Spawns der Map (world_screen.gd)
 var _zones = {} # Gebiets-ID -> {rect: Rect2, image, cloud, marks: [{pos: Vector2, desc, image, type}]} (Instance[Welt], B31a)
 var _npc_mark_types: Array = [] # [[markType, Name]] (Instance.NpcMark)
@@ -1261,7 +1266,8 @@ func _setup_settings() -> void:
 		if off is CanvasItem:
 			off.modulate.a = 0.5
 	for n in SETTINGS_SLIDERS:
-		d.set_total(n, Settings.SIGHT_LEVELS if n == "Slider_Range" else 100) # Lautstärken 0 - 99, Sichtweite je Stufe
+		# Lautstärken 0 - 99, Sichtweite und Schatten je Stufe
+		d.set_total(n, Settings.SIGHT_LEVELS if n == "Slider_Range" else (Settings.SHADOW_LEVELS if n == "Slider_Shadow" else 100))
 	# Grafik-Schnittstelle: das Original kennt nur DirectX - Beschriftung und Auswahlfeld wie "Auflösung:" / Combo_Full
 	var lab = d.item("Control_412802433")
 	var combo = d.item("Combo_Full")
@@ -1327,7 +1333,7 @@ func open_settings() -> void:
 		return
 	var s = _settings()
 	_settings_saved = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "resmon", "vsync"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync"]:
 		_settings_saved[k] = s.value(k)
 	_settings_show(_settings_saved)
 	var b = d.item("Btn_System")
@@ -1340,6 +1346,7 @@ func close_settings(revert: bool) -> void:
 	if revert and not _settings_saved.is_empty():
 		_apply_audio(_settings_saved)
 		sight_changed.emit(int(_settings_saved.get("sight", Settings.DEFAULTS["client"]["sight"])))
+		shadow_changed.emit(int(_settings_saved.get("shadow", Settings.DEFAULTS["client"]["shadow"])))
 		ResourceMonitor.show_monitor(bool(_settings_saved.get("resmon", false)))
 		Renderer.apply_vsync(bool(_settings_saved.get("vsync", true)))
 	if dialogs.has(SETTINGS):
@@ -1386,6 +1393,8 @@ func _on_settings_command(cmd: String) -> void:
 			_apply_audio(settings_values()) # wirkt sofort (MakeChangeNow), gespeichert erst mit Übernehmen
 		"range", "Slider_Range":
 			sight_changed.emit(settings_values()["sight"]) # wirkt sofort, gespeichert erst mit Übernehmen
+		"shadow", "Slider_Shadow":
+			shadow_changed.emit(settings_values()["shadow"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"Chk_ResMon":
 			ResourceMonitor.show_monitor(settings_values()["resmon"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"Chk_VerticalSync":
@@ -1396,6 +1405,8 @@ func _on_settings_command(cmd: String) -> void:
 				v[k] = Settings.DEFAULTS["client"][k]
 			_settings_show(v)
 			_apply_audio(v)
+			if v.has("shadow"):
+				shadow_changed.emit(int(v["shadow"]))
 			ResourceMonitor.show_monitor(bool(v.get("resmon", false)))
 			Renderer.apply_vsync(bool(v.get("vsync", true)))
 		"apply", "Btn_Apply":
@@ -2865,7 +2876,8 @@ func money_text(copper: int) -> String:
 static func Hud_bbcode(s: String) -> String:
 	var out = s.replace("[", "[lb]").replace("\r", "\n")
 	var re = RegEx.create_from_string("\\^([0-9a-fA-F]{6})")
-	return re.sub(out, "[color=#$1]", true)
+	out = re.sub(out, "[color=#$1]", true)
+	return RegEx.create_from_string("\\^O\\d{3}").sub(out, "", true) # ^O### (Schrift / Rahmen des Originals): weg
 
 
 # ====================================================
@@ -3567,6 +3579,10 @@ func _setup_minimap() -> void:
 	var bar = d.item("Btn_Bar")
 	if bar is Button:
 		bar.clip_text = false
+	if bar is Control:
+		bar.tooltip_text = ""
+		bar.mouse_entered.connect(_on_bar_entered)
+		bar.mouse_exited.connect(_on_bar_exited)
 	var area = d.item("Hide_2")
 	if area == null:
 		return
@@ -3626,9 +3642,57 @@ static func _radar_mx() -> float:
 	return 1.0 if LocalPlayer.MIRROR_VIEW else -1.0
 
 # Jedes Bild: eigene Position / Richtung und die Figuren in der Nähe ([Vector3, Art], Art wie MARKS)
+# ====================================================
+# TOOLTIP DES GEBIETSNAMENS (Licht-Fahrplan L3)
+# ====================================================
+# Wie DlgMiniMap (Btn_Bar, MINIMAP_DETAILHINT der Sprache): Gebiet, Koordinaten, Realm, Region - Server, Ping, Server-Zeit
+func set_server_info(info: Dictionary, p_clock) -> void:
+	server_info = info
+	clock = p_clock
+
+func _on_bar_entered() -> void:
+	_bar_hover = true
+	show_tooltip(Hud_bbcode(bar_hint_text()))
+
+func _on_bar_exited() -> void:
+	_bar_hover = false
+	hide_tooltip()
+
+# Text des Tooltips (ohne den Hinweis zum Realm-Wechsel: den gibt es hier nicht)
+func bar_hint_text() -> String:
+	var fmt = game_text("MINIMAP_DETAILHINT")
+	if fmt == "":
+		fmt = "%s %s\rRealm: %s\rRegion - Server: %s - %s\rPing: %d ms\rZeit: %s"
+	var cut = fmt.find("\r\r")
+	if cut >= 0:
+		fmt = fmt.substr(0, cut)
+	var pos = _radar_pos if _radar_pos != null else Vector3.ZERO
+	var place = precinct.name_at(pos.x, pos.z) if precinct != null else ""
+	if place == "":
+		place = map_title
+	var ping = int(ping_source.call()) if ping_source.is_valid() else -1
+	var t: Dictionary = clock.server_local() if clock != null else Time.get_datetime_dict_from_system()
+	return _c_format(fmt, [place, "%d, %d" % [roundi(pos.x), roundi(pos.z)], str(server_info.get("realm", "")),
+		str(server_info.get("region", "")), str(server_info.get("server", "")), maxi(ping, 0),
+		"%02d:%02d" % [int(t.get("hour", 0)), int(t.get("minute", 0))]])
+
+# printf-Platzhalter %s / %d der Reihe nach füllen (Texte der Spieldaten: fehlende Werte bleiben leer, ohne Fehler)
+static func _c_format(fmt: String, args: Array) -> String:
+	var out = ""
+	var i = 0
+	var at = 0
+	var re = RegEx.create_from_string("%[sd]")
+	for m in re.search_all(fmt):
+		out += fmt.substr(at, m.get_start() - at) + (str(args[i]) if i < args.size() else "")
+		i += 1
+		at = m.get_end()
+	return out + fmt.substr(at)
+
 func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 	if _radar == null:
 		return
+	if _bar_hover and _tooltip != null and _tooltip.visible:
+		_tooltip_text.text = Hud_bbcode(bar_hint_text()) # Ping und Zeit laufen mit
 	if route_target != null:
 		others = others + [[route_target, "route"]]
 	if _map_rect.size.x != 0.0:

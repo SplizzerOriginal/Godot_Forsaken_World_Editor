@@ -633,7 +633,15 @@ func _world_ready(id: int, p: Dictionary, _args: Dictionary) -> Array:
 	data["skills"]["catalog"] = game_world.skills.catalog(pl)
 	data["buffs"] = game_world.buffs.list_of(pl) if game_world.buffs != null else []
 	data["towns"] = game_world.combat.towns_of(pl) if game_world.combat != null else []
+	data.merge(server_clock())
 	return [Proto.Code.OK, data]
+
+# Uhr und Namen des Servers für den Client (Licht-Fahrplan L2 / L3): Unix-Zeit, Zeitzone in s (Tag und Nacht nach der
+# Server-Ortszeit wie CECGame::SetServerTime), Realm / Region / Server für den Tooltip der Minikarte
+func server_clock() -> Dictionary:
+	var nm = str(settings.value("name"))
+	return {"time": Time.get_unix_time_from_system(), "tz": int(Time.get_time_zone_from_system().get("bias", 0)) * 60,
+		"realm": str(settings.value("realm")), "region": str(settings.value("region")), "server": nm if nm != "" else SERVER_NAME}
 
 func _world_leave(id: int, p: Dictionary, _args: Dictionary) -> Array:
 	if not game_world.has(id):

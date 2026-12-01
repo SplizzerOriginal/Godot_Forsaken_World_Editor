@@ -8,6 +8,7 @@ extends RefCounted
 
 const FILE = "user://settings.cfg"
 const SIGHT_LEVELS = 11 # Stufen des Reglers Sichtweite: 0 - 4 wie das Original, 5 - 10 weiter (world_screen.gd SIGHT)
+const SHADOW_LEVELS = 5 # Stufen des Reglers Schatten: 0 aus, 1 - 4 immer weiter (world_screen.gd SHADOW, Licht-Fahrplan L4)
 const DEFAULTS = {
 	"client": {
 		"host": "127.0.0.1",
@@ -31,6 +32,7 @@ const DEFAULTS = {
 		"sound_vol": 50,
 		"env_vol": 50,
 		"sight": 3, # Sichtweite 0 - 4 wie der Regler des Originals (Sight, Standard 3), darüber weiter (world_screen.gd SIGHT)
+		"shadow": 2, # Echte Schatten der Sonne 0 (aus) - 4 (world_screen.gd SHADOW, Licht-Fahrplan L4)
 	},
 	"server": {
 		"port": 29000,
@@ -44,6 +46,10 @@ const DEFAULTS = {
 		# s ohne Antwort, bis der Server eine Verbindung aufgibt (ENet-Zeitlimit, höchstens das Doppelte); ein Client, der
 		# lädt (Map einhängen, mehrere Sekunden), darf nicht fliegen (Bug-Fahrplan B16; ENet-Vorgabe wären nur 5 s)
 		"net_timeout": 30,
+		# Namen im Tooltip des Gebietsnamens an der Minikarte (MINIMAP_DETAILHINT: Realm, Region - Server; Licht-Fahrplan L3)
+		"realm": "1",
+		"region": "Lokal",
+		"name": "", # leer = Godot-FW-Server
 	},
 }
 

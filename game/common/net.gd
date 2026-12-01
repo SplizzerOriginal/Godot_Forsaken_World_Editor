@@ -66,6 +66,15 @@ func is_connected_to_server() -> bool:
 	return p != null and not multiplayer.is_server() \
 		and p.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
 
+# Umlaufzeit zum Server in ms (ENet), -1 ohne Verbindung (Ping im Tooltip der Minikarte, Licht-Fahrplan L3)
+func ping_ms() -> int:
+	var mp = multiplayer.multiplayer_peer
+	if mp is ENetMultiplayerPeer and not multiplayer.is_server():
+		var pp = mp.get_peer(1)
+		if pp != null and pp.get_state() == ENetPacketPeer.STATE_CONNECTED:
+			return int(pp.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+	return -1
+
 func _finish(id: int, code: int, data: Dictionary) -> void:
 	var w = _pending.get(id)
 	if w == null:
