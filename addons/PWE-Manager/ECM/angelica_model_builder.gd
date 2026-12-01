@@ -338,6 +338,7 @@ func _add_surface(mesh: ArrayMesh, m: Dictionary, bones: PackedInt32Array, weigh
 	arrays[Mesh.ARRAY_BONES] = bones
 	arrays[Mesh.ARRAY_WEIGHTS] = weights
 	arrays[Mesh.ARRAY_INDEX] = m["indices"]
+	# nicht verdichtet (Performance-Fahrplan P7 G): mit Skelett zeichnete Godot verdichtete Netze als riesige verzerrte Dreiecke
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var s = mesh.get_surface_count() - 1
 	mesh.surface_set_name(s, _clean_name(m["name"], "Mesh_%d" % s))

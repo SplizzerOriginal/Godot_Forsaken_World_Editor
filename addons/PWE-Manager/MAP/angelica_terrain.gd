@@ -580,7 +580,7 @@ func _merge_buildings(tile: Dictionary) -> Vector2i:
 		block.owner = root
 		var i = 0
 		for mk in blocks[bk]:
-			var mesh: ArrayMesh = blocks[bk][mk][1].commit()
+			var mesh: ArrayMesh = blocks[bk][mk][1].commit(null, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) # verdichtet wie die Gebäude (P7 G)
 			if mesh == null or mesh.get_surface_count() == 0:
 				continue
 			mesh.surface_set_material(0, blocks[bk][mk][0])
@@ -729,7 +729,8 @@ func _area_mesh(t: Dictionary, by_pos: Dictionary, mr: int, mc: int) -> ArrayMes
 	var arrays = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
+	# ohne Normalen (der Gelände-Shader zeichnet ohne Licht, P7 G); nicht verdichtet: das Höhenfeld (angelica_heightfield.gd)
+	# und die Verdecker lesen die genauen Rasterpunkte
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh = ArrayMesh.new()

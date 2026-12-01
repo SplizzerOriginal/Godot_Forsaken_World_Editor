@@ -395,11 +395,14 @@ func _mesh(d: Dictionary) -> ArrayMesh:
 		var arrays = []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = m["positions"]
+		# verdichtet (Performance-Fahrplan P7 G): Lage und UV 16 Bit über die Ausdehnung des Netzes, Normalen oktaedrisch. Die
+		# Gebäude zeichnen ohne Licht, die Normalen bleiben trotzdem: ohne sie liefert Godot bei verdichteten Netzen keine Punkte
+		# mehr zurück (surface_get_arrays) - das Zusammenlegen je Block und die Verdecker lesen sie aber
 		arrays[Mesh.ARRAY_NORMAL] = m["normals"]
 		arrays[Mesh.ARRAY_TEX_UV] = m["uvs"]
 		arrays[Mesh.ARRAY_COLOR] = m["colors"]
 		arrays[Mesh.ARRAY_INDEX] = m["indices"]
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		var s = mesh.get_surface_count() - 1
 		mesh.surface_set_name(s, m["name"])
 		mesh.surface_set_material(s, _material(m["texture"], m["two_sided"]))
