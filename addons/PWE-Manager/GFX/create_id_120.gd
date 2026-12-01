@@ -681,6 +681,8 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	var b_repeat = "float(" + _u(declared, "RepeatCount", "1") + ")"
 	var b_delay = "float(" + _u(declared, "RepeatDelay", "0") + ")"
 
+	shader_code += _gen_dummy_state(declared, b_start, b_repeat, b_delay)
+
 	shader_code += "void vertex() {\n"
 	shader_code += "\t// --- ZEIT-SYNCHRONISATION (identisch zu ID_100) ---\n"
 	shader_code += "\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0 * Time_Rate);\n"
@@ -869,6 +871,67 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 			ctrl_to_kp_basetime, ctrl_to_kp_duration)
 		KPS.finish_universal(parsed_data, declared, uniform_assignments)
 	return shader_code
+
+
+# Kopien an den Partikeln auf der GPU (gfx_dummy_particles.gd, Performance-Fahrplan P7 A): Zustand des Slots slot zur
+# Element-Zeit active_time (ms) - dieselbe Rechnung wie vertex() (Zeit, Emission -> Slot, eval_particle) und wie
+# gfx_particle_eval.gd particles() für den CPU-Weg: lebt der Partikel (Alter 0 bis TTL, ohne die 5/255-Grenze der Quads),
+# Ort, Achsen (X / Y samt Bind-Scale), Flugrichtung (want_move: Ort jetzt minus 20 ms vorher), Größe, Alter (s),
+# Alpha (Partikel * KeyPoint), KeyPoint-Scale, Bind. Der Partikel-Shader selbst ruft sie nicht auf; die Kopien bekommen sie
+# umbenannt in ihre Shader-Variante.
+func _gen_dummy_state(declared: Dictionary, b_start: String, b_repeat: String, b_delay: String) -> String:
+	var u_rate = _u(declared, "EmissionRate", "0.0")
+	var u_ttl = _u(declared, "TTL", "0.0")
+	var u_quota = _u(declared, "Quota", "-1")
+	var u_bind = _u(declared, "IsBind", "true")
+	var c = "// --- KOPIEN AN DEN PARTIKELN (gfx_dummy_particles.gd, GPU-Weg) ---\n"
+	c += "bool dummy_state(float slot, float active_time, bool want_move, out vec3 d_pos, out vec3 d_ax_x, out vec3 d_ax_y,\n"
+	c += "\t\tout vec3 d_move, out float d_size, out float d_age, out float d_alpha, out float d_kscale, out bool d_bind) {\n"
+	c += "\td_pos = vec3(0.0); d_ax_x = vec3(1.0, 0.0, 0.0); d_ax_y = vec3(0.0, 1.0, 0.0); d_move = vec3(0.0, 0.0, 1.0);\n"
+	c += "\td_size = 0.0; d_age = 0.0; d_alpha = 0.0; d_kscale = 1.0; d_bind = " + u_bind + ";\n"
+	c += "\tfloat f_repeat = " + b_repeat + ";\n"
+	c += "\tfloat f_delay = " + b_delay + ";\n"
+	c += "\tfloat loop_active_duration = max(0.001, LocalTotalTime - " + b_start + ");\n"
+	c += "\tfloat loop_full_duration = loop_active_duration + max(0.0, f_delay);\n"
+	c += "\tfloat v_time = active_time;\n"
+	c += "\tif (LocalTotalTime > 0.0) {\n"
+	c += "\t\tfloat t_global = active_time;\n"
+	c += "\t\tif (f_repeat >= 0.0) t_global = mod(active_time, max(0.001, GlobalLoopTime));\n"
+	c += "\t\tfloat t_since_start = t_global - " + b_start + ";\n"
+	c += "\t\tv_time = t_global;\n"
+	c += "\t\tif (t_since_start >= 0.0) {\n"
+	c += "\t\t\tfloat current_loop = floor(t_since_start / loop_full_duration);\n"
+	c += "\t\t\tif (!(f_repeat >= 0.0 && current_loop >= f_repeat)) v_time = " + b_start + " + mod(t_since_start, loop_full_duration);\n"
+	c += "\t\t}\n"
+	c += "\t}\n"
+	c += "\tfloat t_now = max(0.0, (v_time - LocalStartTime) * 0.001);\n"
+	c += "\tbool elem_active = Is_Endless || (v_time >= LocalStartTime && v_time <= LocalTotalTime);\n"
+	c += "\tfloat rate = " + u_rate + ";\n"
+	c += "\tfloat ttl = " + u_ttl + ";\n"
+	c += "\tif (!(Emitter_Enabled && elem_active && Pool_Size > 0 && rate > 0.0 && ttl > 0.0)) return false;\n"
+	c += "\tfloat pool = float(Pool_Size);\n"
+	c += "\tfloat emitted = floor(t_now * rate + 0.0001);\n"
+	c += "\tif (" + u_quota + " > 0) emitted = min(emitted, float(" + u_quota + "));\n"
+	c += "\tfloat e_last = emitted - 1.0;\n"
+	c += "\tif (e_last < slot) return false;\n"
+	c += "\tfloat e_idx = slot + pool * floor((e_last - slot) / pool);\n"
+	c += "\tfloat t_emit = (e_idx + 1.0) / rate;\n"
+	c += "\tfloat age = t_now - t_emit;\n"
+	c += "\tif (age < 0.0 || age >= ttl) return false;\n"
+	c += "\tvec3 w_pos; vec3 w_move; vec3 w_ax_x; vec3 w_ax_y; float p_size; float p_rad; vec4 p_col; float k_scale; float k_alpha;\n"
+	c += "\teval_particle(e_idx, age, t_emit, t_now, w_pos, w_move, w_ax_x, w_ax_y, p_size, p_rad, p_col, k_scale, k_alpha);\n"
+	c += "\td_pos = w_pos; d_ax_x = w_ax_x; d_ax_y = w_ax_y; d_move = w_move;\n"
+	c += "\td_size = p_size; d_age = age; d_alpha = p_col.a * k_alpha; d_kscale = k_scale;\n"
+	c += "\tif (want_move) {\n"
+	c += "\t\tfloat age_prev = max(0.0, age - 0.02);\n"
+	c += "\t\tvec3 o_pos; vec3 o_move; vec3 o_ax; vec3 o_ay; float o_size; float o_rad; vec4 o_col; float o_scale; float o_alpha;\n"
+	c += "\t\teval_particle(e_idx, age_prev, t_emit, t_emit + age_prev, o_pos, o_move, o_ax, o_ay, o_size, o_rad, o_col, o_scale, o_alpha);\n"
+	c += "\t\tvec3 md = w_pos - o_pos;\n"
+	c += "\t\tif (length(md) > 0.000001) d_move = md;\n"
+	c += "\t}\n"
+	c += "\treturn true;\n"
+	c += "}\n\n"
+	return c
 
 
 # Aufbau des Shaders für die CPU-Rechnung (gfx_particle_eval.gd): dieselbe Auswahl der

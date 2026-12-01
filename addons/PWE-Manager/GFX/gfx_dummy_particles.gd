@@ -25,6 +25,13 @@ extends Node3D
 #     Je Frame nur ein Puffer je Element - so bleiben auch hunderte Dummies billig.
 #   Nodes: sonst (Modelle, Lichter, Sounds, verschachtelte Container, FaceToViewer / FadeByDist
 #     der Unter-GFX) je Partikel-Slot eine Kopie mit eigenem GFX-Header.
+#   GPU-Weg (Performance-Fahrplan P7 A, Finsterer Schutz: 1.398 Kopien kosteten auf der CPU ~7 ms je Bild): wie
+#     Instanzen, aber Lage, Zeit und Alpha jeder Kopie rechnet ihr Vertex-Shader selbst - die Shader-Variante bekommt die
+#     Partikel-Rechnung des Emitters (create_id_120.gd dummy_state samt emitter_state / eval_particle, alle Namen mit
+#     PE = "pe_" davor) und ruft sie mit INSTANCE_ID als Slot auf; die Werte des Emitter-Materials stehen unter pe_<Name>
+#     in der Variante. Der Treiber reicht je Bild nur die Zeit (pe_Time), das Alpha des Headers und den Maßstab weiter.
+#     Ohne dummy_state im Emitter (Importe davor) oder mit world_vertex_coords / MODEL_NORMAL_MATRIX in der Kopie: CPU wie
+#     bisher. Die Lage-Geschichte (TrailCount, B10) bleibt dort wie auf der CPU aus.
 # Außerhalb des Kamera-Sichtfelds (Kugel um die bisherige Ausdehnung der Partikel) rechnet der
 # Treiber nichts und blendet die Kopien aus - die Partikel hängen nur von der Zeit ab, danach
 # geht es ohne Versatz weiter.
@@ -47,6 +54,78 @@ const ACTIVE_TIME_LINES = ["\tfloat active_time = Time_Manual ? Time : (TIME * 1
 	"\tfloat active_time = Time_Manual ? Time : (TIME * 1000.0);\n"]
 const NO_LOOP_MS = 1000000000.0 # wie gfx_container_200.gd: die Kopie läuft einmal durch
 const VARIANT_META = &"dummy_instance_variant"
+const GPU_FUNC = "bool dummy_state(" # create_id_120.gd _gen_dummy_state
+const PE = "pe_" # Namen der Emitter-Rechnung in der GPU-Variante
+const SKIP_EMITTER_UNIFORMS = ["TrailCount", "TrailPos", "TrailRot"] # Lage-Geschichte: wie auf der CPU ohne
+const GPU_GLSL = """
+// --- KOPIEN AN DEN PARTIKELN: Lage, Zeit und Alpha je Instanz (gfx_dummy_particles.gd, GPU-Weg) ---
+uniform int pe_kind = 0; // 0 Element, 1 Container (Unter-GFX), 2 fest (Decal: am ersten KeyPoint)
+uniform float pe_sub_scale = 1.0;
+uniform bool pe_use_gscale = true;
+uniform float pe_parent_scale = 1.0;
+uniform bool pe_no_dir = false;
+uniform mat3 pe_no_dir_rot = mat3(1.0);
+uniform float pe_speed = 1.0;
+uniform float pe_sub_alpha = 1.0;
+uniform float pe_gfx_alpha = 1.0;
+uniform bool pe_facing_on = false;
+uniform mat4 pe_local = mat4(1.0);
+
+mat3 pe_build_matrix(vec3 dir) {
+	if (length(dir) < 0.000001) return mat3(1.0);
+	vec3 z = normalize(dir);
+	vec3 x;
+	vec3 y;
+	if (abs(z.y) > 0.999) {
+		y = normalize(cross(z, vec3(1.0, 0.0, 0.0)));
+		x = cross(y, z);
+	} else {
+		x = normalize(cross(vec3(0.0, 1.0, 0.0), z));
+		y = cross(z, x);
+	}
+	return mat3(x, y, z);
+}
+
+void pe_dummy_instance(int id, out mat4 inst, out float t_ms, out float alpha) {
+	inst = mat4(0.0);
+	t_ms = 0.0;
+	alpha = 0.0;
+	float at = pe_Time_Manual ? pe_Time : (TIME * 1000.0 * pe_Time_Rate);
+	vec3 p; vec3 ax; vec3 ay; vec3 mv; float sz; float age; float a; float ks; bool bind;
+	if (!pe_dummy_state(float(id), at, pe_facing_on, p, ax, ay, mv, sz, age, a, ks, bind)) return;
+	alpha = clamp(a * pe_gfx_alpha, 0.0, 1.0);
+	if (pe_kind == 2) {
+		inst = pe_local;
+		alpha = 1.0;
+		return;
+	}
+	mat3 rot = mat3(1.0);
+	float sc = sz;
+	if (pe_facing_on) {
+		rot = pe_build_matrix(mv);
+		sc = sz * ks;
+	} else {
+		if (length(ax) > 0.000001 && length(ay) > 0.000001) {
+			vec3 nx = normalize(ax);
+			vec3 ny = normalize(ay);
+			rot = mat3(nx, ny, cross(nx, ny));
+		}
+		if (bind) sc = sz * ks;
+	}
+	if (pe_kind == 1) {
+		float s = sz * pe_sub_scale;
+		if (!pe_use_gscale && abs(pe_parent_scale) > 0.000001) s /= pe_parent_scale;
+		mat3 r = pe_no_dir ? pe_no_dir_rot : rot;
+		inst = mat4(vec4(r[0] * s, 0.0), vec4(r[1] * s, 0.0), vec4(r[2] * s, 0.0), vec4(p, 1.0)) * pe_local;
+		t_ms = age * 1000.0 * pe_speed;
+		alpha *= pe_sub_alpha;
+	} else {
+		inst = mat4(vec4(rot[0] * sc, 0.0), vec4(rot[1] * sc, 0.0), vec4(rot[2] * sc, 0.0), vec4(p, 1.0)) * pe_local;
+		t_ms = age * 1000.0;
+	}
+}
+
+"""
 const MAX_DUP_PER_FRAME = 4 # neue Node-Kopien je Bild (alle Treiber zusammen)
 # Editor: alle Slots beim ersten Bedarf in einem Bild (bis zu diesem Zeitbudget) statt je Partikel-Geburt. Jedes Bild mit neuen
 # Nodes in der Map lässt den Szenen-Dock alle Einträge neu aufbauen (s1: 0,13 s je Bild, 21 Bilder hintereinander, P4-B)
@@ -58,6 +137,7 @@ static var _dup_frame = -1
 static var _dup_count = 0
 static var copies_made = 0 # neu kopiert (Test)
 static var copies_reused = 0 # aus dem Vorrat (Test)
+static var _gpu_variants = {} # "Kopie-Shader|Emitter-Shader" (Instanz-IDs) -> GPU-Variante
 
 ## Name des Dummy-Elements (DummyEle) in derselben GFX
 @export var Dummy_Element: String = "":
@@ -84,6 +164,10 @@ var _no_dir = false # NoChangeDir der Unter-GFX
 var _sub_alpha = 1.0 # DefaultAlpha der Unter-GFX (Instanzen; Nodes rechnen das selbst)
 var _speed = 1.0 # PlaySpeed der Kopie (Container * Unter-GFX)
 var force_nodes = false # immer Node-Kopien (zum Vergleich)
+var force_cpu = false # Instanzen auf der CPU statt GPU-Weg (zum Vergleich)
+var _gpu = false # GPU-Weg aktiv
+var _gpu_mats: Array = [] # Materialien der MultiMeshes im GPU-Weg
+var _gpu_last = {} # zuletzt weitergereichte Werte (nur bei Änderung setzen)
 var _extent = -1.0 # größter Abstand eines Partikels vom Träger (lokal), < 0 = noch unbekannt
 var _culled = false
 var _dirty = true
@@ -109,6 +193,9 @@ func _clear() -> void:
 			remove_child(m["mmi"])
 			m["mmi"].queue_free()
 	_multis.clear()
+	_gpu_mats.clear()
+	_gpu_last.clear()
+	_gpu = false
 	_eval = null
 
 func _build() -> void:
@@ -242,6 +329,7 @@ static func release_pool() -> void:
 				slot.queue_free()
 	_copies.clear()
 	_sprite_meshes.clear()
+	_gpu_variants.clear()
 
 # Knoten für den Vorrat: unsichtbar und angehalten an der Wurzel der Szene (wird mit ihr frei)
 static func _pool_holder() -> Node3D:
@@ -263,17 +351,30 @@ func _build_instances(template: Node) -> bool:
 	var geoms = []
 	if not _collect_instanceable(template, template, geoms) or geoms.is_empty():
 		return false
+	var gpu = not force_cpu and GPU_FUNC in _mat.shader.code
+	for g in geoms:
+		if gpu and not _gpu_ok((g[0] as GeometryInstance3D).material_override.shader):
+			gpu = false
+	_gpu = gpu
 	for g in geoms:
 		var node: GeometryInstance3D = g[0]
 		var mat: ShaderMaterial = node.material_override.duplicate()
-		mat.shader = _variant(mat.shader)
+		if gpu:
+			mat.shader = _gpu_variant(mat.shader, _mat.shader)
+			_gpu_setup(mat, g[1])
+			_gpu_mats.append(mat)
+		else:
+			mat.shader = _variant(mat.shader)
 		if _kind == "container":
 			mat.set_shader_parameter("GlobalLoopTime", NO_LOOP_MS)
 		var mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
+		mm.use_custom_data = not gpu
 		mm.mesh = g[2]
 		mm.instance_count = _pool
+		if gpu: # Lage rechnet der Shader; die Instanzen selbst stehen am Ursprung (nur INSTANCE_ID zählt)
+			for i in _pool:
+				mm.set_instance_transform(i, Transform3D.IDENTITY)
 		var mmi = MultiMeshInstance3D.new()
 		mmi.name = "Dummies_" + str(node.get_parent().name)
 		mmi.multimesh = mm
@@ -366,6 +467,9 @@ func _find_dummy(header: Node, element: Node) -> Node:
 
 # Ein Frame: Partikel zur Header-Zeit, Kopien nachführen (TickDummy)
 func tick() -> void:
+	if _gpu:
+		_tick_gpu()
+		return
 	# nie gesetzte Uniforms liefern null (bool(null) bricht ab: SCRIPT ERROR "Nonexistent 'bool' constructor")
 	var active_time = KP.material_clock_ms(_mat)
 	if _off_screen():
@@ -535,6 +639,150 @@ func _tick_instances(parts: Array) -> void:
 		(m["mmi"] as MultiMeshInstance3D).multimesh.buffer = _buf
 		if plain:
 			base = _buf.duplicate()
+
+# ====================================================
+# GPU-WEG (P7 A)
+# ====================================================
+# Kopie-Shader geeignet: mit Zeit-Zeile, ohne Welt-Koordinaten im Vertex-Shader, ohne eigene pe_-Namen
+static func _gpu_ok(shader: Shader) -> bool:
+	if shader == null:
+		return false
+	var code = shader.code
+	return ACTIVE_TIME_LINES.any(func(l): return l in code) and "void vertex()" in code and not "world_vertex_coords" in code \
+		and not "MODEL_NORMAL_MATRIX" in code and not "INSTANCE_CUSTOM" in code and not RegEx.create_from_string("\\bpe_").search(code)
+
+# Variante des Kopie-Shaders mit der Partikel-Rechnung des Emitters (je Paar einmal, gleiche Texte teilen ein Objekt)
+static func _gpu_variant(sub: Shader, emitter: Shader) -> Shader:
+	var key = "%d|%d" % [sub.get_instance_id(), emitter.get_instance_id()]
+	var known = _gpu_variants.get(key)
+	if known != null and is_instance_valid(known):
+		return known
+	var code = sub.code
+	for l in ACTIVE_TIME_LINES:
+		code = code.replace(l, "\tfloat active_time; float pe_alpha; mat4 pe_inst;\n\tpe_dummy_instance(INSTANCE_ID, pe_inst, active_time, pe_alpha);\n\tv_dummy_alpha = pe_alpha;\n")
+	code = code.replace("ALPHA *= GFX_Alpha;", "ALPHA *= GFX_Alpha * v_dummy_alpha;")
+	# vertex(): Modell-Matrizen mit der Lage der Kopie; ohne skip_vertex_transform am Ende die Punkte selbst umrechnen
+	var at = code.find("void vertex()")
+	var open = code.find("{", at)
+	var close = _matching_brace(code, open)
+	var body = code.substr(open, close - open)
+	body = RegEx.create_from_string("\\bMODELVIEW_MATRIX\\b").sub(body, "(MODELVIEW_MATRIX * pe_inst)", true)
+	body = RegEx.create_from_string("\\bMODEL_MATRIX\\b").sub(body, "(MODEL_MATRIX * pe_inst)", true)
+	var head = code.substr(0, code.find("\n", code.find("render_mode")) if "render_mode" in code else 0)
+	if not "skip_vertex_transform" in head:
+		body += "\tVERTEX = (pe_inst * vec4(VERTEX, 1.0)).xyz;\n\tNORMAL = mat3(pe_inst) * NORMAL;\n"
+	code = code.substr(0, open) + body + code.substr(close)
+	code = code.substr(0, at) + "varying float v_dummy_alpha;\n\n" + emitter_glsl(emitter.code) + GPU_GLSL + code.substr(at)
+	var variant = preload("gfx_parser.gd").shared_shader(code)
+	_gpu_variants[key] = variant
+	return variant
+
+# Index der schließenden Klammer zu der öffnenden bei open
+static func _matching_brace(code: String, open: int) -> int:
+	var depth = 0
+	for i in range(open, code.length()):
+		var ch = code[i]
+		if ch == "{":
+			depth += 1
+		elif ch == "}":
+			depth -= 1
+			if depth == 0:
+				return i
+	return code.length()
+
+# Emitter-Shader ohne shader_type / render_mode / Gruppen / Varyings / globale Uniforms und ohne vertex() / fragment();
+# alle eigenen Namen (Uniforms, Konstanten, Funktionen, Structs) mit PE davor
+static func emitter_glsl(code: String) -> String:
+	var out = PackedStringArray()
+	var names = {}
+	var lines = code.split("\n")
+	var i = 0
+	var re_fn = RegEx.create_from_string("^\\s*(?:\\w+\\s+)+?(\\w+)\\s*\\(")
+	var re_uni = RegEx.create_from_string("^\\s*uniform\\s+(?:(?:highp|mediump|lowp)\\s+)?\\w+\\s+(\\w+)")
+	var re_const = RegEx.create_from_string("^\\s*const\\s+(?:(?:highp|mediump|lowp)\\s+)?\\w+\\s+(\\w+)")
+	var re_struct = RegEx.create_from_string("^\\s*struct\\s+(\\w+)")
+	while i < lines.size():
+		var l: String = lines[i]
+		var t = l.strip_edges()
+		if t.begins_with("shader_type") or t.begins_with("render_mode") or t.begins_with("group_uniforms") or t.begins_with("varying") \
+				or t.begins_with("global uniform") or t.begins_with("instance uniform"):
+			i += 1
+			continue
+		if t.begins_with("void vertex(") or t.begins_with("void fragment(") or t.begins_with("void light("):
+			# ganze Funktion überspringen
+			var depth = 0
+			var started = false
+			while i < lines.size():
+				for ch in lines[i]:
+					if ch == "{":
+						depth += 1
+						started = true
+					elif ch == "}":
+						depth -= 1
+				i += 1
+				if started and depth <= 0:
+					break
+			continue
+		var m = re_uni.search(l)
+		if m != null:
+			names[m.get_string(1)] = true
+		else:
+			m = re_const.search(l)
+			if m != null:
+				names[m.get_string(1)] = true
+			else:
+				m = re_struct.search(l)
+				if m != null:
+					names[m.get_string(1)] = true
+				elif not l.begins_with("\t") and not l.begins_with(" ") and not t.begins_with("//") and not t.begins_with("return"):
+					m = re_fn.search(l)
+					if m != null and not m.get_string(1) in ["if", "for", "while", "switch", "return"]:
+						names[m.get_string(1)] = true
+		out.append(l)
+		i += 1
+	var text = "\n".join(out)
+	if names.is_empty():
+		return text
+	var keys = names.keys()
+	keys.sort_custom(func(a, b): return a.length() > b.length())
+	var re = RegEx.create_from_string("\\b(" + "|".join(keys) + ")\\b")
+	return "// --- Partikel-Rechnung des Emitters (Namen mit " + PE + ") ---\n" + re.sub(text, PE + "$1", true) + "\n"
+
+# Werte der Variante: die des Emitter-Materials unter pe_<Name>, Art und feste Werte der Kopie
+func _gpu_setup(mat: ShaderMaterial, local: Transform3D) -> void:
+	var re = RegEx.create_from_string("(?m)^\\s*uniform\\s+(?:(?:highp|mediump|lowp)\\s+)?\\w+\\s+(\\w+)")
+	for m in re.search_all(_mat.shader.code):
+		var n = m.get_string(1)
+		if n in SKIP_EMITTER_UNIFORMS:
+			continue
+		var v = _mat.get_shader_parameter(n)
+		if v != null:
+			mat.set_shader_parameter(PE + n, v)
+	mat.set_shader_parameter("pe_kind", 1 if _kind == "container" else (2 if _kind == "static" else 0))
+	mat.set_shader_parameter("pe_sub_scale", _sub_scale)
+	mat.set_shader_parameter("pe_use_gscale", _use_gscale)
+	mat.set_shader_parameter("pe_no_dir", _no_dir)
+	mat.set_shader_parameter("pe_speed", _speed)
+	mat.set_shader_parameter("pe_sub_alpha", _sub_alpha)
+	mat.set_shader_parameter("pe_facing_on", bool(_eval._val("Facing", false)))
+	mat.set_shader_parameter("pe_local", local)
+
+# Je Bild: Zeit des Emitters (vom Header gesetzt), Alpha des Headers, Maßstab und NoChangeDir - nur bei Änderung
+func _tick_gpu() -> void:
+	var manual = _mat.get_shader_parameter("Time_Manual") == true
+	var rate = _mat.get_shader_parameter("Time_Rate")
+	var vals = {"pe_Time_Manual": manual, "pe_Time_Rate": float(rate) if rate != null else 1.0, "pe_gfx_alpha": _gfx_alpha(),
+		"pe_parent_scale": get_parent().global_basis.get_scale().x}
+	if manual:
+		var t = _mat.get_shader_parameter("Time")
+		vals["pe_Time"] = float(t) if t != null else 0.0
+	if _no_dir:
+		vals["pe_no_dir_rot"] = global_basis.orthonormalized().inverse()
+	for k in vals:
+		if _gpu_last.get(k) != vals[k]:
+			_gpu_last[k] = vals[k]
+			for m in _gpu_mats:
+				m.set_shader_parameter(k, vals[k])
 
 # Alpha des GFX-Headers über dem Träger (m_pGfx->GetActualAlpha())
 func _gfx_alpha() -> float:
