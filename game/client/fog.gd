@@ -11,11 +11,18 @@ extends RefCounted
 # - Linearer Tiefennebel von Start bis Ende. Start mal min(Sichtfaktor, 1), Ende mal Sichtfaktor (CECSceneBlock m_fFogTimes,
 #   0,5 - 1,0 je Sichtstufe). Hintergrund = Nebelfarbe (SetClearColor).
 # Das Licht (light()) setzt world_screen.gd auf Sonne, Umgebung und die Figuren-Shader.
+# Nachgebildete Nacht (Licht-Fahrplan L5): Gegenden, deren Daten nachts dieselben Werte wie am Tag haben (z.B. s9, s10 - das
+# Original zeigt dort immer Tag), bekommen mit synth_night eigene Nachtwerte: Umgebung und Nebel dunkler und bläulich, die
+# Sonne wird zum Mond (SYNTH_*). Mondlicht-Gebiete (day_night.gd) nicht - ihre Tageswerte sind schon Nacht.
 # ====================================================
 
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd"
 const FOG_KEYS = ["day", "night", "uw", "uw_night"]
 const LIGHT_KEYS = ["ambient", "sun", "ambient_n", "sun_n"]
+const SYNTH_AMBIENT = Color(0.55, 0.6, 0.78) # Umgebung nachts = Tag mal diesem Faktor
+const SYNTH_MOON = Color(0.42, 0.5, 0.72) # Mondlicht
+const SYNTH_FOG = Color(0.3, 0.34, 0.48) # Nebelfarbe nachts = Tag mal diesem Faktor
+const SAME = 0.004 # gleiche Farbe (Daten Tag = Nacht)
 
 var areas: Array = []
 var fog_times = 0.8 # Sichtfaktor der Sichtstufe
@@ -31,13 +38,42 @@ var _under = false
 var _dn = 0.0
 var _mix: Array = [] # [Start, Ende, Farbe] nach dem Tag-Nacht-Faktor
 var _applied = [] # zuletzt angewendet [Start, Ende, Farbe] (nach Sichtfaktor)
+var synthetic = false # Bereich am Ort mit nachgebildeter Nacht
 
 
-func setup(p_areas: Array) -> void:
+# synth_night: Gegenden ohne eigene Nachtwerte bekommen eine nachgebildete Nacht
+func setup(p_areas: Array, synth_night: bool = false) -> void:
 	areas = p_areas
 	area_key = ""
 	area_id = -1
 	_cur = {}
+	for a in areas:
+		a["synthetic"] = synth_night and _no_night(a)
+		if a["synthetic"]:
+			_synthesize(a)
+
+# Daten der Gegend: Nacht = Tag (Licht und Nebel)?
+static func _no_night(a: Dictionary) -> bool:
+	var l: Dictionary = a.get("light", {})
+	if l.is_empty():
+		return false
+	return _same(l["ambient"], l["ambient_n"]) and _same(l["sun"], l["sun_n"]) and _same(a["day"][2], a["night"][2])
+
+static func _same(x: Color, y: Color) -> bool:
+	return absf(x.r - y.r) < SAME and absf(x.g - y.g) < SAME and absf(x.b - y.b) < SAME
+
+static func _synthesize(a: Dictionary) -> void:
+	var l: Dictionary = a["light"]
+	var amb: Color = l["ambient"]
+	l["ambient_n"] = Color(amb.r * SYNTH_AMBIENT.r, amb.g * SYNTH_AMBIENT.g, amb.b * SYNTH_AMBIENT.b)
+	l["sun_n"] = SYNTH_MOON
+	var d: Array = a["day"]
+	var c: Color = d[2]
+	a["night"] = [float(d[0]), float(d[1]), Color(c.r * SYNTH_FOG.r, c.g * SYNTH_FOG.g, c.b * SYNTH_FOG.b)]
+	var u: Array = a["uw"]
+	if u.size() >= 3:
+		var uc: Color = u[2]
+		a["uw_night"] = [float(u[0]), float(u[1]), Color(uc.r * SYNTH_FOG.r, uc.g * SYNTH_FOG.g, uc.b * SYNTH_FOG.b)]
 
 # Bereich am Punkt pos (Koordinaten der Map) -> Eintrag aus areas oder {}
 func area_at(pos: Vector3) -> Dictionary:
@@ -84,6 +120,7 @@ func update(env: Environment, delta: float, pos: Vector3, dn: float, underwater:
 		_dur = maxf(0.0, float(a["trans_ms"]) / 1000.0)
 	area_key = k
 	area_id = int(a["id"])
+	synthetic = bool(a.get("synthetic", false))
 	if _t < 1.0:
 		_t = 1.0 if _dur <= 0.0 else minf(1.0, _t + delta / _dur)
 		for key in _to:
@@ -94,7 +131,8 @@ func update(env: Environment, delta: float, pos: Vector3, dn: float, underwater:
 	apply(env)
 	return true
 
-# Licht der Gegend nach dem Tag-Nacht-Faktor: {ambient, sun} (Gamma-Farben) oder {} vor dem ersten update
+# Licht der Gegend nach dem Tag-Nacht-Faktor: {ambient, sun} (Gamma-Farben, ohne Mondlicht-Aufhellung - so auch gebacken,
+# angelica_sun) oder {} vor dem ersten update
 func light() -> Dictionary:
 	if _cur.is_empty() or not _cur.has("ambient"):
 		return {}

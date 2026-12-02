@@ -44,6 +44,7 @@ var _status_text = ""
 var _clients = 0
 
 var _port: SpinBox
+var _time_of_day: LineEdit
 var _start_btn: Button
 var _stop_btn: Button
 var _client_btn: Button
@@ -75,6 +76,15 @@ func _init() -> void:
 	_port.value = DEFAULT_PORT
 	_port.tooltip_text = "UDP-Port des Servers (ENet)"
 	bar.add_child(_port)
+	var tod_label = Label.new()
+	tod_label.text = "Tageszeit:"
+	bar.add_child(tod_label)
+	_time_of_day = LineEdit.new()
+	_time_of_day.placeholder_text = "Server-Uhr"
+	_time_of_day.custom_minimum_size.x = 90
+	_time_of_day.tooltip_text = "Tageszeit der Welt (Server-Einstellung tageszeit): leer = nach der Server-Uhr (ein Spieltag = 4 echte Stunden wie das Original), sonst feste Spielzeit HH:MM, z.B. 22:00 für Nacht. Gilt ab dem nächsten Start bzw. Betreten der Welt."
+	_time_of_day.text_changed.connect(func(t): EditorInterface.get_editor_settings().set_project_metadata("server_panel", "tageszeit", t))
+	bar.add_child(_time_of_day)
 	_start_btn = _button(bar, "Starten", "Server als eigenen Prozess ohne Fenster starten", start_server)
 	_stop_btn = _button(bar, "Stoppen", "Server sauber beenden", stop_server)
 	_client_btn = _button(bar, "Test-Client", "Ein Client-Fenster öffnen, das sich mit dem Server verbindet", start_client)
@@ -113,6 +123,7 @@ func _init() -> void:
 	add_child(timer)
 
 func _ready() -> void:
+	_time_of_day.text = str(EditorInterface.get_editor_settings().get_project_metadata("server_panel", "tageszeit", ""))
 	var editor_theme = EditorInterface.get_editor_theme()
 	if not editor_theme.has_icon(icon_name, &"EditorIcons"):
 		icon_name = &"Node"
@@ -168,7 +179,10 @@ func start_server() -> int:
 	_log.text = ""
 	_players.clear()
 	_adopted = false
-	_pid = _run_game(["--headless"], ["--server", "--port=%d" % int(_port.value)])
+	var args = ["--server", "--port=%d" % int(_port.value)]
+	if _time_of_day.text.strip_edges() != "":
+		args.append("--tageszeit=" + _time_of_day.text.strip_edges())
+	_pid = _run_game(["--headless"], args)
 	_stop_at = 0
 	if _pid <= 0:
 		_append("Server konnte nicht gestartet werden.\n")

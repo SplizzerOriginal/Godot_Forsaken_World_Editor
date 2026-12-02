@@ -10,6 +10,13 @@ extends RefCounted
 # - Mondlicht-Gebiete (Wunsch des Spielers): Vampir-Gebiet s11 (Morgental, Kindred), Werwolf-Gebiet s31 (Dunkelmond-Wald;
 #   das Original stellt dort fest 4:10 ein, Faktor 0,71) und der Düsterwald (Box-Bereich 2673 in s2) sind immer Nacht, mit
 #   hellerem Mondlicht als die Nachtwerte der Daten (moon_light).
+# - Sonne und Mond wandern (Licht-Fahrplan L5, sun_direction): wie CECSunMoon steigt die Sonne ab 3:30 auf, steht mittags am
+#   höchsten und geht um 21:00 unter, dann zieht der Mond (Spielzeit). Das Original bewegt nur Sonne und Mond am Himmel, das
+#   Licht bleibt dort fest; hier folgt das Licht. Mittags steht die Sonne genau in der gebackenen Lichtrichtung der Map (Höhe
+#   und Himmelsrichtung), morgens und abends um je SUN_ARC / 2 seitlich davon und tiefer, mindestens MIN_PITCH hoch (flachere
+#   Schatten würden über die halbe Map reichen). Der Mond nimmt dieselbe Bahn etwas tiefer (MOON_HEIGHT).
+# - Nächte ohne eigene Nachtwerte (Daten der Gegend: Nacht = Tag, z.B. s9, s10) bekommen eine nachgebildete Nacht (fog.gd),
+#   Gelände und Gebäude werden nachts dunkler (brightness).
 # ====================================================
 
 const DAY_SECONDS = 4.0 * 3600.0 # ein Spieltag in echten Sekunden
@@ -24,6 +31,13 @@ const MOON_AMBIENT = Color(0.42, 0.43, 0.50)
 const MOON_SUN = Color(0.62, 0.70, 0.86)
 const MOON_BRIGHTNESS = 1.35
 const MOON_FADE = 5.0 # s: Übergang in ein Mondlicht-Gebiet und hinaus (wie dwTransTime der Box-Bereiche)
+const DAWN = 3.5 / 24.0 # Sonnenaufgang (EC_SunMoon DAWN_TIME)
+const SUN_SET = 21.0 / 24.0 # Sonnenuntergang (SUN_SET)
+const SUN_ARC = deg_to_rad(140.0) # Himmelsrichtung von Aufgang bis Untergang
+const MIN_PITCH = deg_to_rad(14.0) # tiefster Stand des Lichts
+const MOON_HEIGHT = 0.85 # Mondbahn so hoch wie die Sonnenbahn mal diesem Faktor
+const NIGHT_DIM = 0.8 # Gelände und Gebäude nachts (Daten mit eigener Nacht)
+const NIGHT_DIM_SYNTH = 0.5 # dasselbe in nachgebildeten Nächten (die Lightmap ist dort auch nachts die des Tages)
 
 var offset = 0.0 # s: Server-Uhr - eigene Uhr
 var zone = 0 # s: Zeitzone des Servers (Ortszeit = UTC + zone)
@@ -89,6 +103,30 @@ func moon_light(l: Dictionary) -> Dictionary:
 	var sm = Color(maxf(s.r, MOON_SUN.r), maxf(s.g, MOON_SUN.g), maxf(s.b, MOON_SUN.b))
 	return {"ambient": a.lerp(am, moon), "sun": s.lerp(sm, moon)}
 
-# Helligkeit von Gelände und Gebäuden (angelica_light.z)
-func brightness() -> float:
-	return lerpf(1.0, MOON_BRIGHTNESS, moon)
+# Helligkeit von Gelände und Gebäuden (angelica_light.z): nachts dunkler (synth: Gegend ohne eigene Nacht), im
+# Mondlicht-Gebiet heller
+func brightness(dn: float = 0.0, synth: bool = false) -> float:
+	var night = lerpf(1.0, NIGHT_DIM_SYNTH if synth else NIGHT_DIM, clampf(dn, 0.0, 1.0))
+	return lerpf(night, MOON_BRIGHTNESS, moon)
+
+# Laufrichtung des Lichts von Sonne bzw. Mond zur Tageszeit; baked = gebackene Richtung der Map (Standard-Box-Bereich).
+# Mondlicht-Gebiet: der Mond zieht über den ganzen Tag
+func sun_direction(baked: Vector3) -> Vector3:
+	var b = baked.normalized() if baked.length() > 0.0001 else Vector3(0.35, -0.8, 0.45).normalized()
+	var pitch0 = asin(clampf(-b.y, -1.0, 1.0)) # Höhe der gebackenen Sonne
+	var deg0 = atan2(-b.z, -b.x) # Himmelsrichtung wie CECSunMoon::SetLightDir (m_vDeg)
+	var t = time_of_day()
+	var frac: float
+	var height = 1.0
+	if moon > 0.5:
+		frac = t
+		height = MOON_HEIGHT
+	elif t >= DAWN and t < SUN_SET:
+		frac = (t - DAWN) / (SUN_SET - DAWN)
+	else:
+		frac = fposmod(t - SUN_SET, 1.0) / (1.0 - SUN_SET + DAWN)
+		height = MOON_HEIGHT
+	var pitch = maxf(pitch0 * height * sin(PI * frac), MIN_PITCH)
+	var deg = deg0 + (frac - 0.5) * SUN_ARC
+	var c = cos(pitch)
+	return Vector3(-c * cos(deg), -sin(pitch), -c * sin(deg)) # wie CECSunMoon::UpdateWithTime

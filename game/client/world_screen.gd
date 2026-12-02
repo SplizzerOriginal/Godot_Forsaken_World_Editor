@@ -104,6 +104,7 @@ const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Sh
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
 const DayNight = preload("day_night.gd")
+const MirrorView = preload("mirror_view.gd")
 const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
 const TELEPORT_TILE_RADIUS = 48.0 # m: nach einem Teleport hält die Figur, bis die Kacheln so weit um das Ziel da sind
@@ -223,6 +224,8 @@ var dn = 0.0 # Tag-Nacht-Faktor (0 Tag .. 1 Nacht), jedes Bild aus day_night
 var server_info = {} # Realm / Region / Server aus world_ready (Tooltip der Minikarte, L3)
 var _light_key = [] # zuletzt gesetzte globale Licht-Werte der Shader
 var shadow_level = 0 # Stufe der echten Schatten (apply_shadow)
+var _sun_base = Vector3.ZERO # gebackene Lichtrichtung der Map (Sonne beim Laden), ZERO = noch nicht gelesen
+var _sun_key = [] # zuletzt gesetzte Sonnenfarbe der Shader (angelica_sun)
 var _water_mats: Array = [] # Materialien des Wassers der Map (angelica_water.gdshader): Spiegelung und Sonne setzt _update_water
 var _water_key = [] # zuletzt gesetzt: [Himmel, Sonnenfarbe, Sonnenrichtung, Nebel unter Wasser]
 var _water_t = 0.0 # s bis zur nächsten Prüfung (WATER_CHECK)
@@ -448,6 +451,7 @@ func _preload_music() -> void:
 func _set_clock(data: Dictionary) -> void:
 	if data.has("time"):
 		day_night.set_server_time(float(data["time"]), int(data.get("tz", 0)))
+	day_night.fixed_time = float(data.get("fixed", -1.0)) # Server-Einstellung tageszeit (feste Spielzeit)
 	server_info = {"realm": str(data.get("realm", "")), "region": str(data.get("region", "")), "server": str(data.get("server", ""))}
 	if hud != null and hud.has_method("set_server_info"):
 		hud.set_server_info(server_info, day_night)
@@ -465,6 +469,7 @@ func _update_day_night(delta: float) -> void:
 	var l: Dictionary = fog.light() if fog != null else {}
 	if l.is_empty():
 		l = _meta_light(dn)
+	_update_sun(l)
 	_apply_light(day_night.moon_light(l))
 	var night = dn > 0.5
 	var holder = tiles if tiles != null else map_root.get_node_or_null("Objects")
@@ -491,11 +496,30 @@ func _apply_light(l: Dictionary) -> void:
 		if env != null and not _near(env.ambient_light_color, l["ambient"]):
 			env.ambient_light_color = l["ambient"]
 	var amb: Color = env.ambient_light_color if env != null else ModelLight.DEFAULT_AMBIENT
-	var key = [amb.r, amb.g, amb.b, snappedf(dn, 0.001), snappedf(day_night.brightness(), 0.001), shadow_level]
+	var bright = day_night.brightness(dn, fog != null and fog.synthetic)
+	var key = [amb.r, amb.g, amb.b, snappedf(dn, 0.001), snappedf(bright, 0.001), shadow_level]
 	if key != _light_key:
 		_light_key = key
 		ModelLight.set_ambient(amb)
-		ModelLight.set_light(dn, ModelLight.DEFAULT_WRAP, day_night.brightness(), ModelLight.sun_pass(shadow_level > 0))
+		ModelLight.set_light(dn, ModelLight.DEFAULT_WRAP, bright, ModelLight.sun_pass(shadow_level > 0))
+
+# Wandernde Sonne (Licht-Fahrplan L5): Richtung nach der Tageszeit (day_night.gd sun_direction), Gelände und Gebäude rechnen
+# die gebackene Sonne aus der festen Richtung der Map heraus (ModelLight.set_sun mit der Sonnenfarbe der Gegend wie gebacken)
+func _update_sun(l: Dictionary) -> void:
+	var sun = map_root.get_node_or_null("Sun")
+	if not sun is DirectionalLight3D:
+		return
+	if _sun_base == Vector3.ZERO:
+		_sun_base = (-sun.global_basis.z).normalized()
+	var dir = day_night.sun_direction(_sun_base)
+	var cur = -sun.global_basis.z
+	if cur.angle_to(dir) > 0.0005:
+		sun.global_basis = Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD)
+	var c: Color = l.get("sun", Color(1.0, 0.95, 0.85))
+	var key = [c.r, c.g, c.b]
+	if key != _sun_key:
+		_sun_key = key
+		ModelLight.set_sun(_sun_base, c)
 
 static func _near(a: Color, b: Color) -> bool:
 	return absf(a.r - b.r) < 0.002 and absf(a.g - b.g) < 0.002 and absf(a.b - b.b) < 0.002
@@ -634,6 +658,8 @@ func _load() -> String:
 			n.Switch_Light = false
 	day_night.moon = -1.0 # Mondlicht-Gebiet beim Betreten sofort, ohne Übergang
 	_light_key = []
+	_sun_key = []
+	_sun_base = Vector3.ZERO
 	if tiles != null:
 		# Kacheln um den Startpunkt (Lade-Thread, je Bild eine eingehängt); mit ihnen kommt die Kollision
 		tiles.share_hook = _share_shaders
@@ -891,7 +917,7 @@ func _setup_fog() -> void:
 		warnings.append("Map %s ohne Nebel-Bereiche" % map_name)
 		return
 	fog = Fog.new()
-	fog.setup(areas)
+	fog.setup(areas, not DayNight.MOON.has(map_name)) # nachgebildete Nacht, wo die Daten keine haben (L5)
 
 # Sichtweite anwenden (Einstellung sight, Regler im Einstellungsfenster wirkt sofort): Kamera-Weite, Nebel-Faktor, Weite
 # der Gebäude (visibility_range der Netze) und der Effekte / Modelle (angelica_world_objects.gd Load_Radius)
@@ -919,6 +945,10 @@ func apply_sight(level: int) -> void:
 			gi.visibility_range_end = s[0] + SIGHT_BLOCK
 			gi.visibility_range_end_margin = SIGHT_MARGIN
 			gi.layers |= ModelLight.SHADOW_LAYER # Gebäude werfen Schatten (Licht-Fahrplan L4)
+	var tn = map_root.get_node_or_null("Terrain")
+	if tn != null: # Gelände wirft Schatten (L5: die gebackenen sind herausgerechnet)
+		for gi in tn.find_children("*", "GeometryInstance3D", true, false):
+			gi.layers |= ModelLight.SHADOW_LAYER
 	var objects = map_root.get_node_or_null("Objects")
 	if objects != null and "Load_Radius" in objects:
 		objects.Load_Radius = s[1] + SIGHT_BLOCK
@@ -1328,6 +1358,7 @@ func _process(delta: float) -> void:
 	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values())
 	_update_ring()
 	_update_day_night(delta)
+	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)
 	_water_t -= delta
 	if _water_t <= 0.0:
 		_water_t = WATER_CHECK
@@ -3272,7 +3303,7 @@ func _hit_result(d: Dictionary, dst) -> void:
 func _float_text(node: Node3D, text: String, color: Color, big: bool) -> void:
 	var l = Label3D.new()
 	l.text = text
-	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	MirrorView.setup_label(l) # lesbar trotz gespiegeltem Bild (mirror_view.gd)
 	l.no_depth_test = true
 	l.fixed_size = true
 	l.pixel_size = 0.0009 if big else 0.0007

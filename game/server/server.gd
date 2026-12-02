@@ -118,6 +118,9 @@ func _ready() -> void:
 		"debug_item": _debug_item, "transmit": _transmit, "npc_services": _npc_services, "transmit_graph": _transmit_graph,
 		"debug_world": _debug_world}
 	log_line("%s startet (Port %d, Protokoll %d, Prozess %d)" % [SERVER_NAME, port, Proto.VERSION, OS.get_process_id()])
+	var tz_text = str(settings.value("tageszeit")).strip_edges()
+	if tz_text != "":
+		log_line("Tageszeit fest: %s%s" % [tz_text, "" if fixed_time_of_day() >= 0.0 else " (ungültig, nach der Server-Uhr)"])
 	var err = _open_database()
 	if err == "":
 		game_world = World.new(db, net, log_line)
@@ -641,7 +644,23 @@ func _world_ready(id: int, p: Dictionary, _args: Dictionary) -> Array:
 func server_clock() -> Dictionary:
 	var nm = str(settings.value("name"))
 	return {"time": Time.get_unix_time_from_system(), "tz": int(Time.get_time_zone_from_system().get("bias", 0)) * 60,
-		"realm": str(settings.value("realm")), "region": str(settings.value("region")), "server": nm if nm != "" else SERVER_NAME}
+		"fixed": fixed_time_of_day(), "realm": str(settings.value("realm")), "region": str(settings.value("region")),
+		"server": nm if nm != "" else SERVER_NAME}
+
+# Einstellung tageszeit "HH:MM" -> feste Spielzeit 0 .. 1, sonst -1 (nach der Server-Uhr)
+func fixed_time_of_day() -> float:
+	return parse_time_of_day(str(settings.value("tageszeit")))
+
+static func parse_time_of_day(text: String) -> float:
+	var t = text.strip_edges()
+	var m = RegEx.create_from_string("^(\\d{1,2}):(\\d{2})$").search(t)
+	if m == null:
+		return -1.0
+	var h = int(m.get_string(1))
+	var mi = int(m.get_string(2))
+	if h > 23 or mi > 59:
+		return -1.0
+	return (h * 60.0 + mi) / 1440.0
 
 func _world_leave(id: int, p: Dictionary, _args: Dictionary) -> Array:
 	if not game_world.has(id):
