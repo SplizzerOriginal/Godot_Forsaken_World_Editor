@@ -477,6 +477,13 @@ In der Welt
   Autoroute über Teleporter (B31d / B31e): Quest- und Koordinaten-Links in andere Welten und Klicks auf die Karte
   laufen über die Teleportsteine (kürzester Weg aus Fußweg und Teleports, nur Ziele mit passender Stufe und
   genug Geld). Laufen, teleportieren und der Weltwechsel gehen von selbst, eine Taste oder ein Klick bricht ab.
+  Himmel (Himmel-Fahrplan): jede Gegend zeigt die Himmel-Bilder des Originals (Wolken ziehen, Tag- und Nachtbilder
+  blenden in der Dämmerung über), dazu Sonne mit Abendrot bei Auf- und Untergang, nachts Mond und Sterne. Die
+  Mondphase folgt dem echten Mondkalender; in der Leiste SERVER lässt sie sich wie die Tageszeit von Hand
+  festlegen ("Mond: manuell", Server-Einstellung mondphase = Tag des Zyklus 0 - 29). Der Schlafende Dschungel
+  hat einen eigenen Sumpf-Himmel mit passendem Dunst.
+  Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
+  Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
   s10 Elfen / Steinmenschen, s11 Kindred, s31 Werwölfe. Der Map-Import holt seit Schritt 7 auch
   die Modelle der NPCs und Monster der Map (res://ECM_Import/models/...). Bei einer früher

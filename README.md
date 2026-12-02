@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -27,6 +27,20 @@ an editor plugin that reads the original game data, plus a playable client/serve
   everyone in the world at once. Unticked, day and night follow the server clock. The same value is the server setting
   `tageszeit` (`HH:MM`).
 - Needs a new **EXPORT** (terrain normals for the moving sun).
+
+**Sky**
+- Every area shows the original game's sky images again (cloud dome with drifting clouds; day and night images blend
+  during dusk and dawn), rebuilt from the game data exactly like the original sky sphere.
+- Sun with a red-orange glow at sunrise and sunset, at night the moon and twinkling stars. The moon phase follows the real
+  lunar calendar; in the SERVER dock it can be set by hand like the time of day ("Mond: manuell", server setting
+  `mondphase` = day of the lunar cycle 0 – 29).
+- The Sleeping Jungle has its own swamp sky (an unused sky from the game data) with matching misty fog.
+- In OpenGL, trees and buildings were red at night; their night colours now show correctly in both renderers.
+- Needs a new **EXPORT** (sky images for the standalone game, night colours of buildings).
+
+**Items**
+- New *Potion of Completion* (Trank der Vollendung): free and unlimited in the "Gratis EXP" tab of Shylia's Market;
+  right-click in the bag drinks it (2 s) and raises the character to the maximum level 80.
 
 </details>
 
