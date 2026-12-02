@@ -168,11 +168,15 @@ extends RefCounted
 #   npc_move  {id, pos, to, speed}  läuft von pos nach to und bleibt dort stehen
 #   npc_leave {ids, die}            aus der Sicht bzw. gestorben (die = true)
 # Zustand: MOVE_STAND, MOVE_WALK, MOVE_RUN, MOVE_JUMP
+# Version 26 (Himmel-Fahrplan, eigene Gegenstände): clock / world_ready moon (feste Mondphase 0 .. 1 von Hand, -1 =
+#   Mondkalender); free_item {id} -> {pos} eigener Gegenstand gratis in die Tasche (custom_items.gd free, z.B. Trank der
+#   Vollendung aus Shylias Markt; BAD_REQUEST, BAG_FULL); item_use auf einen eigenen Gegenstand mit Wirkung (Trank der
+#   Vollendung: nach 2 s Höchststufe wie ein Aufstieg, stats) bzw. LEVEL_MAX, wenn die Figur sie schon hat
 # VERSION bei jeder Änderung erhöhen, die ältere Clients nicht verstehen.
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 25
+const VERSION = 26
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach
@@ -267,6 +271,7 @@ enum Code {
 	ATTACK_INVALID = 60,
 	YOU_ARE_DEAD = 61,
 	NOT_DEAD = 62,
+	LEVEL_MAX = 63,
 	# Fertigkeiten
 	SKILL_UNKNOWN = 70,
 	SHORTCUT_INVALID = 71,
@@ -348,6 +353,7 @@ const TEXTS = {
 	Code.ATTACK_INVALID: "Dieses Ziel kann nicht angegriffen werden.",
 	Code.YOU_ARE_DEAD: "Ihr seid tot.",
 	Code.NOT_DEAD: "Ihr seid nicht tot.",
+	Code.LEVEL_MAX: "Ihr habt die Höchststufe schon erreicht.",
 	Code.SKILL_UNKNOWN: "Diese Fertigkeit kennt Ihr nicht.",
 	Code.SHORTCUT_INVALID: "Diesen Platz gibt es nicht.",
 	Code.SKILL_COOLDOWN: "Diese Fertigkeit ist noch nicht bereit.",
@@ -429,6 +435,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.ATTACK_INVALID: "This target cannot be attacked.",
 		Code.YOU_ARE_DEAD: "You are dead.",
 		Code.NOT_DEAD: "You are not dead.",
+		Code.LEVEL_MAX: "You have already reached the maximum level.",
 		Code.SKILL_UNKNOWN: "You do not know this skill.",
 		Code.SHORTCUT_INVALID: "This slot does not exist.",
 		Code.SKILL_COOLDOWN: "This skill is not ready yet.",
@@ -507,6 +514,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.ATTACK_INVALID: "Cette cible ne peut pas être attaquée.",
 		Code.YOU_ARE_DEAD: "Vous êtes mort.",
 		Code.NOT_DEAD: "Vous n'êtes pas mort.",
+		Code.LEVEL_MAX: "Vous avez déjà atteint le niveau maximal.",
 		Code.SKILL_UNKNOWN: "Vous ne connaissez pas cette compétence.",
 		Code.SHORTCUT_INVALID: "Cet emplacement n'existe pas.",
 		Code.SKILL_COOLDOWN: "Cette compétence n'est pas encore prête.",

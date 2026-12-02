@@ -803,6 +803,29 @@ func add_exp(p: Dictionary, amount: int) -> void:
 	if int(p["level"]) > was and on_level_up.is_valid():
 		on_level_up.call(p)
 
+# Stufe direkt setzen (Trank der Vollendung, custom_items.gd): EXP 0, Werte der neuen Stufe, volle HP / MP; höher als
+# vorher wie ein Aufstieg (on_level_up: Fertigkeiten bis Stufe 20) und die automatischen Quests der Stufe (Essenz-Geschenke);
+# gespeichert und dem Client gemeldet (stats: Aufstieg mit Text und Effekt)
+func set_level(peer: int, p: Dictionary, level: int) -> void:
+	var was = int(p["level"])
+	p["level"] = level
+	p["exp"] = 0
+	if inventory != null:
+		inventory.apply_stats(p)
+	else:
+		p["max_hp"] = stats.max_hp(p["class"], p["level"], p["max_hp"])
+		p["max_mp"] = stats.max_mp(p["class"], p["level"], p["max_mp"])
+	if buffs != null:
+		buffs.refresh(p)
+	p["hp"] = p["max_hp"]
+	p["mp"] = p["max_mp"]
+	log_line.call("Stufe: %s von Stufe %d auf %d gesetzt" % [p["name"], was, level])
+	if level > was and on_level_up.is_valid():
+		on_level_up.call(p)
+	auto_deliver(peer, p)
+	save_stats(p)
+	net.push(peer, "stats", stats_of(p))
+
 # Geld gutschreiben ("money" Goldmünzen / "bind_money" Seelenmünzen), höchstens MONEY_MAX -> tatsächlich erhalten
 static func add_money(p: Dictionary, key: String, amount: int) -> int:
 	var before = int(p.get(key, 0))

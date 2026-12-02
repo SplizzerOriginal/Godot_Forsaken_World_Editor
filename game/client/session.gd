@@ -207,6 +207,10 @@ func skill_learn(id: int, gold: bool = false) -> Dictionary:
 func item_use(pos: int) -> Dictionary:
 	return await net.request("item_use", {"pos": pos})
 
+# Eigenen Gegenstand gratis holen (custom_items.gd free, Shylias Markt) -> {pos}
+func free_item(id: int) -> Dictionary:
+	return await net.request("free_item", {"id": id})
+
 func item_destroy(pos: int, id: int) -> Dictionary:
 	return await net.request("item_destroy", {"pos": pos, "id": id})
 

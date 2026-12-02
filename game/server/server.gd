@@ -32,6 +32,7 @@ extends Node
 
 const Proto = preload("../common/protocol.gd")
 const Settings = preload("../common/settings.gd")
+const CustomItems = preload("../common/custom_items.gd")
 const Db = preload("db.gd")
 const Schema = preload("schema.gd")
 const Accounts = preload("accounts.gd")
@@ -74,10 +75,10 @@ var status_file = ""
 var stop_file = ""
 var time_file = "" # Tageszeit von Hand (Leiste SERVER): Inhalt "HH:MM" = feste Spielzeit, leer = nach der Server-Uhr
 var _time_override = null # aus time_file, ersetzt die Einstellung tageszeit, solange der Server läuft
-var peers = {} # Peer -> {address, at, hello, account_id, account, since, window, requests, busy}
 var moon_file = "" # Mondphase von Hand (Leiste SERVER): Inhalt Tag des Mondzyklus "0" - "29" fest, leer = Mondkalender
 var _moon_override = null # aus moon_file, ersetzt die Einstellung mondphase
 const SYNODIC_DAYS = 29.530588853 # Tage von Neumond zu Neumond (wie day_night.gd)
+var peers = {} # Peer -> {address, at, hello, account_id, account, since, window, requests, busy}
 var online = {} # Konto-ID -> Peer
 var world = {} # Map -> Zusammenfassung der Spawns (Anzahlen)
 var _handlers: Dictionary
@@ -102,8 +103,8 @@ func _ready() -> void:
 	status_file = dir + "/status.json"
 	stop_file = dir + "/stop"
 	time_file = dir + "/tageszeit"
-	DirAccess.make_dir_recursive_absolute(dir)
 	moon_file = dir + "/mondphase"
+	DirAccess.make_dir_recursive_absolute(dir)
 	DirAccess.remove_absolute(stop_file)
 	_rotate_logs()
 	_log = FileAccess.open(log_file, FileAccess.WRITE)
@@ -123,15 +124,15 @@ func _ready() -> void:
 		"skill_cast": _skill_cast, "skill_cancel": _skill_cancel, "debug_state": _debug_state,
 		"debug_skill": _debug_skill, "skill_learn": _skill_learn, "debug_char": _debug_char, "quest_where": _quest_where,
 		"debug_item": _debug_item, "transmit": _transmit, "npc_services": _npc_services, "transmit_graph": _transmit_graph,
-		"debug_world": _debug_world}
+		"debug_world": _debug_world, "free_item": _free_item}
 	log_line("%s startet (Port %d, Protokoll %d, Prozess %d)" % [SERVER_NAME, port, Proto.VERSION, OS.get_process_id()])
 	var tz_text = str(settings.value("tageszeit")).strip_edges()
 	if tz_text != "":
 		log_line("Tageszeit fest: %s%s" % [tz_text, "" if fixed_time_of_day() >= 0.0 else " (ungültig, nach der Server-Uhr)"])
-	var err = _open_database()
 	var mp_text = str(settings.value("mondphase")).strip_edges()
 	if mp_text != "":
 		log_line("Mondphase fest: Tag %s%s" % [mp_text, "" if fixed_moon_phase() >= 0.0 else " (ungültig, nach dem Mondkalender)"])
+	var err = _open_database()
 	if err == "":
 		game_world = World.new(db, net, log_line)
 		game_world.badwords = characters.badwords
@@ -666,17 +667,16 @@ func set_time_of_day(text: String) -> void:
 	_time_override = text
 	var f = fixed_time_of_day()
 	log_line("Tageszeit: %s" % ("fest %s" % text if f >= 0.0 else ("nach der Server-Uhr" if text == "" else "%s ungültig, nach der Server-Uhr" % text)))
-	if game_world == null:
 	_push_clock()
 
 # Uhr neu an alle in der Welt (Tageszeit / Mondphase von Hand geändert)
 func _push_clock() -> void:
+	if game_world == null:
 		return
 	var clock = server_clock()
 	for id in game_world.players:
 		net.push(id, "clock", clock)
 
-static func parse_time_of_day(text: String) -> float:
 # Einstellung mondphase (Tag des Mondzyklus 0 - 29, bzw. von Hand gesetzt) -> feste Phase 0 .. 1, sonst -1 (Mondkalender)
 func fixed_moon_phase() -> float:
 	return parse_moon_phase(str(_moon_override if _moon_override != null else settings.value("mondphase")))
@@ -697,6 +697,7 @@ static func parse_moon_phase(text: String) -> float:
 		return -1.0
 	return fposmod(d / SYNODIC_DAYS, 1.0)
 
+static func parse_time_of_day(text: String) -> float:
 	var t = text.strip_edges()
 	var m = RegEx.create_from_string("^(\\d{1,2}):(\\d{2})$").search(t)
 	if m == null:
@@ -952,6 +953,21 @@ func _debug_item(id: int, _p: Dictionary, args: Dictionary) -> Array:
 	log_line("Test: %s bekommt %d x %d" % [pl["name"], count, tid])
 	return [Proto.Code.OK, {"pos": int(put[0][0])}]
 
+# Eigenen Gegenstand gratis in die Tasche {id} (custom_items.gd free: Trank der Vollendung aus Shylias Markt) -> {pos}
+func _free_item(id: int, _p: Dictionary, args: Dictionary) -> Array:
+	if not game_world.has(id) or inventory == null:
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	var tid = args.get("id")
+	if not tid is int or not CustomItems.has(tid) or not CustomItems.item(tid).get("free", false):
+		return [Proto.Code.BAD_REQUEST, {}]
+	var pl: Dictionary = game_world.players[id]
+	var put: Array = inventory.add(pl, tid, 1)
+	if put.is_empty():
+		return [Proto.Code.BAG_FULL, {}]
+	inventory.push(id, pl)
+	log_line("Gratis: %s bekommt %d" % [pl["name"], tid])
+	return [Proto.Code.OK, {"pos": int(put[0][0])}]
+
 func _peer_of_player(pl: Dictionary) -> int:
 	for peer in game_world.players:
 		if game_world.players[peer] == pl:
@@ -1046,6 +1062,9 @@ func _poll() -> void:
 	if FileAccess.file_exists(time_file):
 		set_time_of_day(FileAccess.get_file_as_string(time_file).strip_edges())
 		DirAccess.remove_absolute(time_file)
+	if FileAccess.file_exists(moon_file):
+		set_moon_phase(FileAccess.get_file_as_string(moon_file).strip_edges())
+		DirAccess.remove_absolute(moon_file)
 	var now = Time.get_ticks_msec()
 	if now - _load_at >= LOAD_WINDOW * 1000.0:
 		_measure_load(now)
@@ -1062,9 +1081,6 @@ func _poll() -> void:
 
 # Welt-Takt (10 / s) mit Zeitmessung
 func _tick() -> void:
-	if FileAccess.file_exists(moon_file):
-		set_moon_phase(FileAccess.get_file_as_string(moon_file).strip_edges())
-		DirAccess.remove_absolute(moon_file)
 	var t0 = Time.get_ticks_usec()
 	game_world.tick()
 	var us = Time.get_ticks_usec() - t0

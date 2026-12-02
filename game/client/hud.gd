@@ -213,6 +213,8 @@ const LVUP = "lvup_award"
 const LVUP_SLOTS = 12
 const LVUP_TABS = [2, 3, 4, 5, 8] # Unterreiter Rdo_1_N = Rdo_1.Table_N (1, 6, 7 blendet das Original aus)
 const LVUP_OPEN_TAB = 8 # der Geschenk-Knopf öffnet "Erhalten" (winmain3.lua OnBtnGift)
+const LVUP_FREE_TAB = 3 # "Gratis EXP": dazu die eigenen Gratis-Gegenstände (custom_items.gd free)
+const CustomItems = preload("../common/custom_items.gd")
 const LVUP_ITEMS = ["Name_", "Img_icon_", "Price_", "Level_", "Other_", "Btn_", "Warning_", "Img_Iconback_", "Edt_Back_",
 	"Edt_Name_", "Lab_", "Txt_", "Edt_Title_", "Edt_Level_", "Edt_Other_", "Edt_Warning_", "Edt_Price_"] # ohne Img_ (aus)
 const ESSENCE = 36667 # Prüfungs-Essenz (Txt_Order des Originals fehlt in dieser XML: Anzahl in "Warning")
@@ -413,6 +415,7 @@ signal transmit_requested(target: int) # Teleportfenster: Ziel (ID des Ziel-Dien
 signal travel_requested(map: String, pos: Vector3, label: String) # Weltkarte der Gebietskarte: Teleportstein angeklickt (B31d)
 signal quest_abandon_requested(id: int)
 signal award_task_requested(id: int) # Shylias Markt: Fenster-Quest annehmen (Z5)
+signal free_item_requested(id: int) # Shylias Markt: eigener Gegenstand gratis (custom_items.gd, Trank der Vollendung)
 signal route_npc_requested(tid: int) # NPC-Link angeklickt
 signal map_route_requested(world: Vector2) # Klick auf die Minimap (x, z)
 signal pos_route_requested(goal: Vector3, world_id: int, label: String) # Koordinaten-Link (&pos:...&)
@@ -1469,7 +1472,10 @@ func _on_command(cmd: String, short: String) -> void:
 			elif cmd.begins_with("Btn_") and cmd.substr(4).is_valid_int():
 				var i = int(cmd.substr(4)) - 1
 				if i >= 0 and i < _lvup_entries.size():
-					award_task_requested.emit(int(_lvup_entries[i].get("taskid", 0)))
+					if _lvup_entries[i].has("custom"):
+						free_item_requested.emit(int(_lvup_entries[i]["custom"]))
+					else:
+						award_task_requested.emit(int(_lvup_entries[i].get("taskid", 0)))
 		SKILLS, BASE_SKILLS, "Talent":
 			if cmd in ["Btn_Close", "IDCANCEL"]:
 				close_window(SKILLS)
@@ -2243,6 +2249,11 @@ func _load_lvup() -> void:
 			for k in keys:
 				if t[k] is Dictionary:
 					list.append((t[k] as Dictionary).duplicate())
+		if n == LVUP_FREE_TAB: # eigene Gratis-Gegenstände (Trank der Vollendung) ans Ende
+			for id in CustomItems.free_ids():
+				list.append({"Name": CustomItems.text(id, "name", language), "itemid": id, "Num": 1,
+					"Price": CustomItems.text(id, "price", language), "level": 1, "other": CustomItems.text(id, "count", language),
+					"warning": CustomItems.text(id, "limit", language), "custom": id})
 		_lvup["tables"][n] = list
 		var label = lua.value("DESIGNER_STRING_TABLE.Gift_Rdo1_Table_String_%d" % n)
 		if label != null:
@@ -2285,7 +2296,7 @@ func refresh_lvup() -> void:
 		var icon = d.item("Img_icon_%d" % n)
 		if icon != null and items != null and id != 0:
 			icon.tooltip_text = "%s x%d" % [_plain(str(items.info(id)["name"])), maxi(1, int(e.get("Num", 1)))]
-		var state = int(award_state.call(int(e.get("taskid", 0))))
+		var state = 2 if e.has("custom") else int(award_state.call(int(e.get("taskid", 0)))) # gratis: immer zu haben
 		d.enable_item("Btn_%d" % n, state == 2)
 		d.set_text("Btn_%d" % n, str(_lvup["btn"].get(state if state in [2, 4] else 1, "")))
 	var essence = items.info(ESSENCE)["name"] if items != null else "Essenz"

@@ -826,6 +826,7 @@ func _make_hud() -> void:
 	hud.npc_option.connect(_on_npc_option)
 	hud.quest_abandon_requested.connect(_abandon)
 	hud.award_task_requested.connect(_award_task)
+	hud.free_item_requested.connect(_free_item)
 	hud.quest_entries = func(): return quest_data.log_entries(func(tid): return npc_data.info(tid)["name"], hud.texts()) if quest_data != null and quest_data.tasks != null else []
 	hud.npc_closed.connect(func(): talk_npc = 0)
 	hud.npc_service_requested.connect(_on_npc_service)
@@ -916,8 +917,8 @@ func _ensure_light() -> void:
 # Nebel-Bereiche der Map aus den Spieldaten (.ecwld / .ecbsd, im Export umgewandelt; angelica_world.gd fog_areas)
 func _setup_fog() -> void:
 	fog = null
-	var imp = load(IMPORTER).new(str(login.settings.value("data_root")))
 	sky = null
+	var imp = load(IMPORTER).new(str(login.settings.value("data_root")))
 	var trn2: String = imp.find_game_file("maps/%s/%s.trn2" % [map_name, map_name])
 	if trn2 == "":
 		return
@@ -925,12 +926,12 @@ func _setup_fog() -> void:
 	if areas.is_empty():
 		warnings.append("Map %s ohne Nebel-Bereiche" % map_name)
 		return
-	fog = Fog.new()
 	var synth = not DayNight.MOON.has(map_name) # nachgebildete Nacht, wo die Daten keine haben (L5)
 	var env = _environment()
 	if env != null: # Himmel (H1): vor dem Nebel, sein Ersatz der Map (Sumpf in s4) ändert die Nebelfarben
 		sky = SkyScript.new()
 		sky.setup(env, areas, map_name, imp, synth)
+	fog = Fog.new()
 	fog.setup(areas, synth)
 	if sky != null and info.has("pos"): # Bilder des Startbereichs gleich laden (hinter dem Ladebildschirm)
 		sky.preload_area(fog.area_at(Vector3(float(info["pos"][0]), float(info["pos"][1]), float(info["pos"][2]))))
@@ -3385,6 +3386,16 @@ func _award_task(id: int) -> void:
 	var r = await session.quest_accept(0, id)
 	if hud != null and r["code"] != Proto.Code.OK:
 		hud.add_system(Proto.text(r["code"], login.language))
+
+# Shylias Markt: eigener Gegenstand gratis (Trank der Vollendung); die Tasche meldet der Server mit inventory
+func _free_item(id: int) -> void:
+	var r = await session.free_item(id)
+	if hud == null:
+		return
+	if r["code"] != Proto.Code.OK:
+		hud.add_system(Proto.text(r["code"], login.language))
+	elif item_data != null:
+		hud.add_info(hud.texts()["gain_item"] % [item_data.info(id)["name"], 1])
 
 func _abandon(id: int) -> void:
 	var r = await session.quest_abandon(int(quest_data.top_of(quest_data.task(id)).get("id", id)) if quest_data != null else id)

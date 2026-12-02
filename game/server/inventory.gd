@@ -38,6 +38,7 @@ extends RefCounted
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
+const CustomItems = preload("../common/custom_items.gd")
 const PLUGIN_SERVER = "res://addons/PWE-Manager/Server/"
 const BAG_SIZE = 24 # Startvorlagen inventory_size
 const BAG = 0
@@ -75,6 +76,8 @@ func load_templates() -> String:
 		items[int(k)] = _ints(d["items"][k])
 	for k in d.get("mines", {}):
 		mines[int(k)] = _ints(d["mines"][k])
+	for id in CustomItems.ITEMS: # eigene Gegenstände (Trank der Vollendung)
+		items[int(id)] = CustomItems.server_template(int(id))
 	return ""
 
 static func _ints(t: Dictionary) -> Dictionary:
@@ -433,6 +436,15 @@ func use(peer: int, p: Dictionary, pos: int) -> Array:
 	if e == null:
 		return [Proto.Code.ITEM_INVALID, {}]
 	var t = item(int(e[0]))
+	if t.has("effect"): # eigener Gegenstand (custom_items.gd): Wirkung nach use_time s, z.B. Höchststufe
+		var code = _effect_ok(p, str(t["effect"]))
+		if code != Proto.Code.OK:
+			return [code, {}]
+		var wait = int(t.get("use_time", 0))
+		p["use"] = {"pos": pos, "id": int(e[0]), "effect": str(t["effect"]), "end": Time.get_ticks_msec() + wait * 1000, "at": p["pos"]}
+		if wait == 0:
+			_use_done(peer, p)
+		return [Proto.Code.OK, {"pos": pos, "id": int(e[0]), "time": wait}]
 	if t.has("cast"): # Fertigkeits-Gegenstand (B17): die Fertigkeit wirkt wie beim Einsetzen (skill_cast.gd cast_item)
 		if casting == null:
 			return [Proto.Code.ITEM_NOT_USABLE, {}]
@@ -498,10 +510,20 @@ func _roll(list: Array) -> int:
 			return int(e[0])
 	return int(list[0][0])
 
+# Wirkung eines eigenen Gegenstands möglich? -> Code
+func _effect_ok(p: Dictionary, effect: String) -> int:
+	match effect:
+		"max_level":
+			return Proto.Code.LEVEL_MAX if stats == null or quests == null or int(p["level"]) >= stats.max_level() else Proto.Code.OK
+	return Proto.Code.ITEM_NOT_USABLE
+
 func _use_done(peer: int, p: Dictionary) -> void:
 	var u: Dictionary = p["use"]
 	p["use"] = {}
 	var e = p["bag"].get(int(u["pos"]))
+	if u.has("effect"):
+		_effect_done(peer, p, u, e)
+		return
 	var ok = e != null and int(e[0]) == int(u["id"]) and place_ok(p, item(int(u["id"]))) \
 		and quests.can_deliver(p, int(u["quest"])) == Proto.Code.OK
 	if ok:
@@ -515,6 +537,23 @@ func _use_done(peer: int, p: Dictionary) -> void:
 		quests.dice(peer, p, int(u["quest"]))
 	net.push(peer, "use_end", {"pos": u["pos"], "id": u["id"], "ok": ok})
 	log_line.call("Benutzen: %s %d -> Quest %d (%s)" % [p["name"], int(u["id"]), int(u["quest"]), "ok" if ok else "abgelehnt"])
+
+# Eigener Gegenstand fertig benutzt: ein Stück weg, Wirkung (max_level: Höchststufe wie ein Aufstieg, quests.gd set_level)
+func _effect_done(peer: int, p: Dictionary, u: Dictionary, e) -> void:
+	var effect = str(u["effect"])
+	var ok = e != null and int(e[0]) == int(u["id"]) and _effect_ok(p, effect) == Proto.Code.OK
+	if ok:
+		e[1] = int(e[1]) - 1
+		if int(e[1]) <= 0:
+			p["bag"].erase(int(u["pos"]))
+			_delete(p, BAG, int(u["pos"]))
+		else:
+			_save(p, BAG, int(u["pos"]), int(e[0]), int(e[1]))
+		push(peer, p)
+		if effect == "max_level":
+			quests.set_level(peer, p, stats.max_level())
+	net.push(peer, "use_end", {"pos": u["pos"], "id": u["id"], "ok": ok})
+	log_line.call("Benutzen: %s %d -> %s (%s)" % [p["name"], int(u["id"]), effect, "ok" if ok else "abgelehnt"])
 
 # Jeden Takt: Benutzen bzw. Sammeln fertig?
 func tick(peer: int, p: Dictionary, nm) -> void:

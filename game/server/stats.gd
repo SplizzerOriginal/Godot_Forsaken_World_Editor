@@ -76,6 +76,14 @@ func max_mp(cls: int, level: int, fallback: int = 1) -> int:
 func exp_next(level: int) -> int:
 	return int(level_exp[level]) if level >= 0 and level < level_exp.size() else 0
 
+# Höchststufe: die erste Stufe, deren EXP zur nächsten unerreichbar sind (PLAYER_LEVELEXP_CONFIG: ab 80 steht 10^14)
+const EXP_UNREACHABLE = 1.0e13
+func max_level() -> int:
+	for i in range(1, level_exp.size()):
+		if float(level_exp[i]) >= EXP_UNREACHABLE:
+			return i
+	return maxi(1, level_exp.size())
+
 func _player(cls: int, level: int, key: String, fallback: int) -> int:
 	var c = classes.get(str(cls))
 	if c == null:

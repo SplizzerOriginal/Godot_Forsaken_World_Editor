@@ -37,6 +37,7 @@ const PROC_NOT_DESTROYABLE = 0x400
 const ICON_MARK = "\uE000I\uE001" # Platzhalter in den Lua-Werten (Zeichen privater Nutzung), to_bbcode macht daraus Bilder
 const COIN_KEYS = {"icon_crystal": "水晶", "icon_gold": "金币", "icon_silver": "银币", "icon_copper": "铜币"}
 const STAR_FILE = "评星.tga"
+const CustomItems = preload("../common/custom_items.gd")
 
 var elements = null # angelica_elements.gd
 var files = null # angelica_files.gd (Symbol-Atlanten)
@@ -54,6 +55,8 @@ var _paths = {} # Textur -> Pfad unter RUNTIME
 func info(id: int) -> Dictionary:
 	if _cache.has(id):
 		return _cache[id]
+	if CustomItems.has(id):
+		return _custom(id)
 	var r: Dictionary = elements.get_record(id) if elements != null else {}
 	var t = str(r.get("_type", ""))
 	var out = {"id": id, "name": _clean(r.get("name", str(id))), "type": t, "quality": int(r.get("item_quality", 1)),
@@ -83,6 +86,23 @@ func info(id: int) -> Dictionary:
 		out["at"] = [int(r["id_instance"]), Vector3(float(r["center_x"]), float(r["center_y"]), float(r["center_z"])),
 			Vector3(float(r["half_len_x"]), float(r["half_len_y"]), float(r["half_len_z"]))]
 		out["hint"] = elements.path_of(int(r.get("file_hint_model", 0))) if elements != null else ""
+	_cache[id] = out
+	return out
+
+# Eigener Gegenstand (custom_items.gd): Symbol und Leiste vom Vorbild (icon_of), Name / Qualität / Stapel von hier
+func _custom(id: int) -> Dictionary:
+	var c: Dictionary = CustomItems.item(id)
+	var out: Dictionary = info(int(c.get("icon_of", 0))).duplicate()
+	out["id"] = id
+	out["name"] = CustomItems.text(id, "name", language)
+	out["quality"] = int(c.get("quality", 1))
+	out["pile"] = int(c.get("pile", 1))
+	out["price"] = 0
+	out["use"] = true
+	out["proc"] = 0
+	out["custom"] = true
+	out.erase("at")
+	out.erase("hint")
 	_cache[id] = out
 	return out
 
@@ -293,6 +313,13 @@ func _images(id: int, bind: bool) -> Dictionary:
 
 # tx: hud.gd texts() (Platz-Namen, Beschriftungen); class_label: Callable(Klasse) -> Name
 func tooltip(id: int, count: int, p: Dictionary, tx: Dictionary, class_label: Callable) -> String:
+	if CustomItems.has(id): # eigener Gegenstand: Name in der Qualitätsfarbe, Text von hier
+		var ci = info(id)
+		var head = "[color=#%s]%s[/color]" % [QUALITY_COLORS[clampi(int(ci["quality"]), 0, QUALITY_COLORS.size() - 1)], _bb(ci["name"])]
+		var lines = [head, _bb(CustomItems.text(id, "desc", language))]
+		if int(ci["pile"]) > 1:
+			lines.append(tx["item_pile"] % [count, ci["pile"]])
+		return "\n".join(lines)
 	if desc != null and desc.ready():
 		var r: Dictionary = elements.get_record(id) if elements != null else {}
 		var aui: String = desc.describe(desc.icid_of(str(r.get("_type", ""))), desc_values(id, count, p))
