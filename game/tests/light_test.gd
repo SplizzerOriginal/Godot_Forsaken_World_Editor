@@ -386,6 +386,39 @@ func _moon_pixels() -> void:
 	_check("Mond zunehmender Halbmond: helle Seite %d bei x %d, dunkle (Erdlicht) %d bei x %d, Mitte %d (Sichel) - rechts hell %s" % [lit,
 		lit_at.x, dark, dark_at.x, mid, str(lit_at.x > dark_at.x)], lit > 200 and dark > 10 and dark < 40 and mid < 60
 		and lit_at.x > dark_at.x and up != Vector3.ZERO)
+	# Sterne (Wunsch des Spielers, 02.12.): die Mondscheibe verdeckt sie ganz, auch auf der dunklen Seite; daneben leuchten sie.
+	# Blick 40 Grad nach oben (am Horizont blendet der Shader die Sterne aus), Bild ohne und mit Sternen vergleichen
+	cam.rotation.x = deg_to_rad(40.0)
+	fwd = -cam.global_basis.z
+	s = fwd.rotated(cam.global_basis.x, drop).normalized()
+	mat.set_shader_parameter("moon_dir", s)
+	mat.set_shader_parameter("stars", 0.0)
+	await _frames(4)
+	await RenderingServer.frame_post_draw
+	var img0 = root.get_texture().get_image()
+	mat.set_shader_parameter("stars", 1.0)
+	await _frames(4)
+	await RenderingServer.frame_post_draw
+	var img1 = root.get_texture().get_image()
+	r0 = Vector3.UP.cross(s)
+	u = s.cross(r0).normalized()
+	right = u.cross(s)
+	center = s * 100.0 - u * (40.0 * 0.488)
+	var cp = cam.unproject_position(center)
+	var rad = cp.distance_to(cam.unproject_position(center + right * 40.0 * 0.307))
+	var c2 = Vector2(w - cp.x, cp.y) # gespiegelt
+	var on_disc = 0.0
+	var beside = 0.0
+	for y in range(maxi(0, int(c2.y - rad * 3.0)), mini(img0.get_height(), int(c2.y + rad * 3.0))):
+		for x in range(maxi(0, int(c2.x - rad * 3.0)), mini(w, int(c2.x + rad * 3.0))):
+			var dist = Vector2(x, y).distance_to(c2)
+			var diff = maxf(0.0, img1.get_pixel(x, y).r - img0.get_pixel(x, y).r)
+			if dist < rad * 0.9:
+				on_disc += diff
+			elif dist > rad * 1.2:
+				beside += diff
+	_check("Sterne: auf der Mondscheibe (Radius %d px) %.2f, daneben %.2f" % [roundi(rad), on_disc, beside],
+		rad > 10.0 and on_disc < 0.05 and beside > 1.0)
 	node.queue_free()
 	await _frames(2)
 

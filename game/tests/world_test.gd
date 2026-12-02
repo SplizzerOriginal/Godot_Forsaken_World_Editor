@@ -1010,6 +1010,7 @@ func _combat(w) -> void:
 		if boar == null:
 			break
 		var bid: int = boar.id # das Modell wird nach dem Tod freigegeben
+		var made_k = w.bubbles.made
 		w.select_target(bid)
 		await _until(func(): return w.target_id == bid, 3.0)
 		w.select_target(bid)
@@ -1019,8 +1020,8 @@ func _combat(w) -> void:
 			_check("zweiter Klick auf das Wildschwein: hinlaufen und angreifen", started.call())
 			await _until(func(): return my_hits[0] > 0, 6.0)
 			await _frames(1)
-			var early = w.get_children().filter(func(c): return c is Label3D).size()
-			await _until(func(): return w.get_children().any(func(c): return c is Label3D), 3.0)
+			var early = w.bubbles.made - made_k
+			await _until(func(): return w.bubbles.made > made_k, 3.0)
 			var delay = Time.get_ticks_msec() - first_hit_ms[0]
 			var hit_fx = w.attack_fx.get_children().size()
 			_check("Einschlag: Treffer-GFX am Wildschwein (%d), Zahl erst danach (%d ms nach der Meldung, vorher %d)" % [hit_fx, delay, early],
@@ -2106,7 +2107,7 @@ func _skill_cast(w) -> void:
 	var mob = _nearest(w, BOAR)
 	if mob != null:
 		var mid: int = mob.id
-		var labels = func(): return w.get_children().filter(func(c): return c is Label3D).size()
+		var labels = func(): return w.bubbles.made
 		var l0 = labels.call()
 		w._on_pushed("buffs", {"id": mid, "list": [[583, 1, 5000, 5000]]})
 		w._on_pushed("hit", {"src": me, "dst": mid, "dmg": 30, "miss": false, "crit": false, "buff": 583, "hp": 100, "max_hp": 426})
@@ -2118,6 +2119,7 @@ func _skill_cast(w) -> void:
 			not b.is_empty() and int(b[0][0]) == 583 and left > 4500 and left <= 5000 and l1 - l0 == 2)
 		w._on_pushed("buffs", {"id": mid, "list": []})
 		_check("leere Liste: Effekte weg", not w.buffs.has(mid))
+		await _head_info(w, mob)
 		await _buff_display(w, mob)
 		await _seal_display(w, mob)
 		await _start_skills(w)
@@ -2285,8 +2287,75 @@ func _start_skills(w) -> void:
 
 # Treffer sichtbar: Leben im Ziel-Fenster gesunken (bzw. verfehlt); zählt nebenbei die meisten schwebenden Zahlen
 func _hit_shown(w, seen: Array, bar, first_hit: Dictionary) -> bool:
-	seen[0] = maxi(int(seen[0]), w.get_children().filter(func(c): return c is Label3D).size())
+	seen[0] = maxi(int(seen[0]), w.bubbles.active())
 	return bar == null or bar.value < 100.0 or first_hit.get("miss", false) or _one_shot(first_hit)
+
+# Video-Fahrplan V6: schwebende Zahlen als Bilder der Spieldaten (Farbe nach Quelle, KritTreffer davor, an der eigenen Figur rot
+# mit Minus, fremder Schaden ohne Zahl, EXP über dem Kopf), Ablauf (Sprung / Ausblenden); Monster-Name nur ausgewählt oder unter
+# dem Mauszeiger, roter Lebensbalken nur ausgewählt
+func _head_info(w, mob) -> void:
+	var B = load("res://game/client/bubble_text.gd")
+	w.select_target(0)
+	await _frames(3)
+	var hidden = not mob.label.visible
+	var me = w.my_id
+	var res = []
+	for d in [{"src": me, "dst": mob.id, "dmg": 123}, {"src": me, "dst": mob.id, "dmg": 4567, "crit": true, "skill": 177},
+			{"src": mob.id, "dst": me, "dmg": 55, "crit": true}, {"src": me, "dst": mob.id, "dmg": 0, "miss": true}]:
+		w._damage_bubble(d, w._node_of(int(d["dst"])))
+		res.append(w.bubbles.last.duplicate(true))
+	var n0 = w.bubbles.made
+	w._damage_bubble({"src": 999999, "dst": mob.id, "dmg": 77}, mob) # fremder Schaden
+	var foreign = w.bubbles.made - n0
+	w._on_pushed("kill", {"id": 0, "tid": 0, "exp": 6, "bind": 0})
+	var xp = w.bubbles.last.duplicate(true)
+	var files = res.map(func(r): return r.get("parts", []).map(func(p): return "%s:%d" % [p[0], p[1]]))
+	_check("V6 Zahlen: Normalangriff %s, Fertigkeit-Krit %s, an mir %s, verfehlt %s, fremd %d, EXP %s" % [str(files[0]), str(files[1]),
+		str(files[2]), str(files[3]), foreign, str(xp.get("parts", []))],
+		str(files[0]) == str(["damage_white.tga:1", "damage_white.tga:2", "damage_white.tga:3"])
+		and str(files[1]) == str(["expose_yellow.tga:-1", "exposepoint_yellow.tga:4", "exposepoint_yellow.tga:5", "exposepoint_yellow.tga:6", "exposepoint_yellow.tga:7"])
+		and str(files[2]) == str(["expose_red.tga:-1", "exposepoint_red.tga:10", "exposepoint_red.tga:5", "exposepoint_red.tga:5"])
+		and str(files[3]) == str(["miss_white.tga:-1"]) and foreign == 0
+		and str(xp.get("parts", [])) == str([["exp_skyblue.tga", -1], ["exppoint_skyblue.tga", 6]]))
+	var peak = B.state(B.KINDS[B.CRIT], 0.224)
+	var rest = B.state(B.KINDS[B.CRIT], 0.5)
+	var fade = B.state(B.KINDS[B.DAMAGE], 1.28)
+	_check("V6 Ablauf: Krit-Spitze Größe %.2f, danach %.2f, Ausblenden bei 1,28 s Alpha %.2f" % [peak[0], rest[0], fade[1]],
+		absf(peak[0] - 3.0) < 0.01 and absf(rest[0] - 0.8) < 0.01 and absf(fade[1] - 0.5) < 0.01)
+	# Mauszeiger über dem Monster: Name als Hinweis, kein Balken (Kamera hinter der Figur auf das Monster, schräg vorbei an ihr)
+	var p = w.player
+	var keep = [p.cam_yaw.rotation.y, p.cam_pitch.rotation.x, p.arm.spring_length]
+	var dd = mob.global_position - p.global_position
+	p.cam_yaw.rotation.y = atan2(dd.x, dd.z) + PI - 0.6
+	p.cam_pitch.rotation.x = -0.4
+	p.arm.spring_length = 5.0
+	await _frames(3)
+	var cam: Camera3D = w.player.camera
+	var mid_pt = mob.global_position + Vector3(0, mob.height * 0.5, 0)
+	var sp = cam.unproject_position(mid_pt)
+	w.player.hover_screen = Vector2(root.get_visible_rect().size.x - sp.x, sp.y) # gespiegeltes Bild
+	await _frames(3)
+	var hovered = w.hover_id
+	var hover_ok = hovered == mob.id and mob.label.visible and w.bubbles.bar.is_empty()
+	w.player.hover_screen = Vector2(-1, -1)
+	await _frames(2)
+	var hover_gone = not mob.label.visible
+	p.cam_yaw.rotation.y = keep[0]
+	p.cam_pitch.rotation.x = keep[1]
+	p.arm.spring_length = keep[2]
+	w.select_target(mob.id)
+	await _until(func(): return w.target_id == mob.id, 3.0)
+	await _frames(3)
+	var shown = mob.label.visible
+	var bar = w.bubbles.bar.duplicate()
+	var bar_ok = not bar.is_empty() and (bar["pos"] as Vector3).distance_to(mob.global_position) < mob.height + 1.0 \
+		and float(bar["frac"]) > 0.0 and float(bar["frac"]) <= 1.0
+	w.select_target(0)
+	await _frames(3)
+	_check("V6 Monster-Name: ohne Auswahl verborgen %s, unter dem Mauszeiger %s (Ziel %d), danach weg %s, ausgewählt %s mit Balken %s (%s), abgewählt verborgen %s" % [
+		str(hidden), str(hover_ok), hovered, str(hover_gone), str(shown), str(bar_ok), str(bar.get("frac", "-")),
+		str(not mob.label.visible)], hidden and hover_ok and hover_gone and shown and bar_ok and not mob.label.visible
+		and w.bubbles.bar.is_empty())
 
 # Der erste Schlag hat das Wildschwein gleich getötet (Krit: 426 Leben): kein sinkender Balken, das Modell kann schon weg sein
 static func _one_shot(first_hit: Dictionary) -> bool:
@@ -2848,6 +2917,22 @@ func _mage_fireball(w) -> void:
 	_check("Feuer in der Hand (%d am Haken), Feuerball fliegt nach %d ms ab (Treffer 750 ms nach Beginn), Einschlag nach %d ms" % [bound.size(),
 		fly_ms, hit_at[0] - t0], bound.size() == 1 and flew and fly_ms < 300 and hit_at[0] > t0)
 	await _shot("20_fireball")
+	# Ausblenden am Ende wie QueueFadeOutGfx (Video 7, Stich der Qual): das Hand-GFX läuft nach der Aktion weiter und wird über
+	# FadeOut ms (Ereignis der .ecm) linear durchsichtig, dann ist es weg
+	var ba = bound[0] if bound.size() == 1 else null
+	var gfx = ba.get_meta("fade_gfx", null) if ba != null else null
+	var a0 = float(gfx.Alpha) if gfx != null else 0.0
+	var fms = int(ba.get_meta("fade_ms", 0)) if ba != null else 0
+	var ba_ref = weakref(ba) # ein Lambda darf das freigegebene GFX nicht festhalten
+	var gfx_ref = weakref(gfx)
+	var faded = await _until_ok(func(): return ba_ref.get_ref() != null and ba_ref.get_ref().has_meta("fading"),
+		anim.get_animation(act).length + 1.0)
+	await create_timer(fms / 2000.0).timeout
+	var mid = float(gfx_ref.get_ref().Alpha) if gfx_ref.get_ref() != null else -1.0
+	await _until(func(): return ba_ref.get_ref() == null, 2.0)
+	_check("Hand-GFX blendet nach der Aktion aus: FadeOut %d ms, Alpha %.2f -> zur Hälfte %.2f, danach weg %s" % [fms, a0, mid,
+		str(ba_ref.get_ref() == null)], faded and fms >= 500 and a0 > 0.0 and mid > a0 * 0.2 and mid < a0 * 0.8
+		and ba_ref.get_ref() == null)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -2976,7 +3061,7 @@ func _action_files(w, act: String) -> Array:
 func _late_loads(w, files: Array) -> Array:
 	return w.attack_fx.late_loads.filter(func(l): return str(l[0]) in files)
 
-# B11: ein freier NPC-Name (6 - 30 m, kein Gebäude dazwischen) ist im Bild zu sehen; ein undurchsichtiges Brett auf halbem
+# B11: ein freier NPC-Name (6 - 22 m, kein Gebäude dazwischen; Namen bis 25 m) ist im Bild zu sehen; ein undurchsichtiges Brett auf halbem
 # Weg zur Kamera verdeckt ihn ganz -> [Text, ok]
 func _name_cover(w) -> Array:
 	var cam: Camera3D = w.player.camera
@@ -2989,7 +3074,7 @@ func _name_cover(w) -> Array:
 			continue
 		var p: Vector3 = n.label.global_position
 		var d = p.distance_to(cam.global_position)
-		if d < 6.0 or d > 30.0 or cam.is_position_behind(p):
+		if d < 6.0 or d > 22.0 or cam.is_position_behind(p):
 			continue
 		var s = cam.unproject_position(p)
 		if s.x < 100.0 or s.y < 100.0 or s.x > size.x - 100.0 or s.y > size.y - 100.0:
@@ -3000,7 +3085,7 @@ func _name_cover(w) -> Array:
 			best = n
 			best_d = d
 	if best == null:
-		return ["kein freier Name 6 - 30 m im Bild", false]
+		return ["kein freier Name 6 - 22 m im Bild", false]
 	var r = _label_rect(cam, best.label, size)
 	var on = await _capture()
 	best.label.visible = false
