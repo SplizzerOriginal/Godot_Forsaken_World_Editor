@@ -1152,6 +1152,8 @@ func _physics_process(delta: float) -> void:
 
 func _on_pushed(what: String, data: Dictionary) -> void:
 	match what:
+		"clock": # Tageszeit von Hand am Server geändert (server.gd set_time_of_day)
+			_set_clock(data)
 		"player_enter":
 			_add_remote(data)
 		"player_leave":

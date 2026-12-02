@@ -72,6 +72,8 @@ var dir = "user://server"
 var log_file = ""
 var status_file = ""
 var stop_file = ""
+var time_file = "" # Tageszeit von Hand (Leiste SERVER): Inhalt "HH:MM" = feste Spielzeit, leer = nach der Server-Uhr
+var _time_override = null # aus time_file, ersetzt die Einstellung tageszeit, solange der Server läuft
 var peers = {} # Peer -> {address, at, hello, account_id, account, since, window, requests, busy}
 var online = {} # Konto-ID -> Peer
 var world = {} # Map -> Zusammenfassung der Spawns (Anzahlen)
@@ -96,6 +98,7 @@ func _ready() -> void:
 	log_file = dir + "/server.log"
 	status_file = dir + "/status.json"
 	stop_file = dir + "/stop"
+	time_file = dir + "/tageszeit"
 	DirAccess.make_dir_recursive_absolute(dir)
 	DirAccess.remove_absolute(stop_file)
 	_rotate_logs()
@@ -647,9 +650,20 @@ func server_clock() -> Dictionary:
 		"fixed": fixed_time_of_day(), "realm": str(settings.value("realm")), "region": str(settings.value("region")),
 		"server": nm if nm != "" else SERVER_NAME}
 
-# Einstellung tageszeit "HH:MM" -> feste Spielzeit 0 .. 1, sonst -1 (nach der Server-Uhr)
+# Einstellung tageszeit "HH:MM" (bzw. von Hand gesetzt, set_time_of_day) -> feste Spielzeit 0 .. 1, sonst -1 (Server-Uhr)
 func fixed_time_of_day() -> float:
-	return parse_time_of_day(str(settings.value("tageszeit")))
+	return parse_time_of_day(str(_time_override if _time_override != null else settings.value("tageszeit")))
+
+# Tageszeit von Hand, sofort für alle in der Welt (Leiste SERVER: Datei time_file): "HH:MM" fest, "" nach der Server-Uhr
+func set_time_of_day(text: String) -> void:
+	_time_override = text
+	var f = fixed_time_of_day()
+	log_line("Tageszeit: %s" % ("fest %s" % text if f >= 0.0 else ("nach der Server-Uhr" if text == "" else "%s ungültig, nach der Server-Uhr" % text)))
+	if game_world == null:
+		return
+	var clock = server_clock()
+	for id in game_world.players:
+		net.push(id, "clock", clock)
 
 static func parse_time_of_day(text: String) -> float:
 	var t = text.strip_edges()
@@ -998,6 +1012,9 @@ func _poll() -> void:
 	if FileAccess.file_exists(stop_file) and not _stopping:
 		stop()
 		return
+	if FileAccess.file_exists(time_file):
+		set_time_of_day(FileAccess.get_file_as_string(time_file).strip_edges())
+		DirAccess.remove_absolute(time_file)
 	var now = Time.get_ticks_msec()
 	if now - _load_at >= LOAD_WINDOW * 1000.0:
 		_measure_load(now)

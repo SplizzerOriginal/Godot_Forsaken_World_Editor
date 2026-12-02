@@ -24,6 +24,7 @@ const Files = preload("../Data/angelica_files.gd")
 const LOG_FILE = "user://server/server.log"
 const STATUS_FILE = "user://server/status.json"
 const STOP_FILE = "user://server/stop"
+const TIME_FILE = "user://server/tageszeit" # Tageszeit von Hand an den laufenden Server (server.gd set_time_of_day)
 const BOT_LOG = "user://server/bot.log"
 const RUN_ALL = "res://game/tests/run_all.gd"
 const RUN_LOG = "user://test_server/alle/lauf.log"
@@ -44,7 +45,9 @@ var _status_text = ""
 var _clients = 0
 
 var _port: SpinBox
-var _time_of_day: LineEdit
+var _time_manual: CheckBox
+var _time_slider: HSlider
+var _time_label: Label
 var _start_btn: Button
 var _stop_btn: Button
 var _client_btn: Button
@@ -79,12 +82,26 @@ func _init() -> void:
 	var tod_label = Label.new()
 	tod_label.text = "Tageszeit:"
 	bar.add_child(tod_label)
-	_time_of_day = LineEdit.new()
-	_time_of_day.placeholder_text = "Server-Uhr"
-	_time_of_day.custom_minimum_size.x = 90
-	_time_of_day.tooltip_text = "Tageszeit der Welt (Server-Einstellung tageszeit): leer = nach der Server-Uhr (ein Spieltag = 4 echte Stunden wie das Original), sonst feste Spielzeit HH:MM, z.B. 22:00 für Nacht. Gilt ab dem nächsten Start bzw. Betreten der Welt."
-	_time_of_day.text_changed.connect(func(t): EditorInterface.get_editor_settings().set_project_metadata("server_panel", "tageszeit", t))
-	bar.add_child(_time_of_day)
+	# Tageszeit von Hand (Licht-Fahrplan L5): aus = nach der Server-Uhr (ein Spieltag = 4 echte Stunden wie das Original), an =
+	# feste Spielzeit vom Regler; wirkt sofort für alle in der Welt (Datei TIME_FILE) und beim nächsten Start (--tageszeit)
+	_time_manual = CheckBox.new()
+	_time_manual.text = "manuell"
+	_time_manual.tooltip_text = "Tageszeit von Hand statt nach der Server-Uhr (Mondlicht-Gebiete bleiben Nacht)"
+	_time_manual.toggled.connect(func(_on): _apply_time())
+	bar.add_child(_time_manual)
+	_time_slider = HSlider.new()
+	_time_slider.min_value = 0
+	_time_slider.max_value = 24 * 60 - 15
+	_time_slider.step = 15
+	_time_slider.value = 12 * 60
+	_time_slider.custom_minimum_size = Vector2(160, 0)
+	_time_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_time_slider.tooltip_text = "Spielzeit 0:00 - 23:45 (Sonne 3:30 - 21:00, Dämmerung 3 - 7 und 18 - 21 Uhr)"
+	_time_slider.value_changed.connect(func(_v): _apply_time())
+	bar.add_child(_time_slider)
+	_time_label = Label.new()
+	_time_label.custom_minimum_size.x = 80
+	bar.add_child(_time_label)
 	_start_btn = _button(bar, "Starten", "Server als eigenen Prozess ohne Fenster starten", start_server)
 	_stop_btn = _button(bar, "Stoppen", "Server sauber beenden", stop_server)
 	_client_btn = _button(bar, "Test-Client", "Ein Client-Fenster öffnen, das sich mit dem Server verbindet", start_client)
@@ -123,7 +140,12 @@ func _init() -> void:
 	add_child(timer)
 
 func _ready() -> void:
-	_time_of_day.text = str(EditorInterface.get_editor_settings().get_project_metadata("server_panel", "tageszeit", ""))
+	var saved = str(EditorInterface.get_editor_settings().get_project_metadata("server_panel", "tageszeit", ""))
+	var m = RegEx.create_from_string("^(\\d{1,2}):(\\d{2})$").search(saved)
+	_time_manual.set_pressed_no_signal(m != null)
+	if m != null:
+		_time_slider.set_value_no_signal(clampi(int(m.get_string(1)) * 60 + int(m.get_string(2)), 0, int(_time_slider.max_value)))
+	_show_time()
 	var editor_theme = EditorInterface.get_editor_theme()
 	if not editor_theme.has_icon(icon_name, &"EditorIcons"):
 		icon_name = &"Node"
@@ -154,6 +176,27 @@ func _button(bar: HBoxContainer, text: String, tip: String, action: Callable) ->
 # ====================================================
 # SERVER / CLIENT
 # ====================================================
+# Tageszeit der Leiste: "HH:MM" (manuell) oder "" (Server-Uhr)
+func _time_text() -> String:
+	if not _time_manual.button_pressed:
+		return ""
+	var mins = int(_time_slider.value)
+	return "%02d:%02d" % [mins / 60, mins % 60]
+
+func _show_time() -> void:
+	_time_slider.editable = _time_manual.button_pressed
+	_time_label.text = _time_text() if _time_manual.button_pressed else "Server-Uhr"
+
+# Regler / Schalter geändert: merken, laufendem Server sofort melden
+func _apply_time() -> void:
+	_show_time()
+	EditorInterface.get_editor_settings().set_project_metadata("server_panel", "tageszeit", _time_text())
+	if is_running():
+		DirAccess.make_dir_recursive_absolute(TIME_FILE.get_base_dir())
+		var f = FileAccess.open(TIME_FILE, FileAccess.WRITE)
+		if f != null:
+			f.store_string(_time_text())
+
 func is_running() -> bool:
 	return _alive(_pid)
 
@@ -171,6 +214,7 @@ func start_server() -> int:
 		return _pid
 	DirAccess.make_dir_recursive_absolute(LOG_FILE.get_base_dir())
 	DirAccess.remove_absolute(STOP_FILE)
+	DirAccess.remove_absolute(TIME_FILE) # Tageszeit kommt beim Start über --tageszeit
 	if not _game_ready():
 		return -1
 	var f = FileAccess.open(LOG_FILE, FileAccess.WRITE) # Log leeren, die Leiste zeigt nur den neuen Lauf
@@ -180,8 +224,8 @@ func start_server() -> int:
 	_players.clear()
 	_adopted = false
 	var args = ["--server", "--port=%d" % int(_port.value)]
-	if _time_of_day.text.strip_edges() != "":
-		args.append("--tageszeit=" + _time_of_day.text.strip_edges())
+	if _time_text() != "":
+		args.append("--tageszeit=" + _time_text())
 	_pid = _run_game(["--headless"], args)
 	_stop_at = 0
 	if _pid <= 0:
