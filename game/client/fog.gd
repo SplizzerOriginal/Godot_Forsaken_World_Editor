@@ -29,6 +29,7 @@ var fog_times = 0.8 # Sichtfaktor der Sichtstufe
 var fog_cap = 0.0 # m: Nebelende höchstens hier (Kachel-Radius der Sichtstufe, world_screen.gd apply_sight); 0 = ohne
 var area_key = "" # Bereich, dessen Werte das Ziel sind
 var area_id = -1 # ID dieses Bereichs (Mondlicht-Gebiete, world_screen.gd)
+var area = {} # dieser Bereich (Himmel-Bilder für sky.gd)
 var _cur = {} # Spur -> Wert ([Start, Ende, Farbe] bzw. Farbe)
 var _from = {}
 var _to = {}
@@ -46,6 +47,7 @@ func setup(p_areas: Array, synth_night: bool = false) -> void:
 	areas = p_areas
 	area_key = ""
 	area_id = -1
+	area = {}
 	_cur = {}
 	for a in areas:
 		a["synthetic"] = synth_night and _no_night(a)
@@ -120,6 +122,7 @@ func update(env: Environment, delta: float, pos: Vector3, dn: float, underwater:
 		_dur = maxf(0.0, float(a["trans_ms"]) / 1000.0)
 	area_key = k
 	area_id = int(a["id"])
+	area = a
 	synthetic = bool(a.get("synthetic", false))
 	if _t < 1.0:
 		_t = 1.0 if _dur <= 0.0 else minf(1.0, _t + delta / _dur)
@@ -137,6 +140,12 @@ func light() -> Dictionary:
 	if _cur.is_empty() or not _cur.has("ambient"):
 		return {}
 	return {"ambient": (_cur["ambient"] as Color).lerp(_cur["ambient_n"], _dn), "sun": (_cur["sun"] as Color).lerp(_cur["sun_n"], _dn)}
+
+# Sonnenfarbe der Gegend am Tag bzw. in der Nacht (für Sonne und Mond am Himmel, sky.gd), ohne Tag-Nacht-Mischung
+func sun_colors() -> Array:
+	if _cur.is_empty() or not _cur.has("sun"):
+		return [Color(1.0, 0.95, 0.85), Color(0.6, 0.7, 0.85)]
+	return [_cur["sun"], _cur["sun_n"]]
 
 func _targets(a: Dictionary) -> Dictionary:
 	var out = {}

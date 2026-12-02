@@ -17,6 +17,9 @@ extends RefCounted
 #   Schatten würden über die halbe Map reichen). Der Mond nimmt dieselbe Bahn etwas tiefer (MOON_HEIGHT).
 # - Nächte ohne eigene Nachtwerte (Daten der Gegend: Nacht = Tag, z.B. s9, s10) bekommen eine nachgebildete Nacht (fog.gd),
 #   Gelände und Gebäude werden nachts dunkler (brightness).
+# - Am Himmel (Himmel-Fahrplan H2, sky.gd): Sonne und Mond auf denselben Bahnen wie das Licht, aber bis zum Horizont
+#   (sky_bodies, ohne MIN_PITCH). Mondphase (moon_phase) nach dem echten Mondkalender (mittlerer synodischer Monat ab dem
+#   Neumond 6.1.2000 18:14 UTC) zur Server-Uhr, oder fest von Hand (Server-Einstellung mondphase, fixed_moon).
 # ====================================================
 
 const DAY_SECONDS = 4.0 * 3600.0 # ein Spieltag in echten Sekunden
@@ -38,11 +41,14 @@ const MIN_PITCH = deg_to_rad(14.0) # tiefster Stand des Lichts
 const MOON_HEIGHT = 0.85 # Mondbahn so hoch wie die Sonnenbahn mal diesem Faktor
 const NIGHT_DIM = 0.8 # Gelände und Gebäude nachts (Daten mit eigener Nacht)
 const NIGHT_DIM_SYNTH = 0.5 # dasselbe in nachgebildeten Nächten (die Lightmap ist dort auch nachts die des Tages)
+const SYNODIC_DAYS = 29.530588853 # Tage von Neumond zu Neumond (Mittel)
+const NEW_MOON_UNIX = 947182440.0 # Neumond 6.1.2000 18:14 UTC
 
 var offset = 0.0 # s: Server-Uhr - eigene Uhr
 var zone = 0 # s: Zeitzone des Servers (Ortszeit = UTC + zone)
 var has_time = false
 var fixed_time = -1.0 # feste Tageszeit 0 .. 1 (Test), < 0 = nach der Uhr
+var fixed_moon = -1.0 # feste Mondphase 0 .. 1 (Server-Einstellung mondphase), < 0 = Mondkalender
 var moon = 0.0 # 0 .. 1: Anteil Mondlicht-Gebiet (gleitet über MOON_FADE)
 
 
@@ -112,21 +118,47 @@ func brightness(dn: float = 0.0, synth: bool = false) -> float:
 # Laufrichtung des Lichts von Sonne bzw. Mond zur Tageszeit; baked = gebackene Richtung der Map (Standard-Box-Bereich).
 # Mondlicht-Gebiet: der Mond zieht über den ganzen Tag
 func sun_direction(baked: Vector3) -> Vector3:
+	var a = _arc(baked)
+	var p = _path()
+	var pitch = maxf(float(a[0]) * float(p[1]) * sin(PI * float(p[0])), MIN_PITCH)
+	return -_toward(pitch, float(a[1]) + (float(p[0]) - 0.5) * SUN_ARC) # wie CECSunMoon::UpdateWithTime
+
+# Höhe und Himmelsrichtung der gebackenen Sonne [pitch0, deg0] (deg wie CECSunMoon::SetLightDir m_vDeg)
+static func _arc(baked: Vector3) -> Array:
 	var b = baked.normalized() if baked.length() > 0.0001 else Vector3(0.35, -0.8, 0.45).normalized()
-	var pitch0 = asin(clampf(-b.y, -1.0, 1.0)) # Höhe der gebackenen Sonne
-	var deg0 = atan2(-b.z, -b.x) # Himmelsrichtung wie CECSunMoon::SetLightDir (m_vDeg)
+	return [asin(clampf(-b.y, -1.0, 1.0)), atan2(-b.z, -b.x)]
+
+# Stelle auf der Bahn des Lichts jetzt: [Anteil 0 .. 1, Höhe der Bahn, Mond?]
+func _path() -> Array:
 	var t = time_of_day()
-	var frac: float
-	var height = 1.0
 	if moon > 0.5:
-		frac = t
-		height = MOON_HEIGHT
-	elif t >= DAWN and t < SUN_SET:
-		frac = (t - DAWN) / (SUN_SET - DAWN)
-	else:
-		frac = fposmod(t - SUN_SET, 1.0) / (1.0 - SUN_SET + DAWN)
-		height = MOON_HEIGHT
-	var pitch = maxf(pitch0 * height * sin(PI * frac), MIN_PITCH)
-	var deg = deg0 + (frac - 0.5) * SUN_ARC
+		return [t, MOON_HEIGHT, true]
+	if t >= DAWN and t < SUN_SET:
+		return [(t - DAWN) / (SUN_SET - DAWN), 1.0, false]
+	return [fposmod(t - SUN_SET, 1.0) / (1.0 - SUN_SET + DAWN), MOON_HEIGHT, true]
+
+# Richtung zum Himmelskörper bei Höhe pitch und Himmelsrichtung deg
+static func _toward(pitch: float, deg: float) -> Vector3:
 	var c = cos(pitch)
-	return Vector3(-c * cos(deg), -sin(pitch), -c * sin(deg)) # wie CECSunMoon::UpdateWithTime
+	return Vector3(c * cos(deg), sin(pitch), c * sin(deg))
+
+# Sonne und Mond am Himmel (sky.gd): {sun, sun_up, moon, moon_up, evening} - Richtungen zum Körper, Bahn wie das Licht bis
+# zum Horizont; evening: Dämmerung am Abend (Abendglühen gedämpft)
+func sky_bodies(baked: Vector3) -> Dictionary:
+	var a = _arc(baked)
+	var p = _path()
+	var dir = _toward(float(a[0]) * float(p[1]) * sin(PI * float(p[0])), float(a[1]) + (float(p[0]) - 0.5) * SUN_ARC)
+	var night: bool = p[2]
+	return {"sun": dir if not night else Vector3.DOWN, "sun_up": not night, "moon": dir if night else Vector3.DOWN,
+		"moon_up": night, "evening": time_of_day() >= 0.5}
+
+# Mondphase 0 .. 1 (0 Neumond, 0,5 Vollmond): fest von Hand oder nach dem Mondkalender zur Server-Uhr
+func moon_phase() -> float:
+	if fixed_moon >= 0.0:
+		return fposmod(fixed_moon, 1.0)
+	var unix = server_unix() if has_time else Time.get_unix_time_from_system()
+	return fposmod((unix - NEW_MOON_UNIX) / (SYNODIC_DAYS * 86400.0), 1.0)
+
+# Beleuchteter Anteil der Mondscheibe zur Phase
+static func moon_lit(phase: float) -> float:
+	return (1.0 - cos(TAU * phase)) * 0.5

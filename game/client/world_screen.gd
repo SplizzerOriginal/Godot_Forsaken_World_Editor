@@ -104,6 +104,7 @@ const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Sh
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
 const DayNight = preload("day_night.gd")
+const SkyScript = preload("sky.gd")
 const MirrorView = preload("mirror_view.gd")
 const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
@@ -219,6 +220,7 @@ var map_name = ""
 var map_root: Node3D
 var player: LocalPlayer
 var fog = null # fog.gd: Nebel nach dem Bereich am Ort der Figur (P5-B), null ohne Nebel-Bereiche
+var sky = null # sky.gd: Himmel mit Sonne, Mond und Sternen (Himmel-Fahrplan H1 - H4), null ohne Nebel-Bereiche
 var day_night = DayNight.new() # Tag und Nacht nach der Server-Zeit, Mondlicht-Gebiete (Licht-Fahrplan L2)
 var dn = 0.0 # Tag-Nacht-Faktor (0 Tag .. 1 Nacht), jedes Bild aus day_night
 var server_info = {} # Realm / Region / Server aus world_ready (Tooltip der Minikarte, L3)
@@ -452,6 +454,7 @@ func _set_clock(data: Dictionary) -> void:
 	if data.has("time"):
 		day_night.set_server_time(float(data["time"]), int(data.get("tz", 0)))
 	day_night.fixed_time = float(data.get("fixed", -1.0)) # Server-Einstellung tageszeit (feste Spielzeit)
+	day_night.fixed_moon = float(data.get("moon", -1.0)) # Server-Einstellung mondphase (H3)
 	server_info = {"realm": str(data.get("realm", "")), "region": str(data.get("region", "")), "server": str(data.get("server", ""))}
 	if hud != null and hud.has_method("set_server_info"):
 		hud.set_server_info(server_info, day_night)
@@ -471,6 +474,11 @@ func _update_day_night(delta: float) -> void:
 		l = _meta_light(dn)
 	_update_sun(l)
 	_apply_light(day_night.moon_light(l))
+	if sky != null and fog != null:
+		var sc: Array = fog.sun_colors()
+		var f: Array = fog.current()
+		sky.update(delta, fog.area, dn, day_night.sky_bodies(_sun_base), sc[0], sc[1], day_night.moon_phase(),
+			f[2] if f.size() >= 3 else Color(0.5, 0.5, 0.5))
 	var night = dn > 0.5
 	var holder = tiles if tiles != null else map_root.get_node_or_null("Objects")
 	if holder != null and "Night" in holder and bool(holder.Night) != night:
@@ -909,6 +917,7 @@ func _ensure_light() -> void:
 func _setup_fog() -> void:
 	fog = null
 	var imp = load(IMPORTER).new(str(login.settings.value("data_root")))
+	sky = null
 	var trn2: String = imp.find_game_file("maps/%s/%s.trn2" % [map_name, map_name])
 	if trn2 == "":
 		return
@@ -917,7 +926,14 @@ func _setup_fog() -> void:
 		warnings.append("Map %s ohne Nebel-Bereiche" % map_name)
 		return
 	fog = Fog.new()
-	fog.setup(areas, not DayNight.MOON.has(map_name)) # nachgebildete Nacht, wo die Daten keine haben (L5)
+	var synth = not DayNight.MOON.has(map_name) # nachgebildete Nacht, wo die Daten keine haben (L5)
+	var env = _environment()
+	if env != null: # Himmel (H1): vor dem Nebel, sein Ersatz der Map (Sumpf in s4) ändert die Nebelfarben
+		sky = SkyScript.new()
+		sky.setup(env, areas, map_name, imp, synth)
+	fog.setup(areas, synth)
+	if sky != null and info.has("pos"): # Bilder des Startbereichs gleich laden (hinter dem Ladebildschirm)
+		sky.preload_area(fog.area_at(Vector3(float(info["pos"][0]), float(info["pos"][1]), float(info["pos"][2]))))
 
 # Sichtweite anwenden (Einstellung sight, Regler im Einstellungsfenster wirkt sofort): Kamera-Weite, Nebel-Faktor, Weite
 # der Gebäude (visibility_range der Netze) und der Effekte / Modelle (angelica_world_objects.gd Load_Radius)
