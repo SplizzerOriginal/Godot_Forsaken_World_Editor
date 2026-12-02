@@ -81,10 +81,12 @@ func build(root: Node3D, sk: Skeleton3D, hook_bones: Dictionary, cogfx: Array, g
 		var parent = _parent(info, root, sk, hook_bones)
 		if parent is BoneAttachment3D:
 			# Knochen-Maßstab der .ecm (B9): der Hook folgt dem vergrößerten Knochen, die GFX behält ihre Größe (im Spiel nur
-			# der Maßstab des Modells, SetGfxScale)
+			# der Maßstab des Modells, SetGfxScale). Der Versatz HookOffset gilt im Raum des Hooks und wird mit ihm skaliert
+			# (matTran * Hook.GetAbsoluteTM) - nur Drehung / Größe entskalieren (Video-Fahrplan V3: die Augen des Wildschweins,
+			# Knochen 0,3, lagen sonst 1 m vor dem Kopf am Boden)
 			var k = bone_scale_at(root, sk, sk.find_bone((parent as BoneAttachment3D).bone_name))
 			if not is_equal_approx(k, 1.0):
-				node.transform = Transform3D(Basis.from_scale(Vector3.ONE / k), Vector3.ZERO) * node.transform
+				node.transform = Transform3D(Basis.from_scale(Vector3.ONE / k) * node.transform.basis, node.transform.origin)
 		parent.add_child(node, true)
 		_set_owner(node, root)
 		count += 1
