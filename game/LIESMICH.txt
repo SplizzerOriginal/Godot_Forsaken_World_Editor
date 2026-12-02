@@ -265,7 +265,9 @@ In der Welt
   Einsetzen (Fertigkeiten-Fahrplan F2, Plugin Docs/Fertigkeiten-Fahrplan.txt): Tasten 1 - 0 (Leiste unten)
   oder ein Klick auf einen Platz der Leisten setzen die Fertigkeit auf das gewählte Monster ein. Ist es
   zu weit weg, läuft die Figur heran. Die Figur zaubert mit der Aktion der Fertigkeit (samt Feuer in der
-  Hand, Klängen ... aus der .ecm), der Balken zeigt den Namen und den Fortschritt; Bewegen bricht ab.
+  Hand, Klängen ... aus der .ecm; die Effekte an der Stelle und mit der Drehung der .ecm, z.B. die Bögen von
+  Ermorden in Brusthöhe um Figur und Ziel, in der Größe der .gfx), der Balken zeigt den Namen und den
+  Fortschritt; Bewegen bricht ab.
   Dann trifft sie (Flug- und Treffer-GFX wie beim Normalangriff), Mana sinkt, und auf dem Symbol läuft
   die Abklingzeit-Uhr ab; ohne genug Mana ist das Symbol dunkler. Fehlt etwas, steht es im Chat (kein
   Ziel, nicht genug Mana, noch nicht bereit, zu weit). Danach setzt der Normalangriff ein (wie im

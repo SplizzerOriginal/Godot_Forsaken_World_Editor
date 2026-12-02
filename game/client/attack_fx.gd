@@ -11,7 +11,7 @@ extends Node3D
 #   Ziels, gerade oder als Parabel mit FlySpeed m/s (Schwerkraft 9,8 m/s², CGfxLinearMove /
 #   CGfxParabolicMove; die Parabel zielt auf den Ort beim Abschuss), höchstens FlyTime ms;
 #   beim Einschlag - ohne Flug-GFX bzw. mit "am Ziel" (OnTarget, z.B. Schwert, Dolch) sofort - das
-#   Treffer-GFX am Ziel (Mitte oder Füße, Scale = Zielhöhe / TarScl * Scale, begrenzt; Richtung vom
+#   Treffer-GFX am Ziel (Mitte oder Füße, Scale = Zielhöhe / TarScl * Scale, begrenzt, mal Grundgröße der .gfx; Richtung vom
 #   Angreifer zum Ziel). Erst dann kommt die Wirkung (A3DSkillGfxEvent::FlushTargetsInfo): impact,
 #   d.h. Schadenszahl, Treffer-Aktion, Leben - nur mit dem ersten Angriffspunkt einer Aktion (der
 #   Assassine schlägt zweimal, die Zahl kommt mit dem ersten; SGCAttackPointMark leert danach
@@ -45,6 +45,7 @@ const ON_TARGET = [7, 13] # Treffer am Ziel, kein Flug
 const MAX_EVENT_LIFE = 10.0 # s: GFX eines Aktions-Ereignisses höchstens
 const SHOT_WAIT = 1.0 # s: so lange wartet ein eingeschlagener Abschuss (launch) auf seine Treffer-Meldung
 const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd") # ungebundene Partikel bleiben in der Welt (B10)
+const CoGfx = preload("res://addons/PWE-Manager/ECM/ecm_cogfx.gd") # Lage am Haken (tran_matrix), Knochen-Maßstab
 
 var importer = null # ecm_importer.gd (runtime)
 var _att_script: Script = null
@@ -201,8 +202,10 @@ func _finish_shot(shot: Dictionary) -> void:
 	_impact(int(shot["key"]), shot["impact"])
 
 # GFX- und Klang-Ereignisse einer Aktion (Ereignis 100 / 101 der .ecm, Meta action_events der Figur), z.B.
-# der Feuerball in der Hand beim Zaubern: GFX am Haken (BindParent: folgt ihm), TimeSpan ms (-1 = bis die
-# Aktion endet), GfxScale; Klang (sfx\) am Ort der Figur, hörbar bis MaxDist m
+# der Feuerball in der Hand beim Zaubern: GFX am Haken bzw. ohne Haken am Modell, dazu Versatz und Drehung der .ecm
+# (HookOffset, HookYaw / HookPitch / HookRot - z.B. die Bögen von Ermorden in Brusthöhe vor der Figur, Video-Fahrplan V1);
+# BindParent: folgt Haken / Modell, sonst bleibt es an der Stelle des Starts; TimeSpan ms (-1 = bis die Aktion endet),
+# Größe GfxScale mal Grundgröße der .gfx; Klang (sfx\) am Ort der Figur, hörbar bis MaxDist m
 # total s > length: die Aktion läuft so lange als Schleife (Stadtportal 回城循环: bis zum Ende des Zauberns); GFX ohne
 # TimeSpan bleiben dann bis zum Ende, Klänge ohne Once kommen in jeder Runde wieder; stop_events beendet alles vorher
 func play_events(fig: Node3D, model: Node, action: String, length: float, total: float = 0.0) -> void:
@@ -268,28 +271,45 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 	if scene == null:
 		return
 	var node: Node3D = scene.instantiate()
-	node.scale = Vector3.ONE * maxf(0.01, float(e.get("GfxScale", "1")))
 	var span = int(e.get("TimeSpan", "-1"))
 	var life = minf(maxf(MAX_EVENT_LIFE, left), span / 1000.0 if span > 0 else left)
+	var local = event_transform(e, node.scale.x)
+	var bind = str(e.get("BindParent", "1")).strip_edges() != "0"
 	var hook = str(e.get("hook", ""))
 	var sk = model.get_node_or_null("Skeleton3D") as Skeleton3D
 	var bone = _bone(sk, hook) if sk != null and hook != "" else -1
-	if bone >= 0 and str(e.get("BindParent", "1")) == "1":
-		var ba = BoneAttachment3D.new()
-		ba.bone_name = sk.get_bone_name(bone)
-		sk.add_child(ba)
-		ba.add_child(node)
-		node.position = _vec(str(e.get("HookOffset", "")))
-		WorldTrail.enable(node) # bewegt sich mit der Figur: ungebundene Partikel bleiben zurück
-		get_tree().create_timer(life).timeout.connect(ba.queue_free)
-		_track(fig, ba)
-		return
-	add_child(node)
+	if bone >= 0:
+		# am Haken: Versatz mit dem Haken (samt Knochen-Maßstab der .ecm), die GFX behält ihre Größe (wie die CoGfx)
+		var k = CoGfx.bone_scale_at(model, sk, bone) if model is Node3D else 1.0
+		if not is_equal_approx(k, 1.0):
+			local = Transform3D(Basis.from_scale(Vector3.ONE / k) * local.basis, local.origin)
+		if bind:
+			var ba = BoneAttachment3D.new()
+			ba.bone_name = sk.get_bone_name(bone)
+			sk.add_child(ba)
+			ba.add_child(node)
+			node.transform = local
+			WorldTrail.enable(node) # bewegt sich mit der Figur: ungebundene Partikel bleiben zurück
+			get_tree().create_timer(life).timeout.connect(ba.queue_free)
+			_track(fig, ba)
+			return
+		add_child(node) # BindParent 0: einmal an den Haken gesetzt, dann bleibt es in der Welt
+		node.global_transform = sk.global_transform * sk.get_bone_global_pose(bone) * local
+	elif bind and model is Node3D:
+		(model as Node3D).add_child(node) # ohne Haken am Modell (CECModel GetAbsTM), folgt ihm
+		node.transform = local
+		WorldTrail.enable(node)
+	else:
+		add_child(node)
+		node.global_transform = ((model as Node3D).global_transform if model is Node3D else (fig as Node3D).global_transform) * local
 	_track(fig, node)
-	node.global_position = sk.global_transform * sk.get_bone_global_pose(bone).origin if bone >= 0 else fig.global_position
-	if model is Node3D:
-		node.global_basis = (model as Node3D).global_basis.orthonormalized() * Basis.from_scale(node.scale)
 	get_tree().create_timer(life).timeout.connect(node.queue_free)
+
+# Lage eines Aktions-GFX zu seinem Haken bzw. zum Modell wie GFX_BINDING::CalcGfxParentTM (A3DCombinedAction.cpp):
+# matTran = Drehung HookPitch / HookYaw / HookRot (EulerAngleToQuad) mit Versatz HookOffset, Größe GfxScale mal die
+# Grundgröße der .gfx (def_scale = DedaultScale, A3DGFXEx::CalcActualScale)
+static func event_transform(e: Dictionary, def_scale: float = 1.0) -> Transform3D:
+	return CoGfx.tran_matrix(e, maxf(0.01, def_scale) * maxf(0.01, float(e.get("GfxScale", "1"))))
 
 # Dauer-GFX eines Statuseffekts (CECModel::PlayGfx am Haken, ohne Haken CECPlayer::_PlayBindGfx an der Figur):
 # bleibt, bis der Aufrufer den zurückgegebenen Node freigibt (das GFX wiederholt sich selbst). Fehlt dem Modell
@@ -307,6 +327,9 @@ func attach(fig: Node3D, model: Node, gfx_path: String, hook: String) -> Node3D:
 		ba.bone_name = sk.get_bone_name(bone)
 		sk.add_child(ba)
 		ba.add_child(node)
+		var k = CoGfx.bone_scale_at(model, sk, bone) if model is Node3D else 1.0
+		if not is_equal_approx(k, 1.0):
+			node.scale = node.scale / k # Knochen-Maßstab der .ecm: die GFX behält ihre Größe (wie die CoGfx)
 		WorldTrail.enable(node) # z.B. Staubspur beim Überfall (加速.gfx): ungebundene Partikel bleiben in der Welt zurück
 		return ba
 	var parent: Node3D = model if is_instance_valid(model) and model is Node3D else fig
@@ -323,10 +346,6 @@ static func _bone(sk: Skeleton3D, hook: String) -> int:
 		if sk.get_bone_name(i).to_lower() == want:
 			return i
 	return -1
-
-static func _vec(s: String) -> Vector3:
-	var p = s.split(",")
-	return Vector3(float(p[0]), float(p[1]), float(p[2])) if p.size() == 3 else Vector3.ZERO
 
 func pending(target: Node) -> int:
 	return int(_pending.get(target.get_instance_id(), 0)) if is_instance_valid(target) else 0
@@ -365,7 +384,7 @@ func _fire(attacker, model, att_path: String, target, key: int, impact: Callable
 	var node: Node3D = scene.instantiate()
 	add_child(node)
 	node.global_position = from
-	node.scale = Vector3.ONE * float(fly.get("scale", 1.0))
+	node.scale = node.scale * float(fly.get("scale", 1.0)) # mal die Grundgröße der .gfx (DedaultScale, CalcActualScale)
 	var f = {"node": node, "att": att, "attacker": attacker, "target": target, "key": key, "impact": impact, "shot": shot, "from": from, "t": 0.0,
 		"mode": mode, "speed": maxf(0.1, float(att.get("fly_speed", 20.0))), "max": maxf(0.1, int(att.get("fly_time", 0)) / 1000.0)}
 	if mode == MOVE_PARABOLIC:
@@ -428,10 +447,11 @@ func _hit(att: Dictionary, attacker, target, key: int, impact: Callable, shot: D
 				dir = d.normalized()
 		_orient(node, dir)
 		var s = float(hit.get("scale", 1.0))
+		var def_scale = node.scale.x # Grundgröße der .gfx (DedaultScale): A3DGFXEx::CalcActualScale = DefScale * Scale
 		if hit.get("rel_scale", false):
 			s = clampf(_height(target) / maxf(0.01, float(hit.get("target_scale", 1.8))) * s, float(hit.get("min_scale", 0.01)),
 				float(hit.get("max_scale", 99999.0)))
-		node.scale = Vector3.ONE * s
+		node.scale = Vector3.ONE * s * def_scale
 		var life = MAX_LIFE
 		if node.has_method("player_length_ms"):
 			life = clampf(node.player_length_ms() / 1000.0, 0.2, MAX_LIFE)
