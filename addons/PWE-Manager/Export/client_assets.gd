@@ -317,6 +317,9 @@ func _write_lists(importer, data: Dictionary, figs: Dictionary) -> Dictionary:
 	for f in DirAccess.get_files_at(CLIENT_SCRIPTS):
 		if f.get_extension() == "gd":
 			for m in re.search_all(FileAccess.get_file_as_string(CLIENT_SCRIPTS.path_join(f))):
+				if m.get_string(1).contains("%"): # Muster wie "...%s.gfx" fänden keine Datei: im Skript ausschreiben
+					push_warning("Export: GFX-Muster in %s nicht umwandelbar: %s" % [f, m.get_string(1)])
+					continue
 				gfx[m.get_string(1)] = true
 	var glines: Array = []
 	var seen = {}

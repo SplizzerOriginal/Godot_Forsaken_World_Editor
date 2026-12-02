@@ -203,7 +203,9 @@ const PLAYER_TARGET_COLOR = Color(1.0, 0.95, 0.7) # Name einer Figur als Ziel
 # sich drehen / pulsieren); Monster und NPCs n = id_circle + 1 der Vorlage (0 - 5) im Maßstab scale_circle (unter 0,1: 1),
 # Figuren n = 0 (das Original färbt ihn mit SetOuterColor: eigene / freundliche 0xfffffae1, feindliche 0xffffc000 -
 # fehlt noch, die Farbe ist fast weiß)
-const RING_GFX = "程序联入/目标被选中%s.gfx"
+# Feste Pfade, keine Muster: der Export (client_assets.gd) sammelt die GFX des Clients als "....gfx" aus den Skripten
+const RING_GFX = ["程序联入/目标被选中.gfx", "程序联入/目标被选中1.gfx", "程序联入/目标被选中2.gfx",
+	"程序联入/目标被选中3.gfx", "程序联入/目标被选中4.gfx", "程序联入/目标被选中5.gfx"]
 const RING_COUNT = 6
 const RING_UP = 0.08 # m über dem Boden: die Decals liegen in einer Ebene (MatchSurface, gfx_universal_decal.gd), gekippt zur
 # Bodennormale unter dem Ziel (das Original legt sie auf die Dreiecke des Bodens)
@@ -440,10 +442,7 @@ func start(p_login, p_info: Dictionary) -> void:
 func _preload_fx() -> void:
 	if attack_fx == null or attack_fx.importer == null:
 		return
-	var rings = []
-	for i in RING_COUNT:
-		rings.append(RING_GFX % ("" if i == 0 else str(i)))
-	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX] + rings + SOUL_GFX)
+	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX] + RING_GFX + SOUL_GFX)
 	attack_fx.prewarm_sounds([LEVELUP_SFX])
 
 # Musik und Umgebungsklänge der Gebiete dieser Map vorab (B28, B12): der Wechsel beim Betreten eines Gebiets lädt sonst mitten
@@ -1756,7 +1755,7 @@ func _update_ring() -> void:
 		if _ring != null:
 			_ring.queue_free()
 			_ring = null
-		var scene = attack_fx._scene(RING_GFX % ("" if idx == 0 else str(idx)))
+		var scene = attack_fx._scene(RING_GFX[idx])
 		if scene == null:
 			return
 		_ring = scene.instantiate()
