@@ -25,6 +25,10 @@ const LOG_FILE = "user://server/server.log"
 const STATUS_FILE = "user://server/status.json"
 const STOP_FILE = "user://server/stop"
 const TIME_FILE = "user://server/tageszeit" # Tageszeit von Hand an den laufenden Server (server.gd set_time_of_day)
+const MOON_FILE = "user://server/mondphase" # Mondphase von Hand (server.gd set_moon_phase)
+const SYNODIC_DAYS = 29.530588853
+const MOON_NAMES = ["Neumond", "zunehmende Sichel", "zunehmender Halbmond", "zunehmender Mond", "Vollmond", "abnehmender Mond",
+	"abnehmender Halbmond", "abnehmende Sichel"]
 const BOT_LOG = "user://server/bot.log"
 const RUN_ALL = "res://game/tests/run_all.gd"
 const RUN_LOG = "user://test_server/alle/lauf.log"
@@ -48,6 +52,9 @@ var _port: SpinBox
 var _time_manual: CheckBox
 var _time_slider: HSlider
 var _time_label: Label
+var _moon_manual: CheckBox
+var _moon_slider: HSlider
+var _moon_label: Label
 var _start_btn: Button
 var _stop_btn: Button
 var _client_btn: Button
@@ -102,6 +109,29 @@ func _init() -> void:
 	_time_label = Label.new()
 	_time_label.custom_minimum_size.x = 80
 	bar.add_child(_time_label)
+	var moon_label = Label.new()
+	moon_label.text = "Mond:"
+	bar.add_child(moon_label)
+	# Mondphase von Hand (Himmel-Fahrplan H3): aus = nach dem echten Mondkalender, an = fester Tag des Mondzyklus; wirkt
+	# sofort (Datei MOON_FILE) und beim nächsten Start (--mondphase)
+	_moon_manual = CheckBox.new()
+	_moon_manual.text = "manuell"
+	_moon_manual.tooltip_text = "Mondphase am Himmel von Hand statt nach dem echten Mondkalender"
+	_moon_manual.toggled.connect(func(_on): _apply_moon())
+	bar.add_child(_moon_manual)
+	_moon_slider = HSlider.new()
+	_moon_slider.min_value = 0
+	_moon_slider.max_value = 29
+	_moon_slider.step = 1
+	_moon_slider.value = 15
+	_moon_slider.custom_minimum_size = Vector2(120, 0)
+	_moon_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_moon_slider.tooltip_text = "Tag des Mondzyklus: 0 Neumond, 7 zunehmender Halbmond, 15 Vollmond, 22 abnehmender Halbmond"
+	_moon_slider.value_changed.connect(func(_v): _apply_moon())
+	bar.add_child(_moon_slider)
+	_moon_label = Label.new()
+	_moon_label.custom_minimum_size.x = 150
+	bar.add_child(_moon_label)
 	_start_btn = _button(bar, "Starten", "Server als eigenen Prozess ohne Fenster starten", start_server)
 	_stop_btn = _button(bar, "Stoppen", "Server sauber beenden", stop_server)
 	_client_btn = _button(bar, "Test-Client", "Ein Client-Fenster öffnen, das sich mit dem Server verbindet", start_client)
@@ -146,6 +176,11 @@ func _ready() -> void:
 	if m != null:
 		_time_slider.set_value_no_signal(clampi(int(m.get_string(1)) * 60 + int(m.get_string(2)), 0, int(_time_slider.max_value)))
 	_show_time()
+	var moon_saved = str(EditorInterface.get_editor_settings().get_project_metadata("server_panel", "mondphase", ""))
+	_moon_manual.set_pressed_no_signal(moon_saved.is_valid_int())
+	if moon_saved.is_valid_int():
+		_moon_slider.set_value_no_signal(clampi(int(moon_saved), 0, 29))
+	_show_moon()
 	var editor_theme = EditorInterface.get_editor_theme()
 	if not editor_theme.has_icon(icon_name, &"EditorIcons"):
 		icon_name = &"Node"
@@ -197,6 +232,26 @@ func _apply_time() -> void:
 		if f != null:
 			f.store_string(_time_text())
 
+# Mondphase der Leiste: Tag des Zyklus "0" - "29" (manuell) oder "" (Mondkalender)
+func _moon_text() -> String:
+	return str(int(_moon_slider.value)) if _moon_manual.button_pressed else ""
+
+static func moon_name(day: float) -> String:
+	return MOON_NAMES[int(round(fposmod(day / SYNODIC_DAYS, 1.0) * 8.0)) % 8]
+
+func _show_moon() -> void:
+	_moon_slider.editable = _moon_manual.button_pressed
+	_moon_label.text = "%s (Tag %d)" % [moon_name(_moon_slider.value), int(_moon_slider.value)] if _moon_manual.button_pressed else "Mondkalender"
+
+func _apply_moon() -> void:
+	_show_moon()
+	EditorInterface.get_editor_settings().set_project_metadata("server_panel", "mondphase", _moon_text())
+	if is_running():
+		DirAccess.make_dir_recursive_absolute(MOON_FILE.get_base_dir())
+		var f = FileAccess.open(MOON_FILE, FileAccess.WRITE)
+		if f != null:
+			f.store_string(_moon_text())
+
 func is_running() -> bool:
 	return _alive(_pid)
 
@@ -215,6 +270,7 @@ func start_server() -> int:
 	DirAccess.make_dir_recursive_absolute(LOG_FILE.get_base_dir())
 	DirAccess.remove_absolute(STOP_FILE)
 	DirAccess.remove_absolute(TIME_FILE) # Tageszeit kommt beim Start über --tageszeit
+	DirAccess.remove_absolute(MOON_FILE) # Mondphase über --mondphase
 	if not _game_ready():
 		return -1
 	var f = FileAccess.open(LOG_FILE, FileAccess.WRITE) # Log leeren, die Leiste zeigt nur den neuen Lauf
@@ -226,6 +282,8 @@ func start_server() -> int:
 	var args = ["--server", "--port=%d" % int(_port.value)]
 	if _time_text() != "":
 		args.append("--tageszeit=" + _time_text())
+	if _moon_text() != "":
+		args.append("--mondphase=" + _moon_text())
 	_pid = _run_game(["--headless"], args)
 	_stop_at = 0
 	if _pid <= 0:

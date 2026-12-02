@@ -75,6 +75,9 @@ var stop_file = ""
 var time_file = "" # Tageszeit von Hand (Leiste SERVER): Inhalt "HH:MM" = feste Spielzeit, leer = nach der Server-Uhr
 var _time_override = null # aus time_file, ersetzt die Einstellung tageszeit, solange der Server läuft
 var peers = {} # Peer -> {address, at, hello, account_id, account, since, window, requests, busy}
+var moon_file = "" # Mondphase von Hand (Leiste SERVER): Inhalt Tag des Mondzyklus "0" - "29" fest, leer = Mondkalender
+var _moon_override = null # aus moon_file, ersetzt die Einstellung mondphase
+const SYNODIC_DAYS = 29.530588853 # Tage von Neumond zu Neumond (wie day_night.gd)
 var online = {} # Konto-ID -> Peer
 var world = {} # Map -> Zusammenfassung der Spawns (Anzahlen)
 var _handlers: Dictionary
@@ -100,6 +103,7 @@ func _ready() -> void:
 	stop_file = dir + "/stop"
 	time_file = dir + "/tageszeit"
 	DirAccess.make_dir_recursive_absolute(dir)
+	moon_file = dir + "/mondphase"
 	DirAccess.remove_absolute(stop_file)
 	_rotate_logs()
 	_log = FileAccess.open(log_file, FileAccess.WRITE)
@@ -125,6 +129,9 @@ func _ready() -> void:
 	if tz_text != "":
 		log_line("Tageszeit fest: %s%s" % [tz_text, "" if fixed_time_of_day() >= 0.0 else " (ungültig, nach der Server-Uhr)"])
 	var err = _open_database()
+	var mp_text = str(settings.value("mondphase")).strip_edges()
+	if mp_text != "":
+		log_line("Mondphase fest: Tag %s%s" % [mp_text, "" if fixed_moon_phase() >= 0.0 else " (ungültig, nach dem Mondkalender)"])
 	if err == "":
 		game_world = World.new(db, net, log_line)
 		game_world.badwords = characters.badwords
@@ -647,7 +654,7 @@ func _world_ready(id: int, p: Dictionary, _args: Dictionary) -> Array:
 func server_clock() -> Dictionary:
 	var nm = str(settings.value("name"))
 	return {"time": Time.get_unix_time_from_system(), "tz": int(Time.get_time_zone_from_system().get("bias", 0)) * 60,
-		"fixed": fixed_time_of_day(), "realm": str(settings.value("realm")), "region": str(settings.value("region")),
+		"fixed": fixed_time_of_day(), "moon": fixed_moon_phase(), "realm": str(settings.value("realm")), "region": str(settings.value("region")),
 		"server": nm if nm != "" else SERVER_NAME}
 
 # Einstellung tageszeit "HH:MM" (bzw. von Hand gesetzt, set_time_of_day) -> feste Spielzeit 0 .. 1, sonst -1 (Server-Uhr)
@@ -660,12 +667,36 @@ func set_time_of_day(text: String) -> void:
 	var f = fixed_time_of_day()
 	log_line("Tageszeit: %s" % ("fest %s" % text if f >= 0.0 else ("nach der Server-Uhr" if text == "" else "%s ungültig, nach der Server-Uhr" % text)))
 	if game_world == null:
+	_push_clock()
+
+# Uhr neu an alle in der Welt (Tageszeit / Mondphase von Hand geändert)
+func _push_clock() -> void:
 		return
 	var clock = server_clock()
 	for id in game_world.players:
 		net.push(id, "clock", clock)
 
 static func parse_time_of_day(text: String) -> float:
+# Einstellung mondphase (Tag des Mondzyklus 0 - 29, bzw. von Hand gesetzt) -> feste Phase 0 .. 1, sonst -1 (Mondkalender)
+func fixed_moon_phase() -> float:
+	return parse_moon_phase(str(_moon_override if _moon_override != null else settings.value("mondphase")))
+
+# Mondphase von Hand, sofort für alle in der Welt (Leiste SERVER: Datei moon_file): Tag des Zyklus fest, "" Mondkalender
+func set_moon_phase(text: String) -> void:
+	_moon_override = text
+	var f = fixed_moon_phase()
+	log_line("Mondphase: %s" % ("fest Tag %s" % text if f >= 0.0 else ("nach dem Mondkalender" if text == "" else "%s ungültig, nach dem Mondkalender" % text)))
+	_push_clock()
+
+static func parse_moon_phase(text: String) -> float:
+	var t = text.strip_edges().replace(",", ".")
+	if t == "" or not t.is_valid_float():
+		return -1.0
+	var d = float(t)
+	if d < 0.0 or d >= 30.0:
+		return -1.0
+	return fposmod(d / SYNODIC_DAYS, 1.0)
+
 	var t = text.strip_edges()
 	var m = RegEx.create_from_string("^(\\d{1,2}):(\\d{2})$").search(t)
 	if m == null:
@@ -1031,6 +1062,9 @@ func _poll() -> void:
 
 # Welt-Takt (10 / s) mit Zeitmessung
 func _tick() -> void:
+	if FileAccess.file_exists(moon_file):
+		set_moon_phase(FileAccess.get_file_as_string(moon_file).strip_edges())
+		DirAccess.remove_absolute(moon_file)
 	var t0 = Time.get_ticks_usec()
 	game_world.tick()
 	var us = Time.get_ticks_usec() - t0
