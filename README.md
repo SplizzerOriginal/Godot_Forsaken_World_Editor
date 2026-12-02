@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -51,7 +51,12 @@ an editor plugin that reads the original game data, plus a playable client/serve
   thrown dagger), which skill, flight and hit effects used to replace.
 - Effects on scaled bones sit in the right place: the wild boar's eyes glow again (the glow used to lie on the ground
   under its chin).
-- Needs a new **EXPORT** for the standalone game (effects stored with the monster models).
+- The ring under the selected target is the original effect instead of a plain coloured ring: every monster and NPC
+  uses its own ring variant and size from the game data (the wild boar gets a white-gold glowing rune circle), characters
+  get the basic ring.
+- Effect surfaces that the original lays onto the ground (traps, frost and light circles, the target rings; 266 effect
+  files) now lie flat; they used to stand upright with their lower half sunk into the ground.
+- Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects).
 
 **Monsters**
 - Killed monsters play their whole death animation again (the wild boar rears up and collapses), lie for a moment and
@@ -59,6 +64,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
   frame.
 - In combat, monsters stand in their combat stance between attacks (the boar lowers its head) and return to their normal
   stance a few seconds after the fight.
+- A killed monster that drops something and is not a boss is knocked back up to 10 m from its killer, as in the
+  original: the corpse slides away in about half a second and stops at obstacles.
+- Soul energy flies to the character as green orbs (the wild boar drops 1 – 5 in about 44 % of kills, plus a yellow orb
+  for the soul coins): the orbs rise from the corpse, hover for a moment and curve towards the character with a green
+  trail, where a green swirl lights up. Everyone nearby sees them. The energy itself (anima bar) is not implemented yet.
+- Server and client must both be updated (protocol 27). The soul drops come from `Server/npc_templates.json`; re-create
+  it with `tools/server_data/npc_templates.gd` (an older file has no soul drops, so no orbs fall).
 
 </details>
 
