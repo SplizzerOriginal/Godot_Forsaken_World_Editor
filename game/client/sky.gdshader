@@ -15,7 +15,7 @@ shader_type sky;
 //           Satz (abgedunkelte Nacht ohne eigene Bilder, Sumpf-Nacht)
 // Darüber addiert wie CECSunMoon::Render (SRCALPHA, ONE) im Atlas sprites (sky.gd): Sonne sun.bmp (Viereck 20 x 20 in
 // SKY_FAR = 100, unter der Richtung hängend, mal sun_scale), Abendglühen sunshine.bmp (120 x 40), Mond moon111.tga
-// (40 x 40) mit Phase (beleuchtete Kugel, Erdlicht), dazu nachts Sterne (nicht im Original).
+// (40 x 40) mit Phase (beleuchtete Kugel, Halbmond als Sichel, Erdlicht auf der verdeckenden Scheibe), dazu nachts Sterne (nicht im Original).
 // Bilder in Gamma-Werten (ohne source_color), gemischt wie D3D in Gamma, am Ende nach linear (to_linear).
 // ====================================================
 
@@ -26,7 +26,9 @@ const float SURROUND_LOW = -0.27; // unterer Rand / Höhe
 const float SKY_FAR = 100.0;
 const vec2 MOON_CENTER = vec2(0.496, 0.488); // Mondscheibe in moon111.tga (gemessen)
 const vec2 MOON_RADIUS = vec2(0.326, 0.307);
-const float EARTHSHINE = 0.07; // dunkle Seite des Mondes
+const vec3 EARTHSHINE = vec3(0.11, 0.13, 0.18); // dunkle Seite des Mondes (Erdlicht, bläulich), schimmert durch
+const float CRESCENT = 0.35; // Sichel-Betonung: Beleuchtungswinkel - CRESCENT * sin -> Halbmond mit runder Grenze
+const float MOON_COVER = 0.75; // Mondscheibe verdeckt den Himmel (Sterne, Wolken) zu diesem Teil
 
 uniform sampler2D cap_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D front_a : filter_linear_mipmap, repeat_disable;
@@ -214,12 +216,18 @@ void sky() {
 				vec2 q = (uv - MOON_CENTER) / MOON_RADIUS;
 				q.y = -q.y;
 				float r2 = dot(q, q);
+				// Winkel Sonne - Mond; zu den Vierteln hin etwas zur Sichel geschoben, damit der Halbmond keine gerade
+				// Schnittkante hat (Neu- und Vollmond bleiben)
 				float th = moon_phase * 2.0 * PI;
+				th -= CRESCENT * sin(th);
 				vec3 l = vec3(sin(th), 0.0, -cos(th));
 				// auf der Scheibe die Kugel, daneben (Schein) der Rand in dieser Richtung - so leuchtet nur die helle Seite
 				vec3 n = r2 < 1.0 ? vec3(q, sqrt(1.0 - r2)) : vec3(q / sqrt(r2), 0.0);
-				float shade = mix(EARTHSHINE, 1.0, smoothstep(-0.05, 0.08, dot(n, l)));
-				col += m.rgb * m.a * moon_color.rgb * moon_color.a * shade;
+				float lit = smoothstep(-0.06, 0.12, dot(n, l));
+				// die Scheibe verdeckt den Himmel dahinter, die dunkle Seite schimmert im Erdlicht
+				float disc = (1.0 - smoothstep(0.92, 1.0, sqrt(r2))) * moon_color.a;
+				col *= 1.0 - MOON_COVER * disc;
+				col += m.rgb * m.a * moon_color.rgb * moon_color.a * mix(EARTHSHINE, vec3(1.0), lit);
 			}
 		}
 		COLOR = to_linear(col);

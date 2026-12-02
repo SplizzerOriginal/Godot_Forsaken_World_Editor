@@ -378,10 +378,14 @@ func _moon_pixels() -> void:
 		return Vector2i(clampi(roundi(w - p.x), 0, w - 1), clampi(roundi(p.y), 0, img.get_height() - 1)) # gespiegelt
 	var lit_at: Vector2i = at.call(1.0)
 	var dark_at: Vector2i = at.call(-1.0)
+	var mid_at: Vector2i = at.call(0.0)
 	var lit = roundi(img.get_pixelv(lit_at).r * 255.0)
 	var dark = roundi(img.get_pixelv(dark_at).r * 255.0)
-	_check("Mond zunehmender Halbmond: helle Seite %d bei x %d, dunkle (Erdlicht) %d bei x %d - rechts hell %s" % [lit, lit_at.x, dark,
-		dark_at.x, str(lit_at.x > dark_at.x)], lit > 200 and dark < 40 and lit_at.x > dark_at.x and up != Vector3.ZERO)
+	var mid = roundi(img.get_pixelv(mid_at).r * 255.0)
+	# Sichel (CRESCENT): beim Halbmond liegt die Grenze rund rechts der Mitte, die Mitte schimmert im Erdlicht
+	_check("Mond zunehmender Halbmond: helle Seite %d bei x %d, dunkle (Erdlicht) %d bei x %d, Mitte %d (Sichel) - rechts hell %s" % [lit,
+		lit_at.x, dark, dark_at.x, mid, str(lit_at.x > dark_at.x)], lit > 200 and dark > 10 and dark < 40 and mid < 60
+		and lit_at.x > dark_at.x and up != Vector3.ZERO)
 	node.queue_free()
 	await _frames(2)
 

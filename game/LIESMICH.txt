@@ -480,7 +480,8 @@ In der Welt
   Himmel (Himmel-Fahrplan): jede Gegend zeigt die Himmel-Bilder des Originals (Wolken ziehen, Tag- und Nachtbilder
   blenden in der Dämmerung über), dazu Sonne mit Abendrot bei Auf- und Untergang, nachts Mond und Sterne. Die
   Mondphase folgt dem echten Mondkalender; in der Leiste SERVER lässt sie sich wie die Tageszeit von Hand
-  festlegen ("Mond: manuell", Server-Einstellung mondphase = Tag des Zyklus 0 - 29). Der Schlafende Dschungel
+  festlegen ("Mond: manuell", Server-Einstellung mondphase = Tag des Zyklus 0 - 29). Der Halbmond ist eine runde
+  Sichel, der dunkle Teil schimmert im Erdlicht vor dem Himmel durch. Der Schlafende Dschungel
   hat einen eigenen Sumpf-Himmel mit passendem Dunst.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
