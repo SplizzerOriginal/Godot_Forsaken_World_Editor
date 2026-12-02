@@ -102,6 +102,7 @@ const Music = preload("../client/music.gd")
 const Renderer = preload("../client/renderer.gd")
 const ResourceMonitor = preload("../client/resource_monitor.gd")
 const DayNight = preload("../client/day_night.gd")
+var server_dir = "" # Ordner des laufenden Test-Servers (run_all.gd --server_dir): Tageszeit von Hand
 const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const VESTRY = 14429
@@ -141,6 +142,7 @@ func _initialize() -> void:
 	var args = Settings.user_args()
 	shots = str(args.get("shots", ""))
 	port = int(args.get("port", str(Proto.DEFAULT_PORT)))
+	server_dir = str(args.get("server_dir", ""))
 	var game = load("res://game/main.tscn").instantiate()
 	root.add_child(game)
 	create_timer(1000.0).timeout.connect(func(): _end(2))
@@ -1349,6 +1351,23 @@ func _light(w) -> void:
 		and w.map_nodes("Terrain").all(func(t): return t.find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.layers & ModelLight.SHADOW_LAYER)))
 	dn_obj.fixed_time = fixed
 	await _frames(2)
+	# Tageszeit von Hand am laufenden Server (Leiste SERVER: Datei tageszeit -> server.gd set_time_of_day, Push "clock")
+	if server_dir != "":
+		var tf = server_dir.path_join("tageszeit")
+		var f = FileAccess.open(tf, FileAccess.WRITE)
+		f.store_string("22:00")
+		f = null
+		await _until(func(): return absf(dn_obj.fixed_time - 22.0 / 24.0) < 0.001, 5.0)
+		await _frames(3)
+		var night_dn = w.dn
+		var night_ok = absf(dn_obj.fixed_time - 22.0 / 24.0) < 0.001 and w.tiles.Night
+		f = FileAccess.open(tf, FileAccess.WRITE)
+		f.store_string("12:00")
+		f = null
+		await _until(func(): return absf(dn_obj.fixed_time - 0.5) < 0.001, 5.0)
+		await _frames(3)
+		_check("Tageszeit von Hand am laufenden Server: 22:00 -> Faktor %.2f, Nacht %s; 12:00 -> Faktor %.2f" % [night_dn, str(night_ok), w.dn],
+			night_ok and night_dn > 0.99 and w.dn < 0.01 and not w.tiles.Night)
 	# NPCs: Licht-Teil und Zusatz-Leuchten
 	var n_ok = 0
 	var n_bad = []

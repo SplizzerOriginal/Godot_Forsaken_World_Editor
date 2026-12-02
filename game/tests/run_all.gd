@@ -191,7 +191,7 @@ func _test(name: String, variant: String, extra: Array, note: String = "") -> vo
 	var args: Array = VARIANTS[variant] + ["--path", ProjectSettings.globalize_path("res://")]
 	var port_arg = []
 	if t[3]:
-		port_arg = ["--port=%d" % port]
+		port_arg = ["--port=%d" % port, "--server_dir=" + SERVER_DIR] # Ordner des Servers: Tageszeit von Hand (Welt-Test)
 	if t[0] == "bot":
 		args += [GAME_MAIN, "--", "--bot"] + port_arg + extra
 	else:
