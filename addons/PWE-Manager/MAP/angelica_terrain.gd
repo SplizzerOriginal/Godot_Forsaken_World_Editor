@@ -773,6 +773,18 @@ func _area_mesh(t: Dictionary, by_pos: Dictionary, mr: int, mc: int) -> ArrayMes
 			verts[k] = Vector3(left + (mc * n + j) * g, blk["heights"][v], z)
 			uvs[k] = Vector2(float(j) / n, float(i) / n)
 			k += 1
+	# Normalen aus dem Höhenraster (zentrale Differenzen, am Rand einseitig): Echtzeit-Licht der Sonne (Licht-Fahrplan L5)
+	var normals = PackedVector3Array()
+	normals.resize(verts.size())
+	for i in n + 1:
+		for j in n + 1:
+			var hl = verts[i * (n + 1) + maxi(j - 1, 0)].y
+			var hr = verts[i * (n + 1) + mini(j + 1, n)].y
+			var hu = verts[maxi(i - 1, 0) * (n + 1) + j].y
+			var hd = verts[mini(i + 1, n) * (n + 1) + j].y
+			var dx = (hr - hl) / (g * float(mini(j + 1, n) - maxi(j - 1, 0)))
+			var dz = (hu - hd) / (g * float(mini(i + 1, n) - maxi(i - 1, 0))) # Zeilen laufen nach -Z
+			normals[i * (n + 1) + j] = Vector3(-dx, 1.0, -dz).normalized()
 	# Godot: Vorderseite im Uhrzeigersinn (von oben gesehen)
 	var indices = PackedInt32Array()
 	indices.resize(n * n * 6)
@@ -797,8 +809,9 @@ func _area_mesh(t: Dictionary, by_pos: Dictionary, mr: int, mc: int) -> ArrayMes
 	var arrays = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
-	# ohne Normalen (der Gelände-Shader zeichnet ohne Licht, P7 G); nicht verdichtet: das Höhenfeld (angelica_heightfield.gd)
-	# und die Verdecker lesen die genauen Rasterpunkte
+	# Normalen für die Sonne (L5; P7 G hatte sie weggelassen, als das Gelände noch ohne Licht zeichnete); nicht verdichtet: das
+	# Höhenfeld (angelica_heightfield.gd) und die Verdecker lesen die genauen Rasterpunkte
+	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh = ArrayMesh.new()
@@ -846,6 +859,7 @@ func _area_material(t: Dictionary, masks: Dictionary, a: int, lightmap: Image, l
 	mat.set_shader_parameter("layer_index", index)
 	mat.set_shader_parameter("layer_uv", uv)
 	mat.set_shader_parameter("min_height", min_height)
+	mat.set_shader_parameter("has_normals", true) # Normalen im Netz (L5)
 	if lightmap != null and not lightmap.is_empty():
 		mat.set_shader_parameter("lightmap", _lightmap_texture(lightmap))
 		if lightmap_n != null and not lightmap_n.is_empty():

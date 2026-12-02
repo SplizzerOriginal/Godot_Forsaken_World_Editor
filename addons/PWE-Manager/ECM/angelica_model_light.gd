@@ -11,7 +11,9 @@ extends RefCounted
 #                                        Effekte (Knoten mit Skript aus GFX/) bleiben, wie sie sind.
 #   ensure_globals / set_ambient / set_light   globale Shader-Werte angelica_ambient (Umgebung, Gamma) und angelica_light
 #                                        (x Tag-Nacht-Faktor, y Wrap, z Helligkeit, w 1 = Sonne mit Schatten unter
-#                                        Compatibility: eigener Durchgang, den Godot in sRGB-Werten addiert)
+#                                        Compatibility: eigener Durchgang, den Godot in sRGB-Werten addiert); set_sun: angelica_sun0
+#                                        (gebackene Sonnenrichtung, Anteil im gespeicherten Licht) und angelica_sun (Sonnenfarbe
+#                                        der Gegend) für Gelände und Gebäude (angelica_baked_sun.gdshaderinc, Licht-Fahrplan L5)
 # Material-Farbe und Leuchten der Shader sind Gamma-Werte wie in der .ski; Meta META am Material = enthaltenes Zusatz-Leuchten.
 # ====================================================
 
@@ -21,6 +23,12 @@ const DEFAULT_AMBIENT = Color(0.42, 0.42, 0.42) # Umgebung, solange der Client k
 const META = "ff_light"
 const GLOBAL_AMBIENT = "angelica_ambient"
 const GLOBAL_LIGHT = "angelica_light"
+const GLOBAL_SUN0 = "angelica_sun0"
+const GLOBAL_SUN = "angelica_sun"
+# Anteil der Sonne im gespeicherten Licht je N·L (Lightmap / Vertexfarben, Rohwert vor x 2): im Licht ~ Umgebung + 0,55 * Sonne
+# * N·L (gemessen s9 0,57, s31 0,53)
+const LIGHTMAP_SUN = 0.55
+const DEFAULT_SUN0 = Vector3(0.35, -0.8, 0.45)
 const ALPHA_REF = 84.0 / 255.0
 # Render-Ebene der Schattenwerfer (Licht-Fahrplan L4): die Sonne wirft Schatten nur von Geometrie mit dieser Ebene
 # (DirectionalLight3D.shadow_caster_mask) - Figuren, Gebäude, Map-Modelle; Effekte, Gelände und Wasser nicht
@@ -53,6 +61,11 @@ static func ensure_globals() -> void:
 		RenderingServer.global_shader_parameter_add(GLOBAL_AMBIENT, RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(a.r, a.g, a.b, 0.0))
 	if not ProjectSettings.has_setting("shader_globals/" + GLOBAL_LIGHT):
 		RenderingServer.global_shader_parameter_add(GLOBAL_LIGHT, RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(0.0, DEFAULT_WRAP, 1.0, 0.0))
+	if not ProjectSettings.has_setting("shader_globals/" + GLOBAL_SUN0):
+		var d = DEFAULT_SUN0.normalized()
+		RenderingServer.global_shader_parameter_add(GLOBAL_SUN0, RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(d.x, d.y, d.z, LIGHTMAP_SUN))
+	if not ProjectSettings.has_setting("shader_globals/" + GLOBAL_SUN):
+		RenderingServer.global_shader_parameter_add(GLOBAL_SUN, RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(1.0, 0.9, 0.8, 0.0))
 
 # Umgebungslicht der Figuren (Gamma-Werte wie in der .ecbsd)
 static func set_ambient(c: Color) -> void:
@@ -64,6 +77,14 @@ static func set_ambient(c: Color) -> void:
 static func set_light(day_night: float, wrap: float = DEFAULT_WRAP, brightness: float = 1.0, shadow_pass: bool = false) -> void:
 	ensure_globals()
 	RenderingServer.global_shader_parameter_set(GLOBAL_LIGHT, Vector4(day_night, wrap, brightness, 1.0 if shadow_pass else 0.0))
+
+# Gebackene Sonne der Map (Laufrichtung des Lichts aus dem Standard-Box-Bereich) und Sonnenfarbe der Gegend (Gamma, wie
+# gebacken, ohne Mondlicht-Aufhellung): Gelände und Gebäude rechnen damit die gebackene Sonne heraus (L5)
+static func set_sun(baked_dir: Vector3, sun_color: Color, share: float = LIGHTMAP_SUN) -> void:
+	ensure_globals()
+	var d = baked_dir.normalized() if baked_dir.length() > 0.0001 else DEFAULT_SUN0.normalized()
+	RenderingServer.global_shader_parameter_set(GLOBAL_SUN0, Vector4(d.x, d.y, d.z, share))
+	RenderingServer.global_shader_parameter_set(GLOBAL_SUN, Vector4(sun_color.r, sun_color.g, sun_color.b, 0.0))
 
 # Zeichnet der Renderer eine Sonne mit Schatten in einem eigenen Durchgang? (Compatibility, gemessen)
 static func sun_pass(shadow_on: bool) -> bool:

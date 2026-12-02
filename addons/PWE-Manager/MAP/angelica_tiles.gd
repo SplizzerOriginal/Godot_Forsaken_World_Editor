@@ -335,6 +335,7 @@ func _note_slow(ms: float, what: String) -> void:
 
 func _complete(tile: Node3D) -> void:
 	_apply_buildings(tile)
+	_apply_terrain(tile)
 	Occluders.attach(tile)
 	tile_loaded.emit(tile)
 
@@ -368,6 +369,14 @@ func _apply_objects(tile: Node) -> void:
 	var o = tile.get_node_or_null("Objects")
 	if o != null and "Load_Radius" in o:
 		o.Load_Radius = Object_Radius
+
+# Gelände wirft Schatten der Sonne (Licht-Fahrplan L5: die gebackenen Schatten sind aus der Lightmap herausgerechnet)
+func _apply_terrain(tile: Node) -> void:
+	var t = tile.get_node_or_null("Terrain")
+	if t == null:
+		return
+	for gi in t.find_children("*", "GeometryInstance3D", true, false):
+		gi.layers |= ModelLight.SHADOW_LAYER
 
 func _apply_buildings(tile: Node) -> void:
 	var b = tile.get_node_or_null("Buildings")
