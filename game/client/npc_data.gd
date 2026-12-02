@@ -51,7 +51,8 @@ func open(data_root: String, language: String, map_root: Node) -> String:
 	return elements.open(path, files)
 
 # Vorlage -> {npc, mine, name, title, levels, level_names, name_color, scale, scene, tab (Tab-Auswahl),
-# minimap (show_on_minimap), circle / circle_scale (Zielring), Monster: size / soul_delay (Seelen-Kugeln)}; Name leer wie in
+# minimap (show_on_minimap), circle / circle_scale (Zielring), Monster: size / soul_delay (Seelen-Kugeln), show_damage /
+# show_injured (schwebende Zahlen)}; Name leer wie in
 # den Daten (Deko-Tiere ohne Schild)
 func info(tid: int) -> Dictionary:
 	if _cache.has(tid):
@@ -71,6 +72,9 @@ func info(tid: int) -> Dictionary:
 		# Seelen-Kugeln (V5, CECPlayer::AddEnergyGfx): steigen um size, fliegen in soul_delay s zur Figur
 		out["size"] = float(r.get("size", 1.0))
 		out["soul_delay"] = float(r.get("soul_delay", 0.0))
+		# schwebende Zahlen (V6, ObjectUtil::IsBubbleDamageShow): Schaden des Monsters / am Monster zeigen
+		out["show_damage"] = int(r.get("show_damage_info", 1)) != 0
+		out["show_injured"] = int(r.get("show_injured_info", 1)) != 0
 		out["levels"] = r.get("level", [])
 		out["level_names"] = r.get("level_name", []).map(func(s): return _clean(s))
 		out["name_color"] = int(r.get("name_color", 0))

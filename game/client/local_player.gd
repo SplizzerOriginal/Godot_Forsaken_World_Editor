@@ -467,7 +467,41 @@ func _anim_name(key: String) -> String:
 func _axis(a: Key, b: Key) -> float:
 	return 1.0 if Input.is_physical_key_pressed(a) or Input.is_physical_key_pressed(b) else 0.0
 
+# Mauszeiger über der Welt (nicht über der Oberfläche): _input sieht jede Bewegung, _unhandled_input nur die, die kein
+# Steuerelement genommen hat (Video-Fahrplan V6, Namen unter dem Mauszeiger)
+var hover_screen = Vector2(-1, -1) # Bildschirmpunkt, (-1, -1) = über der Oberfläche / außerhalb
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		hover_screen = Vector2(-1, -1) # nimmt ein Steuerelement die Bewegung, bleibt es so
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT:
+		hover_screen = Vector2(-1, -1)
+
+# Figur / Monster unter dem Mauszeiger (Auswahl-Kapsel ohne Gebäude / Boden davor), 0 = keins
+func hover_pick() -> int:
+	if hover_screen.x < 0.0 or camera == null or not is_inside_tree():
+		return 0
+	return pick_at(hover_screen)
+
+func pick_at(screen: Vector2) -> int:
+	screen = MirrorView.render_point(get_viewport(), screen) # Bild gespiegelt (mirror_view.gd)
+	var from = camera.project_ray_origin(screen)
+	var to = from + camera.project_ray_normal(screen) * 500.0
+	var pq = PhysicsRayQueryParameters3D.create(from, to, PICK_LAYER)
+	pq.collide_with_areas = true
+	pq.collide_with_bodies = false
+	var pick = get_world_3d().direct_space_state.intersect_ray(pq)
+	if not pick.is_empty() and pick["collider"].has_meta("pick_id"):
+		var wq = PhysicsRayQueryParameters3D.create(from, pick["position"], 1) # nur wenn kein Gebäude / Boden davor liegt
+		if get_world_3d().direct_space_state.intersect_ray(wq).is_empty():
+			return int(pick["collider"].get_meta("pick_id"))
+	return 0
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		hover_screen = (event as InputEventMouseMotion).position
 	if not input_enabled:
 		return
 	var mb = event as InputEventMouseButton
@@ -492,19 +526,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # Linksklick: Figur unter dem Mauszeiger auswählen, sonst den Boden als Ziel
 func _click_move(screen: Vector2) -> void:
+	var id = pick_at(screen)
+	if id != 0:
+		picked.emit(id)
+		return
 	screen = MirrorView.render_point(get_viewport(), screen) # Bild gespiegelt (mirror_view.gd)
 	var from = camera.project_ray_origin(screen)
 	var to = from + camera.project_ray_normal(screen) * 500.0
-	var pq = PhysicsRayQueryParameters3D.create(from, to, PICK_LAYER)
-	pq.collide_with_areas = true
-	pq.collide_with_bodies = false
-	var pick = get_world_3d().direct_space_state.intersect_ray(pq)
-	if not pick.is_empty() and pick["collider"].has_meta("pick_id"):
-		# nur wenn kein Gebäude / Boden davor liegt
-		var wq = PhysicsRayQueryParameters3D.create(from, pick["position"], 1)
-		if get_world_3d().direct_space_state.intersect_ray(wq).is_empty():
-			picked.emit(int(pick["collider"].get_meta("pick_id")))
-			return
 	var q = PhysicsRayQueryParameters3D.create(from, to)
 	q.exclude = [get_rid()]
 	var hit = get_world_3d().direct_space_state.intersect_ray(q)

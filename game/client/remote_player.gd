@@ -10,6 +10,7 @@ extends Node3D
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
+const WorldNpc = preload("world_npc.gd")
 const MirrorView = preload("mirror_view.gd")
 const FOLLOW = 12.0 # je größer, desto schneller holt die Figur die gemeldete Position ein
 const SNAP = 15.0 # weiter weg: springen statt gleiten
@@ -63,6 +64,9 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 	label.font_size = 40
 	label.outline_size = 10
 	label.modulate = Color(1.0, 0.95, 0.75) # mit Tiefentest wie die NPC-Namen (B11)
+	label.visibility_range_end = WorldNpc.NAME_RANGE # bis 25 m wie das Original (cElsePlayerName, nShowHeadInfoDist)
+	label.visibility_range_end_margin = WorldNpc.NAME_FADE
+	label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(label)
 	var pick = Area3D.new()
 	pick.name = "Auswahl"

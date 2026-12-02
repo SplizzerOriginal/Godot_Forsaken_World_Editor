@@ -86,6 +86,7 @@ const RouteEscape = preload("route_escape.gd") # Ausweichschritt der Autoroute a
 const ItemData = preload("item_data.gd")
 const AttackFx = preload("attack_fx.gd")
 const SoulFx = preload("soul_fx.gd") # Seelen-Kugeln nach einem Kill (Video-Fahrplan V5)
+const BubbleText = preload("bubble_text.gd") # schwebende Zahlen und Kopfbalken wie das Original (Video-Fahrplan V6)
 const PLAYER = "res://addons/PWE-Manager/ECM/angelica_player.gd"
 const BRUSHES = "res://addons/PWE-Manager/Server/brushes.gd"
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -189,9 +190,6 @@ const CAST_MOVE = 0.3 # m: waagrecht weiter bewegt = Zaubern abbrechen (skill_ca
 const SKILL_CHASE = 5 # so oft läuft die Figur einem weiterziehenden Ziel nach, dann fragt sie den Server
 const FLOAT_TIME = 1.0 # s: schwebende Schadenszahl
 const COLOR_DAMAGE = Color(1, 1, 1)
-const COLOR_CRIT = Color(1.0, 0.85, 0.2)
-const COLOR_HURT = Color(1.0, 0.3, 0.25)
-const COLOR_HEAL = Color(0.35, 1.0, 0.35)
 const BUFF_GFX_CHECK = 1.0 # s: GFX der Effekte nach neu gebauten Modellen wieder anhängen
 const TOWN_CHECK = 2.0 # s: Name der nächsten Rückkehrstadt (Stadtportal-Text) nachführen
 const MUSIC_CHECK = 0.5 # s: Gebietsmusik / Umgebungsklang am Ort der Figur nachführen (B28)
@@ -303,6 +301,10 @@ var _ring: Node3D # GFX des Zielrings (_update_ring)
 var _ring_idx = -1 # welche der RING_COUNT
 var _ring_def = 1.0 # Grundgröße der Szene (DedaultScale)
 var soul_fx # soul_fx.gd: Seelen-Kugeln
+var bubbles # bubble_text.gd: schwebende Zahlen, Lebensbalken des Ziels
+var hover_id = 0 # Figur / Monster unter dem Mauszeiger (0 = keins): Name wie ausgewählt (GetRenderNameFlag)
+var _name_hint = {} # IDs, deren Name gerade nur als Hinweis (Auswahl / Maus) steht
+var _target_life = [0, 1] # Leben des Ziels [hp, max_hp] (Kopfbalken)
 var _target_seq = 0 # nur die Antwort der letzten Auswahl zählt
 var _tab_seen: Array = [] # mit Tab schon gewählte (CECHostPlayer::m_vecTabSelTarget)
 var _radar_t = 0.0
@@ -746,6 +748,14 @@ func _load() -> String:
 	soul_fx.name = "Seelen-Kugeln"
 	soul_fx.attack_fx = attack_fx
 	add_child(soul_fx)
+	var overlay = CanvasLayer.new()
+	overlay.name = "Anzeigen"
+	overlay.layer = MirrorView.OVERLAY_LAYER # über dem gespiegelten 3D-Bild, unter der Oberfläche
+	add_child(overlay)
+	bubbles = BubbleText.new()
+	bubbles.name = "Zahlen"
+	bubbles.camera = player.camera
+	overlay.add_child(bubbles)
 	var aerr = attack_fx.setup(str(login.settings.value("data_root")))
 	if aerr != "":
 		warnings.append(aerr)
@@ -1254,6 +1264,7 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 		"kill":
 			if hud != null and int(data.get("exp", 0)) > 0:
 				hud.add_info(hud.texts()["gain_exp"] % int(data["exp"]))
+				_bubble(BubbleText.EXP, player, int(data["exp"]), 0) # BUBBLE_EXP über dem Kopf (cmd_receive_exp)
 			if hud != null and int(data.get("bind", 0)) > 0:
 				hud.add_info(hud.texts()["gain_bind"] % hud.money_text(int(data["bind"])))
 		"die":
@@ -1401,6 +1412,7 @@ func _process(delta: float) -> void:
 		corpses = corpses.filter(func(c): return is_instance_valid(c))
 	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values() + corpses)
 	_update_ring()
+	_update_head_info()
 	_update_day_night(delta)
 	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)
 	_water_t -= delta
@@ -1674,6 +1686,7 @@ func select_target(id: int) -> void:
 	var t: Dictionary = r["data"]
 	target_id = id
 	target_kind = str(t.get("kind", ""))
+	_target_life = [int(t.get("hp", 0)), maxi(1, int(t.get("max_hp", 1)))]
 	_set_buffs(id, t.get("buffs", []))
 	var shown_name = str(t.get("name", ""))
 	var color = PLAYER_TARGET_COLOR
@@ -1773,6 +1786,45 @@ func _update_ring() -> void:
 		at = hit["position"]
 	var b = Basis(Quaternion(Vector3.UP, up)).scaled(Vector3.ONE * _ring_def * sc)
 	_ring.global_transform = Transform3D(b, at + up * RING_UP)
+
+# Kopf-Anzeigen wie ObjectUtil::GetRenderNameFlag mit den Standard-Einstellungen (EC_Configs): Monster-Namen nur am gewählten
+# Monster oder dem unter dem Mauszeiger (cMonsterName = HEAD_INFO_SHOW_HINT), ihr Lebensbalken nur am gewählten (cMonsterHP,
+# ebenso cElsePlayerHP an Figuren); NPC- und Figuren-Namen bis 25 m (nShowHeadInfoDist, world_npc.gd / remote_player.gd)
+func _update_head_info() -> void:
+	if player == null:
+		return
+	hover_id = player.hover_pick() if player.has_method("hover_pick") else 0
+	var want = {}
+	for id in [target_id, hover_id]:
+		if id != 0 and npcs.has(id):
+			want[id] = true
+	for id in _name_hint.keys():
+		if not want.has(id):
+			if npcs.has(id) and is_instance_valid(npcs[id]):
+				npcs[id].set_name_hint(false)
+			_name_hint.erase(id)
+	for id in want:
+		if not _name_hint.has(id):
+			npcs[id].set_name_hint(true)
+			_name_hint[id] = true
+	if bubbles == null:
+		return
+	if bubbles.aui == null and hud != null:
+		bubbles.aui = hud.aui
+	var node = _target_node()
+	if node != null and is_instance_valid(node) and node != player and (target_kind == "monster" or target_kind == "player") \
+			and not node.get("dead"):
+		var h = float(node.get("height")) if node.get("height") != null else 1.8
+		var at = node.global_position + Vector3(0, h + WorldNpc.LABEL_GAP * 0.5, 0)
+		# verdeckt wie der Name (Tiefentest, B11): Gelände / Gebäude zwischen Kamera und Balken
+		var cam: Camera3D = player.camera
+		var q = PhysicsRayQueryParameters3D.create(cam.global_position, at, 1)
+		if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+			bubbles.bar = {"pos": at, "frac": float(_target_life[0]) / maxf(1.0, float(_target_life[1]))}
+		else:
+			bubbles.bar = {}
+	else:
+		bubbles.bar = {}
 
 # Ein Monster stirbt sichtbar (nach dem letzten Einschlag): Sterbe-Aktion mit Rückstoß der Leiche, Seelen-Kugeln vom Todesort
 # zur Figur, die sie bekommt (npc_leave info, Video-Fahrplan V5)
@@ -3278,12 +3330,13 @@ func _on_heal(d: Dictionary) -> void:
 	var dst = _node_of(int(d.get("dst", 0)))
 	if hud == null or dst == null:
 		return
-	_float_text(dst, "+%d" % int(d.get("amount", 0)), COLOR_HEAL, false)
+	if dst == player or int(d.get("src", 0)) == my_id:
+		_bubble(BubbleText.HEAL, dst, int(d.get("amount", 0)), 0) # BUBBLE_HEAL: grüne Ziffern (cure_green)
 	if dst == player:
 		hud.set_stats({"hp": int(d.get("hp", 0)), "max_hp": int(d.get("max_hp", 1))})
 		info["hp"] = int(d.get("hp", 0))
 	elif int(d.get("dst", 0)) == target_id:
-		hud.update_target(int(d.get("hp", 0)), int(d.get("max_hp", 1)))
+		_update_target_life(d)
 
 # Statuseffekte einer Figur / eines Monsters (Meldung buffs, Ziel-Info): Restzeit -> Ende auf der eigenen Uhr
 func _set_buffs(id: int, list: Array) -> void:
@@ -3354,14 +3407,7 @@ func _update_buff_gfx(id: int) -> void:
 func _hit_result(d: Dictionary, dst) -> void:
 	if hud == null or not is_instance_valid(dst) or d.get("bless", false):
 		return # Stärkung: nur das Treffer-GFX (die Heilung kommt als heal)
-	var text = hud.texts()["miss"] if d.get("miss", false) else (hud.texts()["immune"] if d.get("immune", false) else str(int(d.get("dmg", 0))))
-	if int(d.get("absorb", 0)) > 0 and int(d.get("dmg", 0)) <= 0 and not d.get("miss", false):
-		text = hud.texts()["absorb"] # ganz vom Schild aufgefangen (B24)
-	if d.get("nodmg", false) and not d.get("miss", false):
-		text = "" # Fluch ohne Schaden: keine Zahl
-	var color = COLOR_HURT if dst == player else (COLOR_CRIT if d.get("crit", false) else COLOR_DAMAGE)
-	if text != "":
-		_float_text(dst, text + ("!" if d.get("crit", false) else ""), color, d.get("crit", false))
+	_damage_bubble(d, dst)
 	if dst == player:
 		hud.set_stats({"hp": int(d.get("hp", 0)), "max_hp": int(d.get("max_hp", 1))})
 		info["hp"] = int(d.get("hp", 0))
@@ -3370,9 +3416,50 @@ func _hit_result(d: Dictionary, dst) -> void:
 		if dst.has_method("play_hurt") and not d.get("miss", false):
 			dst.play_hurt()
 		if int(d.get("dst", 0)) == target_id:
-			hud.update_target(int(d.get("hp", 0)), int(d.get("max_hp", 1)))
+			_update_target_life(d)
 
-# Schwebende Zahl über einer Figur
+# Schwebende Zahl wie das Original (bubble_text.gd, CECNPC / CECPlayer::Damaged): nur, woran die eigene Figur beteiligt ist
+# (IsBubbleDamageShow), Farbe nach GetBubbleDamagResIdx (an der eigenen Figur rot mit Minus, eigener Normalangriff weiß, eigene
+# Fertigkeit gelb); ganz vom Schild aufgefangen (B24, kein Bild im Original) als Schrift
+func _damage_bubble(d: Dictionary, dst) -> void:
+	var src_id = int(d.get("src", 0))
+	var to_me = dst == player
+	if not to_me and src_id != my_id:
+		return
+	if dst is WorldNpc and not npc_data.info(dst.tid).get("show_injured", true):
+		return
+	var src = _node_of(src_id)
+	if to_me and src is WorldNpc and not npc_data.info(src.tid).get("show_damage", true):
+		return
+	var idx = 0 if to_me else (2 if int(d.get("skill", 0)) != 0 else 1)
+	var dmg = int(d.get("dmg", 0))
+	var kind = -1
+	if d.get("miss", false):
+		kind = BubbleText.MISS
+	elif d.get("immune", false):
+		kind = BubbleText.IMMUNE
+	elif int(d.get("absorb", 0)) > 0 and dmg <= 0:
+		_float_text(dst, hud.texts()["absorb"], COLOR_DAMAGE, false)
+		return
+	elif d.get("nodmg", false) or dmg <= 0:
+		return # Fluch ohne Schaden: keine Zahl
+	else:
+		kind = BubbleText.CRIT if d.get("crit", false) else BubbleText.DAMAGE
+	_bubble(kind, dst, dmg, idx)
+
+func _bubble(kind: int, node: Node3D, num: int, idx: int) -> void:
+	if bubbles == null or not is_instance_valid(node):
+		return
+	if bubbles.aui == null and hud != null:
+		bubbles.aui = hud.aui
+	var h = float(node.get("height")) if node.get("height") != null else 1.8
+	bubbles.bubble(kind, node.global_position, h * 0.5, num, idx, node == player)
+
+func _update_target_life(d: Dictionary) -> void:
+	_target_life = [int(d.get("hp", 0)), maxi(1, int(d.get("max_hp", 1)))]
+	hud.update_target(_target_life[0], _target_life[1])
+
+# Schwebende Schrift über einer Figur (nur noch "Absorbiert": dafür hat das Original kein Bild)
 func _float_text(node: Node3D, text: String, color: Color, big: bool) -> void:
 	var l = Label3D.new()
 	l.text = text
@@ -3500,6 +3587,8 @@ func _quest_event(d: Dictionary) -> void:
 				hud.add_info(tx["quest_failed"] % Hud._plain(str(t["name"])))
 	if int(d.get("exp", 0)) != 0:
 		hud.add_info(tx["gain_exp"] % int(d["exp"]))
+		if int(d["exp"]) > 0:
+			_bubble(BubbleText.EXP, player, int(d["exp"]), 0)
 	if int(d.get("gold", 0)) != 0:
 		hud.add_info(tx["gain_gold"] % hud.money_text(int(d["gold"])))
 	if int(d.get("bind", 0)) != 0:

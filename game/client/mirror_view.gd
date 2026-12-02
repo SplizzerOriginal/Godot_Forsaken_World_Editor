@@ -16,7 +16,8 @@ extends RefCounted
 
 const ON = true # wie local_player.gd MIRROR_VIEW
 const GROUP = &"spiegel_schrift"
-const LAYER = -1 # unter der Oberfläche (Steuerelemente im Standard-Canvas 0 und darüber)
+const LAYER = -2 # unter der Oberfläche (Steuerelemente im Standard-Canvas 0 und darüber)
+const OVERLAY_LAYER = -1 # Bildschirm-Anzeigen über dem 3D-Bild, unter der Oberfläche (bubble_text.gd: Zahlen, Kopfbalken)
 const SHADER = """shader_type canvas_item;
 // Waagrecht gespiegeltes 3D-Bild (mirror_view.gd)
 uniform sampler2D screen : hint_screen_texture, filter_nearest;

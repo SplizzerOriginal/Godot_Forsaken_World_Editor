@@ -8,7 +8,9 @@ extends Node3D
 # Server (npc_enter);
 # npc_move: läuft mit dem Tempo des Servers geradeaus zum Ziel, die Höhe folgt dem Boden
 # (Strahl nach unten auf Ebene 1: Terrain und Gebäude) und endet genau am Ziel.
-# Namen ab NAME_RANGE weich ausgeblendet. Namen und Quest-Symbol mit Tiefentest wie im Original (CECNPC::FillPateContent:
+# Namen ab NAME_RANGE weich ausgeblendet (nShowHeadInfoDist 25 m des Originals); Monster-Namen nur als Hinweis (Video-Fahrplan
+# V6, GetRenderNameFlag mit cMonsterName = HEAD_INFO_SHOW_HINT): am gewählten Monster und dem unter dem Mauszeiger
+# (set_name_hint aus world_screen.gd), dann auch weiter weg; ebenso ein NPC-Name über NAME_RANGE hinaus. Namen und Quest-Symbol mit Tiefentest wie im Original (CECNPC::FillPateContent:
 # der Text liegt in der Tiefe des Kopfpunkts) - Gebäude, Gelände und Bäume davor verdecken sie Pixel für Pixel (B11).
 # Fehlt das Modell, steht ein Platzhalter (Kapsel) da.
 # Gedreht wird nur bis zur Richtung (P7 D: sonst bekam jedes Modell jedes Bild eine neue Lage samt Skelett und Netzen).
@@ -46,7 +48,7 @@ const TURN_DONE = 0.0005 # rad: so nah an der Richtung wird nicht mehr gedreht
 const GROUND_UP = 0.6 # Strahl ab so weit über der Höhe (nicht höher: Vordächer, Tische über NPCs) ...
 const GROUND_DOWN = 4.0 # ... bis so weit darunter
 const LABEL_GAP = 0.35
-const NAME_RANGE = 50.0 # m: weiter weg kein Name (sonst winzige Schilder durch Wände)
+const NAME_RANGE = 25.0 # m: weiter weg kein Name (nShowHeadInfoDist, EC_Configs Standard 25)
 const NAME_FADE = 5.0
 const FALLBACK_HEIGHT = 1.8
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl (local_player.gd)
@@ -63,6 +65,8 @@ var label: Label3D
 var pick: Area3D
 var quest_icon: Sprite3D
 var dead = false
+var monster = false # Monster: Name nur als Hinweis (set_name_hint)
+var name_hint = false
 var height = FALLBACK_HEIGHT
 var target = null # Vector3: läuft dorthin
 var speed = 0.0
@@ -87,7 +91,8 @@ func setup(entry: Array, info: Dictionary, scene: PackedScene, display_name: Str
 		_attach(_placeholder(), 1.0)
 	label = Label3D.new()
 	label.text = display_name if info["title"] == "" else "<%s>\n%s" % [info["title"], display_name]
-	label.visible = label.text.strip_edges() != ""
+	monster = info.has("size") # MONSTER_ESSENCE (npc_data.gd)
+	label.visible = label.text.strip_edges() != "" and not monster
 	MirrorView.setup_label(label) # lesbar trotz gespiegeltem Bild (mirror_view.gd)
 	label.position.y = height + LABEL_GAP
 	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
@@ -95,7 +100,7 @@ func setup(entry: Array, info: Dictionary, scene: PackedScene, display_name: Str
 	label.font_size = 36
 	label.outline_size = 10
 	label.modulate = color
-	label.visibility_range_end = NAME_RANGE
+	label.visibility_range_end = 0.0 if monster else NAME_RANGE
 	label.visibility_range_end_margin = NAME_FADE
 	label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(label)
@@ -236,6 +241,16 @@ func play_hurt() -> void:
 			_play_once(a)
 			return
 	_play(_stand()) # ohne Treffer-Aktion gleich in die Kampfhaltung
+
+# Name als Hinweis (ausgewählt / unter dem Mauszeiger): Monster zeigen ihn nur dann, NPCs dann auch über NAME_RANGE hinaus
+func set_name_hint(on: bool) -> void:
+	name_hint = on
+	if label == null:
+		return
+	if monster:
+		label.visible = on and not dead and label.text.strip_edges() != ""
+	else:
+		label.visibility_range_end = 0.0 if on else NAME_RANGE
 
 # Tod: Sterbe-Aktion bis zum Ende, keine Auswahl mehr, dann CORPSE_HOLD s liegen und CORPSE_FADE s ausblenden;
 # knock_to (Vector3): Rückstoß der Leiche dorthin
