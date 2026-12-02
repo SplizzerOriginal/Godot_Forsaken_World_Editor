@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -52,6 +52,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Effects on scaled bones sit in the right place: the wild boar's eyes glow again (the glow used to lie on the ground
   under its chin).
 - Needs a new **EXPORT** for the standalone game (effects stored with the monster models).
+
+**Monsters**
+- Killed monsters play their whole death animation again (the wild boar rears up and collapses), lie for a moment and
+  then fade out instead of vanishing; since the frame-rate work of 2026-11-30 the animation stood still in its first
+  frame.
+- In combat, monsters stand in their combat stance between attacks (the boar lowers its head) and return to their normal
+  stance a few seconds after the fight.
 
 </details>
 
