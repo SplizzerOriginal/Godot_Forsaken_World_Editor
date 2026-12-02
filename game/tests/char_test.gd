@@ -8,7 +8,8 @@ extends SceneTree
 # Barde; Vorschau gebaut), Phase 2 (Gesicht, Haut, Haarfarbe; Kopf groß), Esc zurück, Phase 3
 # (ungültiger Name, gültiger Name), Figur in der Liste mit Vorschau, Welt betreten (Startmap
 # s10; ohne Import Meldung und zurück), Löschen mit Rückfrage, "Beenden"; Knochen-Maßstäbe der .ecm, Skins wie body.sdr
-# (B9: Augen). Mit --shots ein Bild je Schritt (nur mit Fenster).
+# (B9: Augen); Lage und Größe von GFX an Modellen (Video-Fahrplan V1 - V3: CoGfx am skalierten Knochen, Aktions-GFX mit
+# Versatz und Drehung, Grundgröße der .gfx). Mit --shots ein Bild je Schritt (nur mit Fenster).
 # Ende: "FIGUREN-TEST OK" (Exit 0) oder "FIGUREN-TEST FEHLER" (Exit 1), nach 150 s Abbruch (Exit 2).
 # ====================================================
 
@@ -139,6 +140,7 @@ func _run(game: Node) -> void:
 	await _until(func(): return ls.state == LoginScreen.State.LOGIN and not ls._busy)
 	_check("Beenden -> Login", ls.state == LoginScreen.State.LOGIN and ls.dlg_login.visible and not cs.dlg_list.visible)
 	await _bone_scales()
+	await _gfx_placement()
 	_end(0 if failures == 0 else 1)
 
 # Knochen-Maßstäbe der .ecm (Bug-Fahrplan B9, angelica_model_builder.gd): Faktor in der Ruhelage, bleibt beim Abspielen einer
@@ -190,6 +192,78 @@ func _bone_scales() -> void:
 			and not in_tracks and low > -0.15 and low < 0.2)
 		root.queue_free()
 
+
+# Lage und Größe von GFX an Modellen (Video-Fahrplan V1 - V3):
+#   V3 CoGfx am skalierten Knochen: der Wilde Eber (和谐野猪.ecm, Knochen 0 Maßstab 0,3) trägt 眼光红烟.gfx am HH_Head mit
+#      Versatz (0,89; -0,43; ±0,35) - der Versatz wird mit dem Haken skaliert (0,3 x 1,05 m = 0,32 m vom Kopf: die Augen), die
+#      GFX behält ihre Größe
+#   V1 Aktions-GFX ohne Haken (Ermorden, 刺击修改_闪光子效果缩放.gfx): am Modell mit HookOffset (0; 0,98; 1,14) und der
+#      Drehung der .ecm, GfxScale 0,8
+#   V2 Grundgröße der .gfx (DedaultScale, 冰球飞行.gfx 0,7) bleibt bei Aktions- und Treffer-GFX erhalten
+func _gfx_placement() -> void:
+	var data_root = str(ls.settings.value("data_root"))
+	var fx = load("res://game/client/attack_fx.gd").new()
+	get_root().add_child(fx)
+	var err = fx.setup(data_root)
+	if err != "":
+		_check("GFX-Lage: " + err, false)
+		fx.queue_free()
+		return
+	var imp = fx.importer
+	var boar_path = imp.files.resolve("resources/models/npcs/怪物/精英/卡吕冬野猪/和谐野猪.ecm")
+	var res = imp.build_ecm(boar_path) if boar_path != "" else {"error": "fehlt"}
+	if res.has("error"):
+		_check("GFX-Lage: Wilder Eber %s" % res["error"], false)
+		fx.queue_free()
+		return
+	var root: Node3D = res["root"]
+	var fig = Node3D.new()
+	get_root().add_child(fig)
+	fig.add_child(root)
+	var ecm = imp.read_ecm(boar_path)
+	var n = load("res://addons/PWE-Manager/ECM/gfx_refresh.gd").add_cogfx(imp, root, ecm, func(g): return fx._scene(g))
+	await _frames(2)
+	var sk: Skeleton3D = root.get_node("Skeleton3D")
+	var head = sk.global_transform * sk.get_bone_global_pose(sk.find_bone("HH_Head")).origin
+	var eyes = []
+	for att in root.find_children("CoGfx_*", "BoneAttachment3D", true, false):
+		for c in att.get_children():
+			if c is Node3D:
+				eyes.append([(c as Node3D).global_position.distance_to(head), (c as Node3D).global_basis.get_scale().x])
+	_check("V3 Augen des Wilden Ebers: %d CoGfx, Abstand zum Kopf-Haken / Größe %s (erwartet je ~0,32 m / 1,0)" % [n,
+		str(eyes.map(func(e): return [snappedf(e[0], 0.01), snappedf(e[1], 0.01)]))], eyes.size() == 2
+		and eyes.all(func(e): return e[0] > 0.25 and e[0] < 0.38 and absf(e[1] - 1.0) < 0.02))
+	# V1 / V2: Aktions-GFX am Modell (Figur gedreht, um 10 m versetzt)
+	fig.position = Vector3(10, 0, 0)
+	fig.rotation.y = 0.5
+	var ev = {"type": 100, "files": ["人物\\技能\\刺客\\刺击修改_闪光子效果缩放.gfx"], "hook": "", "HookOffset": "0.000000, 0.980000, 1.144272",
+		"HookYaw": "0.898845", "HookPitch": "0.000000", "HookRot": "-0.349066", "BindParent": "1", "GfxScale": "0.800000"}
+	var before = root.get_child_count()
+	fx._event(ev, fig, root, 2.0)
+	var g: Node3D = root.get_child(root.get_child_count() - 1) if root.get_child_count() > before else null
+	var want = fig.global_transform * Transform3D(Basis(Quaternion(Vector3.BACK, -0.349066) * Quaternion(Vector3.UP, 0.898845)),
+		Vector3(0, 0.98, 1.144272))
+	var ok1 = g != null and g.global_position.distance_to(want.origin) < 0.01 and g.global_basis.orthonormalized().z.dot(
+		want.basis.z.normalized()) > 0.999 and absf(g.global_basis.get_scale().x - 0.8) < 0.01
+	_check("V1 Ermorden-GFX ohne Haken am Modell: Höhe %.2f, vor der Figur %.2f m, Richtung %s, Größe %.2f (erwartet 0,98 / 1,14 / gedreht / 0,8)" % [
+		g.global_position.y if g != null else -1.0, Vector2(g.position.x, g.position.z).length() if g != null else -1.0,
+		str(g.global_basis.orthonormalized().z.snappedf(0.01)) if g != null else "-", g.global_basis.get_scale().x if g != null else -1.0], ok1)
+	var ice = "人物\\飞行\\冰球飞行.gfx"
+	var ev2 = {"type": 100, "files": [ice], "hook": "HH_Head", "HookOffset": "0.0, 0.0, 0.0", "BindParent": "1", "GfxScale": "1.000000"}
+	fx._event(ev2, fig, root, 2.0)
+	var on_hook: Node3D = null
+	for att in sk.get_children():
+		if att is BoneAttachment3D and not str(att.name).begins_with("CoGfx_") and att.get_child_count() > 0:
+			on_hook = att.get_child(0)
+	var before_fx = fx.get_child_count()
+	fx._hit({"hit": {"gfx": ice.replace("\\", "/"), "scale": 2.0, "pos": {}}}, fig, fig, fig.get_instance_id(), Callable())
+	var hit: Node3D = fx.get_child(fx.get_child_count() - 1) if fx.get_child_count() > before_fx else null
+	_check("V2 Grundgröße 0,7 (冰球飞行.gfx): am Haken (Knochen 0,3) %.2f, Treffer mit Maßstab 2 %.2f (erwartet 0,70 / 1,40)" % [
+		on_hook.global_basis.get_scale().x if on_hook != null else -1.0, hit.global_basis.get_scale().x if hit != null else -1.0],
+		on_hook != null and absf(on_hook.global_basis.get_scale().x - 0.7) < 0.01 and hit != null and absf(hit.global_basis.get_scale().x - 1.4) < 0.01)
+	fig.queue_free()
+	fx.queue_free()
+	await _frames(2)
 
 # Augen (Bug-Liste B9): das Original zeichnet die erste Textur aller Skins einer Spielerfigur außer den Haaren wie body.sdr -
 # deckend, das Alpha der Textur ist die Maske der Hautfarbe (angelica_body.gdshaderinc). Als Alpha-Test fehlten die Augäpfel
