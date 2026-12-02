@@ -9,11 +9,13 @@ extends SceneTree
 # älterer Figuren-Materialien (angelica_model_light.gd prepare: Skin-Shader, Zusatz-Leuchten einmal, Effekte bleiben),
 # Tooltip-Text der Minikarte (printf-Platzhalter).
 # Mit Fenster (Vulkan / GL) zusätzlich Pixel: Figuren-Licht wie Fixed Function in Gamma-Werten (weiß und mit Textur, Wrap),
-# echte Schatten der Sonne auf einer Figur (nur Umgebung + Leuchten) und auf einem Gebäude (höchstens Umgebungslicht).
+# echte Schatten der Sonne auf einer Figur (nur Umgebung + Leuchten) und auf einem Gebäude (gebackene Sonne herausgerechnet,
+# echte dazu: Licht 0,4 = Umgebung 0,2 + gebackene Sonne -> im Licht 0,2 + 0,55 * Sonne, im Schatten 0,2).
 # Ende: "LICHT-TEST OK" (Exit 0) oder "LICHT-TEST FEHLER" (Exit 1).
 # ====================================================
 
 const DayNight = preload("../client/day_night.gd")
+const Server = preload("../server/server.gd")
 const Fog = preload("../client/fog.gd")
 const ML = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const LITMODEL = preload("res://addons/PWE-Manager/ECM/angelica_litmodel.gdshader")
@@ -31,6 +33,7 @@ func _initialize() -> void:
 func _run() -> void:
 	ML.ensure_globals()
 	_day_night()
+	_sun_path()
 	_fog_light()
 	_prepare()
 	_tooltip()
@@ -68,6 +71,46 @@ func _day_night() -> void:
 	_check("Mittag außerhalb Faktor %.2f, im Mondlicht-Gebiet %.2f; Mondlicht Umgebung %s (mind. %s), Helligkeit %.2f" % [dn_day, dn_moon,
 		(l["ambient"] as Color).to_html(false), DayNight.MOON_AMBIENT.to_html(false), d.brightness()],
 		dn_day == 0.0 and dn_moon == 1.0 and (l["ambient"] as Color).r >= DayNight.MOON_AMBIENT.r - 0.001 and d.brightness() > 1.0)
+
+# Wandernde Sonne (L5): mittags die gebackene Richtung, morgens tiefer und seitlich, nie unter MIN_PITCH; Mond nachts;
+# Server-Einstellung tageszeit
+func _sun_path() -> void:
+	var d = DayNight.new()
+	var baked = Vector3(0.47, -0.79, -0.40).normalized()
+	d.fixed_time = (DayNight.DAWN + DayNight.SUN_SET) / 2.0
+	var noon = d.sun_direction(baked)
+	d.fixed_time = 8.0 / 24.0
+	var morning = d.sun_direction(baked)
+	d.fixed_time = 3.6 / 24.0
+	var dawn = d.sun_direction(baked)
+	d.fixed_time = 0.0
+	var midnight = d.sun_direction(baked)
+	var pitch = func(v: Vector3) -> float: return rad_to_deg(asin(-v.y))
+	_check("Sonnenbahn: mittags %.2f° von der gebackenen Richtung, 8 Uhr %.0f° hoch / %.0f° seitlich, Aufgang %.0f° (mind. %.0f°), Mitternacht Mond %.0f°" % [
+		rad_to_deg(noon.angle_to(baked)), pitch.call(morning), rad_to_deg(Vector2(morning.x, morning.z).angle_to(Vector2(baked.x, baked.z))),
+		pitch.call(dawn), rad_to_deg(DayNight.MIN_PITCH), pitch.call(midnight)],
+		noon.angle_to(baked) < 0.001 and pitch.call(morning) < pitch.call(noon) - 5.0 and absf(pitch.call(dawn) - rad_to_deg(DayNight.MIN_PITCH)) < 0.5
+		and pitch.call(midnight) > rad_to_deg(DayNight.MIN_PITCH) - 0.1)
+	var cases = [["22:00", 22.0 / 24.0], ["7:30", 7.5 / 24.0], ["", -1.0], ["25:00", -1.0], ["abc", -1.0]]
+	var bad = cases.filter(func(c): return absf(Server.parse_time_of_day(c[0]) - c[1]) > 0.0001)
+	_check("Server-Einstellung tageszeit: 22:00, 7:30, leer, 25:00, abc%s" % (" - falsch: " + str(bad) if not bad.is_empty() else ""), bad.is_empty())
+	# nachgebildete Nacht (fog.gd): Daten Nacht = Tag -> eigene Nachtwerte; Mondlicht-Gebiet (synth_night aus) nicht
+	var a = {"id": 1, "default": true, "priority": 1, "xform": Transform3D.IDENTITY, "ext": Vector3(1000, 1000, 1000),
+		"day": [10.0, 100.0, Color(0.4, 0.7, 0.8)], "night": [10.0, 100.0, Color(0.4, 0.7, 0.8)], "uw": [1.0, 10.0, Color(0, 0.5, 0.5)],
+		"uw_night": [1.0, 10.0, Color(0, 0.5, 0.5)], "trans_ms": 0,
+		"light": {"ambient": Color(0.43, 0.43, 0.43), "sun": Color(1, 0.8, 0.7), "ambient_n": Color(0.43, 0.43, 0.43), "sun_n": Color(1, 0.8, 0.7)}}
+	var b = a.duplicate(true)
+	var f1 = Fog.new()
+	f1.setup([a], true)
+	f1.update(Environment.new(), 0.1, Vector3.ZERO, 1.0)
+	var f2 = Fog.new()
+	f2.setup([b], false)
+	f2.update(Environment.new(), 0.1, Vector3.ZERO, 1.0)
+	_check("Nachgebildete Nacht: Umgebung %s, Mond %s, Nebel %s (nachgebildet %s); Mondlicht-Gebiet bleibt %s" % [
+		(f1.light()["ambient"] as Color).to_html(false), (f1.light()["sun"] as Color).to_html(false), (f1.current()[2] as Color).to_html(false),
+		str(f1.synthetic), (f2.light()["ambient"] as Color).to_html(false)],
+		f1.synthetic and (f1.light()["ambient"] as Color).r < 0.3 and (f1.light()["sun"] as Color).is_equal_approx(Fog.SYNTH_MOON)
+		and not f2.synthetic and (f2.light()["ambient"] as Color).is_equal_approx(Color(0.43, 0.43, 0.43)))
 
 # Licht und Nebel der Gegend nach dem Faktor (fog.gd), Übergang zu einem anderen Bereich
 func _fog_light() -> void:
@@ -164,6 +207,7 @@ func _pixels() -> void:
 	node.add_child(sun)
 	ML.set_ambient(Color(0.2, 0.2, 0.2))
 	ML.set_light(0.0, 0.0, 1.0)
+	ML.set_sun(Vector3.DOWN, Color(0.4, 0.4, 0.4)) # gebacken wie die echte Sonne: senkrecht, Farbe 0,4
 	# links: Figuren-Skin (weiß), rechts: Gebäude (Vertexfarbe 0,4)
 	var skin = _quad_mesh(ML.skin_material(Color.WHITE, Color.BLACK, null, false, false, 0.0), Vector3(-1.2, 0, 0), true)
 	node.add_child(skin)
@@ -173,7 +217,7 @@ func _pixels() -> void:
 	node.add_child(bld)
 	await _frames(6)
 	var p = await _probe(cam)
-	_check("Ohne Schatten: Skin %d (erwartet 153 = 0,2 + 0,4), Gebäude %d (204 = 0,4 x 2)" % [p[0], p[1]], _near(p[0], 153) and _near(p[1], 204))
+	_check("Ohne Schatten: Skin %d (erwartet 153 = 0,2 + 0,4), Gebäude %d (214 = (0,2 + 0,55 x 0,4) x 2)" % [p[0], p[1]], _near(p[0], 153) and _near(p[1], 214))
 	# Schattenwerfer über beiden (nur Schatten, für die Kamera unsichtbar)
 	var caster = MeshInstance3D.new()
 	caster.mesh = BoxMesh.new()
@@ -189,12 +233,12 @@ func _pixels() -> void:
 	ML.set_light(0.0, 0.0, 1.0, ML.sun_pass(true)) # wie der Client (world_screen.gd _apply_light)
 	await _frames(6)
 	p = await _probe(cam)
-	_check("Im Schatten: Skin %d (erwartet 51 = nur Umgebung 0,2), Gebäude %d (102 = min(0,4; Umgebung 0,2) x 2)" % [p[0], p[1]],
+	_check("Im Schatten: Skin %d (erwartet 51 = nur Umgebung 0,2), Gebäude %d (102 = ohne Sonne 0,2 x 2)" % [p[0], p[1]],
 		_near(p[0], 51) and _near(p[1], 102))
 	caster.layers = 1 # ohne Ebene der Schattenwerfer: kein Schatten (Effekte, Gelände)
 	await _frames(6)
 	p = await _probe(cam)
-	_check("Ohne Schattenwerfer-Ebene kein Schatten: Skin %d, Gebäude %d" % [p[0], p[1]], _near(p[0], 153) and _near(p[1], 204))
+	_check("Ohne Schattenwerfer-Ebene kein Schatten: Skin %d, Gebäude %d" % [p[0], p[1]], _near(p[0], 153) and _near(p[1], 214))
 	# Wrap: Sonne quer zur Fläche -> Anteil (0 + w) / (1 + w)
 	caster.queue_free()
 	sun.shadow_enabled = false

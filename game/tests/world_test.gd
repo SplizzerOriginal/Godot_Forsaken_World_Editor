@@ -102,6 +102,7 @@ const Music = preload("../client/music.gd")
 const Renderer = preload("../client/renderer.gd")
 const ResourceMonitor = preload("../client/resource_monitor.gd")
 const DayNight = preload("../client/day_night.gd")
+const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const VESTRY = 14429
 const ADAM = 14432
@@ -537,21 +538,24 @@ func _hud(w, other) -> void:
 	_key(KEY_ESCAPE, false)
 	await _frames(3)
 	_check("Esc wählt ab", w.target_id == 0 and not h.dlg("TargetPlayer").visible and not h.menu_open())
-	# Seitenrichtige Ansicht (local_player.gd MIRROR_VIEW): Kamera gespiegelt wie Direct3D; Blick nach Norden (+Z): Osten (+X)
+	# Seitenrichtige Ansicht (local_player.gd MIRROR_VIEW): Bild gespiegelt wie Direct3D (mirror_view.gd: normale Kamera, das
+	# fertige 3D-Bild waagrecht gespiegelt - mit gespiegelter Kamera stimmten die Schatten nicht); Blick nach Norden (+Z): Osten (+X)
 	# rechts wie im Original und auf Minimap / Gebietskarte; der Haken der rechten Hand erscheint von hinten rechts; D läuft auf
 	# dem Bildschirm nach rechts, Ziehen mit der rechten Maustaste nach rechts dreht die Ansicht nach rechts (ein Punkt vor der
 	# Kamera wandert nach links); der Mausstrahl trifft, was unter der Maus zu sehen ist
 	var cam: Camera3D = w.player.camera
 	var det = cam.get_camera_transform().basis.determinant()
+	var flip = w.player.get_node_or_null("Spiegelung") != null
+	var sx = func(p: Vector3) -> float: return MirrorView.render_point(cam.get_viewport(), cam.unproject_position(p)).x # Bildschirm-X
 	var q0 = w.player.global_position
 	_key(KEY_D, true)
 	await create_timer(0.3).timeout
 	_key(KEY_D, false)
 	await _physics(3)
 	var q1 = w.player.global_position
-	var strafe = cam.unproject_position(q1).x - cam.unproject_position(q0).x
+	var strafe = sx.call(q1) - sx.call(q0)
 	var ahead = cam.global_position - cam.global_basis.z * 10.0
-	var ax0 = cam.unproject_position(ahead).x
+	var ax0 = sx.call(ahead)
 	var rb = InputEventMouseButton.new()
 	rb.button_index = MOUSE_BUTTON_RIGHT
 	rb.pressed = true
@@ -562,13 +566,13 @@ func _hud(w, other) -> void:
 	rb.pressed = false
 	w.player._unhandled_input(rb)
 	await _frames(2)
-	var ax1 = cam.unproject_position(ahead).x
-	var ray = cam.project_ray_normal(cam.unproject_position(ahead))
+	var ax1 = sx.call(ahead)
+	var ray = cam.project_ray_normal(MirrorView.render_point(cam.get_viewport(), Vector2(ax1, cam.unproject_position(ahead).y)))
 	var yaw0 = w.player.cam_yaw.rotation.y
 	w.player.cam_yaw.rotation.y = PI
 	await _frames(2)
 	var mid_n = w.player.global_position + Vector3(0, 1, 12)
-	var east = cam.unproject_position(mid_n + Vector3(3, 0, 0)).x - cam.unproject_position(mid_n).x
+	var east = sx.call(mid_n + Vector3(3, 0, 0)) - sx.call(mid_n)
 	# rechte Hand: Kamera hinter der Figur (Blickrichtung der Figur), Haken HH_righthandweapon gegenüber der Figurenmitte
 	var hand = 0.0
 	var sk_list = w.player.model.find_children("*", "Skeleton3D", true, false) if w.player.model != null else []
@@ -579,11 +583,11 @@ func _hud(w, other) -> void:
 			w.player.cam_yaw.rotation.y = w.player.model.rotation.y + PI
 			await _frames(2)
 			var hp = sk.global_transform * sk.get_bone_global_pose(bi).origin
-			hand = cam.unproject_position(hp).x - cam.unproject_position(w.player.model.global_position + Vector3(0, hp.y - w.player.model.global_position.y, 0)).x
+			hand = sx.call(hp) - sx.call(w.player.model.global_position + Vector3(0, hp.y - w.player.model.global_position.y, 0))
 	w.player.cam_yaw.rotation.y = yaw0
 	await _frames(2)
-	_check("Seitenrichtige Ansicht: Kamera gespiegelt (Det. %.0f), Blick nach Norden: Osten rechts (%+.0f px), rechte Hand von hinten rechts (%+.0f px), D läuft nach rechts (%+.0f px), Ziehen nach rechts dreht nach rechts (%+.0f px), Mausstrahl %.3f" % [
-		det, east, hand, strafe, ax1 - ax0, ray.dot((ahead - cam.global_position).normalized())], (det < 0.0) == w.LocalPlayer.MIRROR_VIEW
+	_check("Seitenrichtige Ansicht: Bild gespiegelt %s, Kamera normal (Det. %.0f), Blick nach Norden: Osten rechts (%+.0f px), rechte Hand von hinten rechts (%+.0f px), D läuft nach rechts (%+.0f px), Ziehen nach rechts dreht nach rechts (%+.0f px), Mausstrahl %.3f" % [
+		str(flip), det, east, hand, strafe, ax1 - ax0, ray.dot((ahead - cam.global_position).normalized())], flip == w.LocalPlayer.MIRROR_VIEW and det > 0.0
 		and (east > 0.5) == w.LocalPlayer.MIRROR_VIEW and (hand > 0.5) == w.LocalPlayer.MIRROR_VIEW and q1.distance_to(q0) > 0.3
 		and strafe > 0.5 and ax1 < ax0 - 0.5 and ray.dot((ahead - cam.global_position).normalized()) > 0.999) # ohne Fenster nur 64 px breit
 	# Chat
@@ -1306,17 +1310,18 @@ func _mage_projectile(w) -> void:
 func _light(w) -> void:
 	var dn_obj = w.day_night
 	var lag = absf(dn_obj.server_unix() - Time.get_unix_time_from_system())
-	_check("Server-Uhr aus world_ready: Abstand %.1f s, Zone %d s; Realm %s, Region %s, Server %s" % [lag, dn_obj.zone,
-		w.server_info.get("realm", ""), w.server_info.get("region", ""), w.server_info.get("server", "")],
-		dn_obj.has_time and lag < 5.0 and str(w.server_info.get("server", "")) != "")
+	var fixed = dn_obj.fixed_time # Test-Server mit tageszeit=12:00 (run_all.gd)
+	_check("Server-Uhr aus world_ready: Abstand %.1f s, Zone %d s, feste Tageszeit %.3f (Test-Server 12:00); Realm %s, Region %s, Server %s" % [lag, dn_obj.zone,
+		fixed, w.server_info.get("realm", ""), w.server_info.get("region", ""), w.server_info.get("server", "")],
+		dn_obj.has_time and lag < 5.0 and str(w.server_info.get("server", "")) != "" and (fixed < 0.0 or absf(fixed - 0.5) < 0.001))
 	var want = DayNight.factor(dn_obj.time_of_day())
 	var sun: DirectionalLight3D = w.map_root.get_node_or_null("Sun")
 	var env: Environment = w._environment()
 	var l: Dictionary = w.fog.light() if w.fog != null else {}
 	_check("Tag-Nacht-Faktor %.3f (Tageszeit %.3f -> %.3f), Sonne %s, Umgebung %s wie die Gegend, Licht der Map nicht mehr umgeschaltet" % [
 		w.dn, dn_obj.time_of_day(), want, sun.light_color.to_html(false) if sun != null else "-", env.ambient_light_color.to_html(false) if env != null else "-"],
-		absf(w.dn - want) < 0.01 and not l.is_empty() and sun != null and sun.light_color.is_equal_approx(l["sun"])
-		and env.ambient_light_color.is_equal_approx(l["ambient"]) and w.tiles != null and not w.tiles.Switch_Light)
+		absf(w.dn - want) < 0.01 and not l.is_empty() and sun != null and _close(sun.light_color, l["sun"])
+		and _close(env.ambient_light_color, l["ambient"]) and w.tiles != null and not w.tiles.Switch_Light)
 	var area = w.fog.area_at(w.player.global_position) if w.fog != null else {}
 	for t in [[0.0, 1.0], [0.5, 0.0]]:
 		dn_obj.fixed_time = t[0]
@@ -1328,9 +1333,21 @@ func _light(w) -> void:
 		var g = w._light_key[3] if w._light_key.size() > 3 else null
 		_check("Feste Tageszeit %02d:00: Faktor %.2f, Nacht %s, Sonne %s (Bereich %s), Shader-Wert %s" % [int(t[0] * 24.0), w.dn,
 			str(w.tiles.Night), sun.light_color.to_html(false), sun_want.to_html(false), str(g)],
-			absf(w.dn - t[1]) < 0.001 and w.tiles.Night == (t[1] > 0.5) and sun.light_color.is_equal_approx(sun_want)
+			absf(w.dn - t[1]) < 0.001 and w.tiles.Night == (t[1] > 0.5) and _close(sun.light_color, sun_want)
 			and g != null and absf(float(g) - t[1]) < 0.002)
-	dn_obj.fixed_time = -1.0
+	# wandernde Sonne (L5): mittags die gebackene Richtung, morgens eine andere
+	dn_obj.fixed_time = (DayNight.DAWN + DayNight.SUN_SET) / 2.0
+	await _frames(2)
+	var noon_dir = -sun.global_basis.z
+	dn_obj.fixed_time = 8.0 / 24.0
+	await _frames(2)
+	var morning_dir = -sun.global_basis.z
+	_check("Sonne wandert: mittags %.2f° von der gebackenen Richtung, 8 Uhr %.0f° davon; Gelände wirft Schatten %s" % [
+		rad_to_deg(noon_dir.angle_to(w._sun_base)), rad_to_deg(morning_dir.angle_to(w._sun_base)),
+		str(w.map_nodes("Terrain").all(func(t): return t.find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.layers & ModelLight.SHADOW_LAYER)))],
+		noon_dir.angle_to(w._sun_base) < 0.01 and morning_dir.angle_to(w._sun_base) > deg_to_rad(10.0)
+		and w.map_nodes("Terrain").all(func(t): return t.find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.layers & ModelLight.SHADOW_LAYER)))
+	dn_obj.fixed_time = fixed
 	await _frames(2)
 	# NPCs: Licht-Teil und Zusatz-Leuchten
 	var n_ok = 0
@@ -1387,6 +1404,10 @@ func _light(w) -> void:
 	await _frames(1)
 	_check("Regler Schatten: 0 -> aus %s, 4 -> 320 m %s, Verwerfen -> Stufe %d" % [str(off), str(far), w.shadow_level],
 		off and far and w.shadow_level == saved and sun.shadow_enabled == (saved > 0))
+
+# Farben gleich bis auf die Schwelle, ab der der Client das Licht nachführt (world_screen.gd _near)
+static func _close(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.01 and absf(a.g - b.g) < 0.01 and absf(a.b - b.b) < 0.01
 
 # Liegt node in einem Effekt (CoGfx: Knoten mit Skript aus GFX/) unter stop?
 func _in_gfx(node: Node, stop: Node) -> bool:

@@ -263,8 +263,9 @@ func _start_server(fresh: bool) -> bool:
 		for f in DirAccess.get_files_at(SERVER_DIR):
 			DirAccess.remove_absolute(SERVER_DIR.path_join(f))
 	DirAccess.remove_absolute(SERVER_DIR.path_join("server.log"))
+	# Tageszeit fest auf Mittag (Server-Einstellung tageszeit): Licht und Nebel der Welt-Tests hängen nicht von der Uhr ab
 	var p = Proc.new(PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"), GAME_MAIN, "--",
-		"--server", "--port=%d" % port, "--dir=" + SERVER_DIR, "--debug_commands"]), DIR.path_join("server_%s.log" % ("frisch" if fresh else "neustart")))
+		"--server", "--port=%d" % port, "--dir=" + SERVER_DIR, "--debug_commands", "--tageszeit=12:00"]), DIR.path_join("server_%s.log" % ("frisch" if fresh else "neustart")))
 	var end = Time.get_ticks_msec() + 90000
 	while p.pump() and not p.out.contains("Bereit, warte auf Spieler") and Time.get_ticks_msec() < end:
 		await create_timer(0.2).timeout
