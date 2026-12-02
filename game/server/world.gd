@@ -194,6 +194,7 @@ func tick() -> void:
 	for map_name in npc_maps:
 		npc_maps[map_name].moves.clear()
 		npc_maps[map_name].died.clear()
+		npc_maps[map_name].death_info.clear()
 	for peer in players:
 		var p = players[peer]
 		var visible = {}
@@ -267,7 +268,7 @@ func _npc_view(peer: int, p: Dictionary) -> void:
 	if not gone.is_empty():
 		net.push(peer, "npc_leave", {"ids": gone, "die": false})
 	if not dead.is_empty():
-		net.push(peer, "npc_leave", {"ids": dead, "die": true})
+		net.push(peer, "npc_leave", _death_msg(dead, nm))
 	for i in range(0, enter.size(), NPC_BATCH):
 		net.push(peer, "npc_enter", {"list": enter.slice(i, i + NPC_BATCH)})
 	for e in enter:
@@ -297,7 +298,18 @@ func _npc_changes(peer: int, nm, seen: Dictionary) -> void:
 			var o = nm.objects[id]
 			net.push(peer, "npc_move", _npc_move(o, nm))
 	if not dead.is_empty():
-		net.push(peer, "npc_leave", {"ids": dead, "die": true})
+		net.push(peer, "npc_leave", _death_msg(dead, nm))
+
+# Meldung npc_leave für gestorbene: dazu je ID Rückstoß und Seelen-Kugeln des Todes (combat.gd, Video-Fahrplan V5), falls es sie gab
+static func _death_msg(dead: Array, nm) -> Dictionary:
+	var msg = {"ids": dead, "die": true}
+	var info = {}
+	for id in dead:
+		if nm.death_info.has(id):
+			info[str(id)] = nm.death_info[id]
+	if not info.is_empty():
+		msg["info"] = info
+	return msg
 
 # ====================================================
 # ZIEL UND CHAT -> [Code, Daten]

@@ -21,7 +21,8 @@ extends RefCounted
 # ein Gang zu einem Punkt bis WANDER_RANGE m um den Geburtsort, höchstens WANDER_TIME s lang
 # (ai_rest_task / session_npc_cruise). Pfade aus path.sev fehlen noch.
 # Tod (kill): Respawn nach dwRefresh des Eintrags, sonst der Vorlage (1 s - 30 Tage), nur bei
-# Gebieten mit "auto_revive"; neu an zufälliger Stelle mit neuer ID.
+# Gebieten mit "auto_revive"; neu an zufälliger Stelle mit neuer ID. Rückstoß der Leiche (knock_back_pos) und Seelen-Kugeln
+# legt combat.gd in death_info ab, world.gd verteilt sie mit dem Tod (Video-Fahrplan V5).
 # Monster aus Fertigkeiten (spawn_minor, genMob): ohne Gebiet, auf dem Boden an der gegebenen Stelle, verschwinden nach ihrer
 # Lebensdauer und kommen nach dem Tod nicht wieder.
 # Sichtgitter: Zellen zu CELL m; visible() liefert die IDs im Umkreis.
@@ -49,6 +50,7 @@ const MIN_WALK = 0.05 # m/s, langsamer = steht
 const REFRESH_MAX = 2592000
 const POINT = 0.001 # Bereich ohne Ausdehnung
 const MINE_REFRESH = 30
+const KNOCK_STEP = 0.5 # m: Schritte beim Rückstoß (knock_back_pos)
 
 var map_name = ""
 var folder = ""
@@ -58,6 +60,7 @@ var objects = {} # ID -> Figur (siehe _spawn)
 var cells = {} # Vector2i -> {ID: true}
 var moves: Array = [] # IDs, die seit dem letzten Verteilen losgelaufen sind
 var died: Array = [] # IDs, die seit dem letzten Verteilen gestorben sind
+var death_info = {} # ID -> {knock, soul} der Gestorbenen (combat.gd), mit died verteilt
 var counts = {"monsters": 0, "npcs": 0, "mines": 0, "areas": 0, "events": 0, "unknown": 0}
 var mine_templates = {} # Sammelpunkt-Vorlagen (inventory.gd mines), vor load_spawns setzen
 var unknown = {} # Vorlagen-IDs ohne Werte
@@ -387,6 +390,39 @@ func floor_y(x: float, z: float, want_y: float) -> float:
 	var h = terrain.height(x, z)
 	var layer: int = movemap.which_layer(c, want_y - h)
 	return h + movemap.dh(layer, c.x, c.y) if layer >= 0 else NAN
+
+# Rückstoß einer Leiche (Video-Fahrplan V5) wie gnpc_imp::KnockBack -> path_finding::GetKnockBackPos (PathfindMap::Move): von
+# pos waagrecht in Richtung dir bis dist m, auf der Ebene der Wegekarte unter pos bis vor das erste unbegehbare Feld; Höhe =
+# Boden dieser Ebene. Ohne Wegekarte das Gelände (mit dem Abstand von pos), ohne Höhen bleibt y
+func knock_back_pos(pos: Vector3, dir: Vector2, dist: float) -> Vector3:
+	if dir.length() < 0.001 or dist <= 0.0:
+		return pos
+	var d = dir.normalized()
+	var layer = -1
+	var over = 0.0
+	if terrain != null:
+		over = pos.y - terrain.height(pos.x, pos.z)
+		if movemap != null:
+			layer = movemap.which_layer(movemap.cell_of(pos.x, pos.z), over)
+			if layer < 0:
+				return pos # steht nicht auf der Wegekarte: kein Rückstoß
+	var last = pos
+	var step = KNOCK_STEP
+	var a = step
+	while a < dist + step * 0.5:
+		var w = Vector2(pos.x, pos.z) + d * minf(a, dist)
+		var y = pos.y
+		if terrain != null:
+			var h = terrain.height(w.x, w.y)
+			y = h + over
+			if layer >= 0:
+				var c: Vector2i = movemap.cell_of(w.x, w.y)
+				if not movemap.passable(layer, c.x, c.y):
+					break
+				y = h + movemap.dh(layer, c.x, c.y)
+		last = Vector3(w.x, y, w.y)
+		a += step
+	return last
 
 # Höhe beim Umherlaufen: auf derselben Ebene bleiben (Boden der Wegekarte), sonst wie bisher derselbe Abstand zum Gelände
 func _walk_y(x: float, z: float, cur_y: float, home: Vector3) -> float:

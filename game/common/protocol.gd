@@ -166,17 +166,19 @@ extends RefCounted
 #   npc_enter {list: [[id, Vorlage, x, y, z, Richtung, Stufe, Gang], ...]}  kommen in Sicht
 #             Gang = [] (steht) oder [Ziel x, y, z, Tempo m/s] (läuft gerade dorthin)
 #   npc_move  {id, pos, to, speed}  läuft von pos nach to und bleibt dort stehen
-#   npc_leave {ids, die}            aus der Sicht bzw. gestorben (die = true)
+#   npc_leave {ids, die, info}      aus der Sicht bzw. gestorben (die = true); info (nur Tode mit Rückstoß / Kugeln): {"ID":
+#             {knock: [x, y, z] Ziel des Rückstoßes der Leiche, soul: {to: Spieler-ID, n: [grün, gelb]} Seelen-Kugeln}}
 # Zustand: MOVE_STAND, MOVE_WALK, MOVE_RUN, MOVE_JUMP
 # Version 26 (Himmel-Fahrplan, eigene Gegenstände): clock / world_ready moon (feste Mondphase 0 .. 1 von Hand, -1 =
 #   Mondkalender); free_item {id} -> {pos} eigener Gegenstand gratis in die Tasche (custom_items.gd free, z.B. Trank der
 #   Vollendung aus Shylias Markt; BAD_REQUEST, BAG_FULL); item_use auf einen eigenen Gegenstand mit Wirkung (Trank der
 #   Vollendung: nach 2 s Höchststufe wie ein Aufstieg, stats) bzw. LEVEL_MAX, wenn die Figur sie schon hat
+# Version 27 (Video-Fahrplan V5): npc_leave mit info (Rückstoß der Leiche, Seelen-Kugeln zum Spieler)
 # VERSION bei jeder Änderung erhöhen, die ältere Clients nicht verstehen.
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 26
+const VERSION = 27
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach

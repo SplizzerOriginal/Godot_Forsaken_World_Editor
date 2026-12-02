@@ -35,7 +35,15 @@ extends RefCounted
 # ein unverwundbares Opfer (invincible) nimmt keinen Schaden (hit mit immune).
 # Meldungen: hit {src, dst, dmg, miss, crit, hp, max_hp} an alle in Sicht des Opfers, die / revive
 # {id, pos} (Spieler) an alle in Sicht, kill {id, tid, exp, bind} an den Spieler; Monster-Tod über
-# npc_leave {die: true}, Monster-Gänge über npc_move (world.gd).
+# npc_leave {die: true, info}, Monster-Gänge über npc_move (world.gd).
+# Seelen-Kugeln und Rückstoß beim Tod (Video-Fahrplan V5) wie gnpc_imp::DispatchEnergy / OnDeath: je Art der Vorlage (soul =
+# soul_drop) mit Wahrscheinlichkeit prop eine Anzahl gleichverteilt in average +- var (roll_energy); grün (0, XP-Energie)
+# fliegt als Kugeln zum Spieler (GM_MSG_RECV_ENERGY_BEGIN -> drop_energy nur mit grünen; die gelbe Art 1 zeigt der Client
+# dann als eine Kugel - bei uns, wenn es Seelenmünzen gab, die weiter aus money kommen). Fällt etwas (grün oder Seelenmünzen)
+# und ist das Monster kein Boss, stößt der Tod die Leiche KNOCK_DIST m vom Angreifer weg (KnockBack, auf der Wegekarte bis
+# vor das erste Hindernis, npcs.gd knock_back_pos). Beides geht mit dem Tod an die Zuschauer (npcs.gd death_info:
+# {knock: [x, y, z], soul: {to, n: [grün, gelb]}}). Grüne Energie selbst (Anima-Leiste, InjectEnergy) und die Strafe nach
+# Stufenabstand (GetEnergyDropPunishment) fehlen noch.
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
@@ -50,6 +58,7 @@ const COMBAT_TIME = 10.0
 const REVIVE_HP = 0.1
 const AI_RATE = 0.25 # s zwischen den Entscheidungen der Monster
 const IMMUNE = {"dmg": 0, "miss": false, "crit": false, "immune": true} # Treffer auf ein unverwundbares Opfer
+const KNOCK_DIST = 10.0 # m Rückstoß der Leiche (gnpc_imp::OnDeath: KnockBack(..., 10.f))
 
 var world # world.gd
 var net
@@ -102,7 +111,7 @@ func monster_props(nm, o: Dictionary) -> Dictionary:
 		"range": float(t.get("attack_range", 1.0)), "size": float(t.get("size", 1.0)), "run": maxf(0.5, float(t.get("run", 3.0))),
 		"sight": float(t.get("sight", 10.0)), "aggressive": int(t.get("aggressive", 0)) != 0,
 		"aggro_range": float(t.get("aggro_range", 28.0)), "aggro_time": float(t.get("aggro_time", 20.0)),
-		"return_home": int(t.get("return_home", 1)) != 0}
+		"return_home": int(t.get("return_home", 1)) != 0, "boss": int(t.get("boss", 0)) != 0, "soul": t.get("soul", [])}
 	return o["prop"]
 
 func player_props(p: Dictionary) -> Dictionary:
@@ -289,8 +298,30 @@ func _monster_dies(peer: int, p: Dictionary, nm, o: Dictionary, now: float) -> v
 	else:
 		bind = 0
 	net.push(peer, "kill", {"id": o["id"], "tid": o["tid"], "exp": exp, "bind": bind})
+	var energy = roll_energy(mp.get("soul", []))
+	var info = {}
+	var away = Vector2(o["pos"].x - p["pos"].x, o["pos"].z - p["pos"].z)
+	if (energy[0] > 0 or bind > 0) and not mp.get("boss", false) and away.length() > 0.001:
+		var to: Vector3 = nm.knock_back_pos(o["pos"], away, KNOCK_DIST)
+		info["knock"] = [to.x, to.y, to.z]
+	if energy[0] > 0:
+		info["soul"] = {"to": p["id"], "n": [energy[0], 1 if bind > 0 else 0]}
+	if not info.is_empty():
+		nm.death_info[int(o["id"])] = info
 	if quests != null:
 		quests.kill(peer, p, int(o["tid"]))
+
+# Seelen-Energie eines Todes wie gnpc_imp::DispatchEnergy (ohne Stufenstrafe): soul = [[prop, average, var], ...] der Vorlage
+# -> [grün, gelb]; je Art mit Wahrscheinlichkeit prop gleichverteilt average +- var, mindestens 0, grün höchstens 255
+static func roll_energy(soul: Array) -> Array:
+	var out = [0, 0]
+	for i in mini(2, soul.size()):
+		var d: Array = soul[i]
+		if d.size() < 3 or randf() > float(d[0]):
+			continue
+		var n = maxi(0, randi_range(int(d[1]) - int(d[2]), int(d[1]) + int(d[2])))
+		out[i] = mini(n, 255) if i == 0 else n
+	return out
 
 # Monster einer Map: Aggro, Verfolgen, Zuschlagen, Zurücklaufen
 func _monsters(nm, map_name: String, now: float) -> void:
