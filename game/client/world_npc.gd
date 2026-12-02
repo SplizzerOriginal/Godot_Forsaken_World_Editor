@@ -15,7 +15,11 @@ extends Node3D
 # Klick-Auswahl: Kapsel in Modellhöhe auf Ebene PICK_LAYER (Meta "pick_id" = ID, local_player.gd).
 # Quest-Symbol über dem Namen (set_quest_icon, Bild aus quest_data.gd: annehmbar / abschließbar ...).
 # Kampf (configs\actions_npc.txt): play_attack 普通攻击1 / 2 (sonst 攻击1 / 攻击), play_hurt 受伤1,
-# die 死亡 - danach liegt die Leiche CORPSE_TIME s und verschwindet; face dreht zum Gegner.
+# die 死亡; face dreht zum Gegner. Im Kampf (bis FIGHT_HOLD s nach dem letzten eigenen Angriff oder Treffer) steht das
+# Monster in der Kampfhaltung 战斗站立 statt 站立, ohne Leerlauf-Bewegungen (Video-Fahrplan V4; Video 1: gesenkter Kopf).
+# Tod: der Server meldet bei Monstern ohne Leichenzeit (dead_body_exist_time 0, fast alle) das Verschwinden gleich mit dem
+# Tod (gs/npc.cpp GM_MSG_OBJ_ZOMBIE_END) - die Sterbe-Aktion läuft ganz durch (world_screen.gd führt sie in corpses weiter),
+# die Leiche liegt CORPSE_HOLD s und blendet in CORPSE_FADE s aus (Video 1: das Wildschwein bäumt sich auf und ist bald weg).
 # ====================================================
 
 const ACT_STANDS = ["站立", "动作", "休闲"] # erste vorhandene = Stehen
@@ -25,7 +29,11 @@ const ACT_IDLES = ["休闲", "休闲1"]
 const ACT_ATTACKS = ["普通攻击1", "普通攻击2", "攻击1", "攻击"]
 const ACT_HURTS = ["受伤1", "受伤"]
 const ACT_DIE = "死亡"
-const CORPSE_TIME = 2.5
+const ACT_FIGHT_STAND = "战斗站立"
+const FIGHT_HOLD = 6.0 # s Kampfhaltung nach dem letzten Angriff / Treffer (wie die Figur, local_player.gd FIGHT_TIME)
+const CORPSE_HOLD = 0.4 # s nach dem Ende der Sterbe-Aktion
+const CORPSE_FADE = 0.5 # s Ausblenden der Leiche
+const CORPSE_NO_ACTION = 1.5 # s Leiche ohne Sterbe-Aktion
 const RUN_FROM = 2.5 # m/s
 const IDLE_MIN = 8.0
 const IDLE_MAX = 20.0
@@ -57,6 +65,8 @@ var speed = 0.0
 var _dir = 0.0
 var _idle_t = 0.0
 var _idle_end = 0.0
+var _fight_t = 0.0 # s Kampfhaltung übrig
+var _fade_t = -1.0 # s Ausblenden der Leiche (>= 0: läuft)
 
 
 # entry: [id, Vorlage, x, y, z, Richtung, Stufe, Gang]; scene: PackedScene oder null;
@@ -206,18 +216,23 @@ func play_attack() -> String:
 	if acts.is_empty() or dead:
 		return ""
 	var a = acts[randi() % acts.size()]
+	_fight_t = FIGHT_HOLD
 	_play_once(a)
 	return a
 
 func play_hurt() -> void:
-	if dead or target != null or _idle_end > 0.0:
+	if dead:
+		return
+	_fight_t = FIGHT_HOLD
+	if target != null or _idle_end > 0.0:
 		return
 	for a in ACT_HURTS:
 		if _has(a):
 			_play_once(a)
 			return
+	_play(_stand()) # ohne Treffer-Aktion gleich in die Kampfhaltung
 
-# Tod: Sterbe-Aktion, keine Auswahl mehr, nach CORPSE_TIME s weg
+# Tod: Sterbe-Aktion bis zum Ende, keine Auswahl mehr, dann CORPSE_HOLD s liegen und CORPSE_FADE s ausblenden
 func die() -> void:
 	dead = true
 	target = null
@@ -228,10 +243,21 @@ func die() -> void:
 	if pick != null:
 		pick.queue_free()
 		pick = null
+	var hold = CORPSE_NO_ACTION
 	if _has(ACT_DIE):
 		anim.get_animation(ACT_DIE).loop_mode = Animation.LOOP_NONE
 		anim.play(ACT_DIE, 0.1)
-	get_tree().create_timer(CORPSE_TIME).timeout.connect(queue_free)
+		hold = anim.get_animation(ACT_DIE).length + CORPSE_HOLD
+	get_tree().create_timer(hold).timeout.connect(_start_fade)
+
+# Leiche ausblenden (Durchsichtigkeit aller Netze, auch der CoGfx-Modelle), dann weg
+func _start_fade() -> void:
+	_fade_t = 0.0
+	if not is_instance_valid(model):
+		queue_free()
+
+func is_fading() -> bool:
+	return _fade_t >= 0.0
 
 func _play_once(act: String) -> void:
 	anim.get_animation(act).loop_mode = Animation.LOOP_NONE
@@ -243,7 +269,19 @@ func _process(delta: float) -> void:
 	if model != null and absf(angle_difference(model.rotation.y, _dir)) > TURN_DONE:
 		model.rotation.y = lerp_angle(model.rotation.y, _dir, clampf(TURN_RATE * delta, 0.0, 1.0))
 	if dead:
+		if _fade_t >= 0.0:
+			_fade_t += delta
+			var a = clampf(_fade_t / CORPSE_FADE, 0.0, 1.0)
+			if model != null:
+				for g in model.find_children("*", "GeometryInstance3D", true, false):
+					(g as GeometryInstance3D).transparency = a
+			if _fade_t >= CORPSE_FADE:
+				queue_free()
 		return
+	if _fight_t > 0.0:
+		_fight_t -= delta
+		if _fight_t <= 0.0 and target == null and _idle_end <= 0.0:
+			_play(_stand()) # Kampf vorbei: wieder normal stehen
 	if target != null:
 		var to: Vector3 = target
 		var flat = Vector2(to.x - position.x, to.z - position.z)
@@ -259,11 +297,13 @@ func _process(delta: float) -> void:
 			var y = lerpf(position.y, to.y, step / rest)
 			position = Vector3(position.x + f.x, _ground(position.x + f.x, y, position.z + f.y), position.z + f.y)
 		return
-	# stehend: ab und zu eine Leerlauf-Bewegung
+	# stehend: ab und zu eine Leerlauf-Bewegung (nicht im Kampf)
 	if _idle_end > 0.0:
 		_idle_end -= delta
 		if _idle_end <= 0.0:
 			_play(_stand())
+		return
+	if _fight_t > 0.0:
 		return
 	_idle_t -= delta
 	if _idle_t <= 0.0:
@@ -282,6 +322,8 @@ func _ground(x: float, y: float, z: float) -> float:
 	return hit["position"].y if not hit.is_empty() else y
 
 func _stand() -> String:
+	if _fight_t > 0.0 and _has(ACT_FIGHT_STAND):
+		return ACT_FIGHT_STAND
 	for act in ACT_STANDS:
 		if _has(act):
 			return act

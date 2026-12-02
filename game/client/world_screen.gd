@@ -241,6 +241,7 @@ var target_id = 0
 var target_kind = ""
 var remotes = {} # Figuren-ID -> remote_player.gd
 var npcs = {} # NPC-ID -> world_npc.gd
+var corpses: Array = [] # gestorbene NPCs (schon aus npcs) bis sie verschwinden: anim_lod führt ihre Aktion weiter (Video-Fahrplan V4)
 var anim_lod = AnimLod.new() # schiebt die Animationen von NPCs, fremden Figuren und Map-Modellen weiter (nah oft, fern selten)
 var npc_data: NpcData
 var quest_data: QuestData
@@ -1190,6 +1191,8 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 				var n = npcs.get(int(id))
 				_forget_buffs(int(id)) # auch beim Tod: die Effekte enden (der Server vergisst sie ohne Meldung)
 				if n != null:
+					if data.get("die", false):
+						corpses.append(n) # Sterbe-Aktion und Ausblenden laufen weiter, auch ohne Eintrag in npcs
 					if data.get("die", false) and attack_fx != null:
 						attack_fx.after_impacts(n, n.die) # stirbt sichtbar erst nach dem Einschlag
 					elif data.get("die", false):
@@ -1374,7 +1377,9 @@ func _add_npc(e) -> void:
 # Modelle der Warteschlange bauen (je Bild höchstens BUILD_BUDGET_US, mindestens eins); Ring
 # unter dem Ziel und Minimap nachführen
 func _process(delta: float) -> void:
-	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values())
+	if not corpses.is_empty():
+		corpses = corpses.filter(func(c): return is_instance_valid(c))
+	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values() + corpses)
 	_update_ring()
 	_update_day_night(delta)
 	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)

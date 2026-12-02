@@ -423,7 +423,9 @@ In der Welt
   (gfx\SkillAttack\): Flug-GFX vom Angreifer zum Ziel (der Energieball des Magiers, 30 m/s im
   Bogen) und beim Einschlag das Treffer-GFX am Ziel (Funken, Blut, Blitz ... - auch für Monster).
   Erst mit dem Einschlag erscheinen Schadenszahl, Treffer-Aktion und das Leben im Ziel-Fenster;
-  ein Monster bzw. die eigene Figur stirbt sichtbar erst danach. Die GFX baut der Client zur Laufzeit
+  ein Monster bzw. die eigene Figur stirbt sichtbar erst danach: das Monster spielt seine Sterbe-Aktion
+  ganz (das Wildschwein bäumt sich auf und bricht zusammen), liegt kurz und blendet aus. Im Kampf steht es
+  zwischen seinen Angriffen in der Kampfhaltung (战斗站立), danach wieder normal. Die GFX baut der Client zur Laufzeit
   aus den Spieldaten (nichts wird geschrieben; die eigenen schon im Ladebildschirm).
   Waffen: außerhalb des Kampfes auf dem Rücken (Schwert, Stab, Zepter, Harfe, Gewehr, Hammer, Kreuz,
   Sense - Ruhe-Haken HH_背_<Waffenart> des Skeletts) bzw. am Gürtel (Dolche, HH_腰_右 / 左); der
