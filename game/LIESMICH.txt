@@ -190,6 +190,12 @@ In der Welt
   目标被选中*.gfx: je Monster / NPC die Variante und Größe aus den Spieldaten, z.B. der weiß-goldene Ring der
   Wildschweine; die eigene Figur und andere Spieler den Grund-Ring), flach auf dem Boden unter dem Ziel. Effekt-Flächen,
   die das Original auf den Boden legt (MatchSurface, z.B. Fallen- und Frostkreise), liegen ebenfalls flach.
+  Namen wie im Original: Monster-Namen nur am gewählten Monster und dem unter dem Mauszeiger, darunter am gewählten
+  Monster (bzw. Spieler) der rote Lebensbalken; NPC- und Spielernamen bis 25 m (gewählt / unter der Maus auch weiter).
+  Schwebende Zahlen sind die Bilder des Originals (surfaces\InGame): eigener Normalangriff weiß, eigene Fertigkeit gelb,
+  Schaden an der eigenen Figur rot mit Minus, Krit mit "KritTreffer" davor und größer, "Verfehlt" / "Immun", Heilung grün,
+  "EXP" türkis über dem Kopf; Treffer zwischen anderen zeigen keine Zahl. Aktions-Effekte blenden am Ende ihrer Aktion über
+  FadeOut (meist 1 s) aus, statt schlagartig zu verschwinden.
   Chat: Enter öffnet die Eingabe (Figur bleibt stehen), Enter sendet "Sagen" an alle im Umkreis
   120 m, Esc schließt die Eingabe. Höchstens 120 Zeichen, 5 Nachrichten in 5 s; Wörter der
   Wortliste werden durch * ersetzt.
