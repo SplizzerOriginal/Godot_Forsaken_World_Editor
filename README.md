@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -42,6 +42,16 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Items**
 - New *Potion of Completion* (Trank der Vollendung): free and unlimited in the "Gratis EXP" tab of Shylia's Market;
   right-click in the bag drinks it (2 s) and raises the character to the maximum level 80.
+
+**Effects** (compared with recordings of the original game)
+- Skill effects now appear where the original places them: offset and rotation from the model file are applied, e.g.
+  the two sweeping arcs of the assassin's *Ermorden* (Assassinate) now swing at chest height around the character and
+  the target instead of lying flat on the ground. This affects most skills of all classes.
+- Effects keep their own base size from the effect file (about one in five effects has one, e.g. the ice ball or the
+  thrown dagger), which skill, flight and hit effects used to replace.
+- Effects on scaled bones sit in the right place: the wild boar's eyes glow again (the glow used to lie on the ground
+  under its chin).
+- Needs a new **EXPORT** for the standalone game (effects stored with the monster models).
 
 </details>
 
