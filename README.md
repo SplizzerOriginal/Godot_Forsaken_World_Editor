@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -23,6 +23,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
   mouse picking and 3D sound follow the flipped view as before. Characters and monsters cast clearly visible shadows.
 - Maps whose data has no night (e.g. the human and elf starting areas) get a generated night with darker, bluish light and
   fog; all nights are a bit darker.
+- Note: as in the original, one game day lasts 4 real hours, while the minimap shows the real server clock; at 18:20
+  server time it is 14:00 in the game.
 - Manual time of day: in the SERVER dock, tick "manuell" and move the slider (0:00 – 23:45); the running server switches
   everyone in the world at once. Unticked, day and night follow the server clock. The same value is the server setting
   `tageszeit` (`HH:MM`).
@@ -34,7 +36,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Sun with a red-orange glow at sunrise and sunset, at night the moon and twinkling stars. The moon phase follows the real
   lunar calendar; in the SERVER dock it can be set by hand like the time of day ("Mond: manuell", server setting
   `mondphase` = day of the lunar cycle 0 – 29). The half moon is drawn as a rounded crescent, and the dark part shimmers
-  faintly in earthshine in front of the sky.
+  faintly in earthshine in front of the sky. Stars no longer shine through the moon.
 - The Sleeping Jungle has its own swamp sky (an unused sky from the game data) with matching misty fog.
 - In OpenGL, trees and buildings were red at night; their night colours now show correctly in both renderers.
 - Needs a new **EXPORT** (sky images for the standalone game, night colours of buildings).
@@ -56,7 +58,18 @@ an editor plugin that reads the original game data, plus a playable client/serve
   get the basic ring.
 - Effect surfaces that the original lays onto the ground (traps, frost and light circles, the target rings; 266 effect
   files) now lie flat; they used to stand upright with their lower half sunk into the ground.
-- Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects).
+- Skill effects fade out at the end of their action like in the original (usually over one second) instead of
+  disappearing at once, e.g. the arc of *Stich der Qual*.
+- The exported client now contains the target rings (they were missing from the export).
+- Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
+
+**Combat display**
+- Floating numbers use the original images from the game data: white italic digits for your normal attacks, yellow for
+  your skills, red with a minus for damage you take, "KritTreffer" in front of bigger critical hits, "Verfehlt" and
+  "Immun", green heals and a turquoise "EXP" above your head. They jump out, drift aside and fade like in the original.
+  Only hits that involve your own character show a number.
+- Monster names appear only on the selected monster and the one under the mouse cursor, with a red health bar under the
+  selected target; NPC and player names show up to 25 m, as with the original's default settings.
 
 **Monsters**
 - Killed monsters play their whole death animation again (the wild boar rears up and collapses), lie for a moment and
