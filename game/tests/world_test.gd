@@ -55,7 +55,8 @@ extends SceneTree
 # 301-321 auf Stufe 2), Rechtsklick legt ab und wieder an, Johnny schließt 5679 ab (Stufe 3).
 # Kampf (Schritt 9): Johnny gibt 5680, die Verfolgung zählt die Beute; zweiter Klick auf ein Wildschwein
 # läuft hin und greift an (Angriffs-Aktion, schwebende Zahlen, Leben im Ziel-Fenster), W beendet den
-# Angriff, das Wildschwein schlägt zurück, stirbt sichtbar, Chat "6 EXP"; zehn Stück, 5680 bei Lady
+# Angriff, das Wildschwein schlägt zurück (zwischen seinen Angriffen in der Kampfhaltung 战斗站立), stirbt sichtbar (die
+# Sterbe-Aktion läuft durch, die Leiche blendet aus), Chat "6 EXP"; zehn Stück, 5680 bei Lady
 # Vestry abschließen; jeder Treffer zeigt beim Einschlag (Angriffspunkt der Aktion) sein Treffer-GFX, erst
 # dann die Zahl; ein Magier schießt seinen Energieball (Flug-GFX) und die Wirkung kommt mit dem Einschlag;
 # im Kampf hängt das Schwert in der Hand, 6 s danach wieder auf dem Rücken; ein
@@ -1036,6 +1037,15 @@ func _combat(w) -> void:
 				await _until(func(): return hits_on_me[0] > 0, 6.0)
 				_check("das Wildschwein schlägt zurück (%d Treffer, Leben %s)" % [hits_on_me[0], h.stats.get("hp")], hits_on_me[0] > 0)
 				back_checked = true
+				# Kampfhaltung (Video-Fahrplan V4): zwischen seinen Angriffen steht es in 战斗站立, nicht in 站立
+				var stands = {}
+				var t_end = Time.get_ticks_msec() + 3000
+				while Time.get_ticks_msec() < t_end and w.npcs.has(bid) and not w.npcs[bid].dead:
+					var ca = str(w.npcs[bid].anim.current_animation) if w.npcs[bid].anim != null else ""
+					if ca in ["站立", "战斗站立"]:
+						stands[ca] = int(stands.get(ca, 0)) + 1
+					await process_frame
+				_check("im Kampf: Wildschwein steht in der Kampfhaltung (%s)" % str(stands), stands.has("战斗站立") and not stands.has("站立"))
 				w.select_target(bid)
 				await _until(func(): return w.attacking == bid, 20.0)
 		await _until(func(): return not w.npcs.has(bid), 20.0)
@@ -1051,6 +1061,21 @@ func _combat(w) -> void:
 				((dead_boar != null and dead_boar.dead) or (dead_boar == null and _one_shot(first_hit)))
 				and h.chat_lines.any(func(l): return l.contains("6 EXP")))
 			await _shot("16_dead_boar")
+			# Sterbe-Aktion läuft durch (anim_lod führt die Leiche in corpses weiter), danach blendet die Leiche aus
+			if dead_boar != null and is_instance_valid(dead_boar) and dead_boar.anim != null:
+				var p0 = dead_boar.anim.current_animation_position
+				await create_timer(0.6).timeout
+				var p1 = dead_boar.anim.current_animation_position if is_instance_valid(dead_boar) else -1.0
+				var faded = [false]
+				var fade_end = Time.get_ticks_msec() + 4000
+				while Time.get_ticks_msec() < fade_end and is_instance_valid(dead_boar):
+					if dead_boar.model != null and dead_boar.model.find_children("*", "GeometryInstance3D", true, false).any(
+						func(g): return (g as GeometryInstance3D).transparency > 0.0):
+						faded[0] = true
+					await process_frame
+				_check("Leiche: 死亡 läuft weiter (%.2f -> %.2f s, in corpses %s), blendet aus %s und ist weg %s" % [p0, p1,
+					str(w.corpses.has(dead_boar) if is_instance_valid(dead_boar) else true), str(faded[0]), str(not is_instance_valid(dead_boar))],
+					p1 > p0 + 0.3 and faded[0] and not is_instance_valid(dead_boar))
 	if not back_checked:
 		_check("die Wildschweine schlagen zurück (%d Treffer; das erste starb am ersten Schlag)" % hits_on_me[0], hits_on_me[0] > 0)
 	await _until(func(): return h._trace_label.text.contains(loot_name + " 10/10"), 3.0)
