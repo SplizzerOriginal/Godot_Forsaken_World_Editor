@@ -27,14 +27,15 @@ extends CharacterBody3D
 # Stehen / Rennen sind 战斗站立 / 战斗奔跑_<Waffenart>; danach wieder Rücken bzw. Gürtel.
 # Seitenrichtig (MIRROR_VIEW, Wunsch des Spielers 01.12.): Maps und Modelle behalten die Angelica-Koordinaten (Direct3D rechnet
 # linkshändig, Godot rechtshändig), mit einer normalen Kamera erscheint daher alles seitenverkehrt - die Map wie die Figuren
-# (gemessen: der Haken der rechten Hand HH_righthandweapon liegt zur Laufrichtung links). Die Kamera ist deshalb waagrecht
-# gespiegelt (Skalierung -1 auf ihrer X-Achse; Godot zeichnet das richtig, Vulkan und GL, Rückseiten inklusive): Welt, Figuren
-# und Schrift auf Texturen wie im Original; Billboards (Namen, GFX) entstehen im Kamera-Raum und bleiben lesbar; Mausstrahl
-# (project_ray_*), unproject_position und 3D-Ton (Kamera als Hörer) rechnen mit derselben Kamera und passen von selbst. Nur
-# was die Kamera-Rechte als Bildschirm-Rechts nimmt, dreht sich um: A / D und das Drehen mit der rechten Maustaste.
+# (gemessen: der Haken der rechten Hand HH_righthandweapon liegt zur Laufrichtung links). Das 3D-Bild wird deshalb waagrecht
+# gespiegelt: seit 02.12. nach dem Zeichnen (mirror_view.gd), vorher über eine gespiegelte Kamera - mit der rechnet Godot die
+# Schatten der Sonne falsch (Licht-Fahrplan L4). Welt, Figuren und Schrift auf Texturen wie im Original; Namen über den Figuren
+# dreht mirror_view.gd lesbar zur Kamera; Mausstrahl mit gespiegeltem Bildschirmpunkt, 3D-Ton über einen gespiegelten Hörer.
+# Was die Kamera-Rechte als Bildschirm-Rechts nimmt, dreht sich um: A / D und das Drehen mit der rechten Maustaste.
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
+const MirrorView = preload("mirror_view.gd")
 const PICK_LAYER = 4 # Ebene 3: Auswahl-Kapseln (world_npc.gd, remote_player.gd)
 const GRAVITY = 20.0
 const JUMP_SPEED = 7.0
@@ -130,17 +131,19 @@ func setup(p_model: Node3D, p_height: float) -> void:
 	arm.margin = 0.2
 	arm.add_excluded_object(get_rid())
 	cam_pitch.add_child(arm)
-	# der SpringArm setzt die Lage seines Kindes jedes Bild neu (ohne Skalierung): die Spiegelung sitzt daher eine Ebene tiefer
+	# der SpringArm setzt die Lage seines Kindes jedes Bild neu: die Kamera sitzt unter einem Halter
 	var holder = Node3D.new()
 	holder.name = "Kamerahalter"
 	arm.add_child(holder)
 	camera = Camera3D.new()
 	camera.far = 2000.0
 	camera.fov = 60.0
-	if MIRROR_VIEW:
-		camera.scale = Vector3(-1, 1, 1)
 	holder.add_child(camera)
 	camera.current = true
+	# Spiegelung des Bilds und des 3D-Tons (mirror_view.gd; früher Skalierung -1 der Kamera)
+	if MIRROR_VIEW:
+		add_child(MirrorView.layer())
+		MirrorView.listener(camera)
 	_play("stand")
 
 # -> gespielte Aktion (für die Angriffs-Effekte)
@@ -489,6 +492,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # Linksklick: Figur unter dem Mauszeiger auswählen, sonst den Boden als Ziel
 func _click_move(screen: Vector2) -> void:
+	screen = MirrorView.render_point(get_viewport(), screen) # Bild gespiegelt (mirror_view.gd)
 	var from = camera.project_ray_origin(screen)
 	var to = from + camera.project_ray_normal(screen) * 500.0
 	var pq = PhysicsRayQueryParameters3D.create(from, to, PICK_LAYER)

@@ -39,6 +39,7 @@ const NAME_FADE = 5.0
 const FALLBACK_HEIGHT = 1.8
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl (local_player.gd)
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
+const MirrorView = preload("mirror_view.gd")
 const PICK_RADIUS = 0.5
 
 var id = 0
@@ -72,7 +73,7 @@ func setup(entry: Array, info: Dictionary, scene: PackedScene, display_name: Str
 	label = Label3D.new()
 	label.text = display_name if info["title"] == "" else "<%s>\n%s" % [info["title"], display_name]
 	label.visible = label.text.strip_edges() != ""
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	MirrorView.setup_label(label) # lesbar trotz gespiegeltem Bild (mirror_view.gd)
 	label.position.y = height + LABEL_GAP
 	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	label.pixel_size = 0.004
@@ -141,7 +142,7 @@ func set_quest_icon(tex: Texture2D) -> void:
 	if quest_icon == null:
 		quest_icon = Sprite3D.new()
 		quest_icon.name = "QuestSymbol"
-		quest_icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		MirrorView.setup_sprite(quest_icon) # Billboard, gespiegelt wie das Bild (mirror_view.gd)
 		quest_icon.pixel_size = 0.012
 		quest_icon.render_priority = 1
 		quest_icon.visibility_range_end = NAME_RANGE

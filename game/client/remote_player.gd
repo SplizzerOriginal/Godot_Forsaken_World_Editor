@@ -10,6 +10,7 @@ extends Node3D
 # ====================================================
 
 const Proto = preload("../common/protocol.gd")
+const MirrorView = preload("mirror_view.gd")
 const FOLLOW = 12.0 # je größer, desto schneller holt die Figur die gemeldete Position ein
 const SNAP = 15.0 # weiter weg: springen statt gleiten
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl
@@ -56,7 +57,7 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 				h.free_run = true
 	label = Label3D.new()
 	label.text = p_name
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	MirrorView.setup_label(label) # lesbar trotz gespiegeltem Bild (mirror_view.gd)
 	label.position.y = height + 0.35
 	label.pixel_size = 0.004
 	label.font_size = 40
