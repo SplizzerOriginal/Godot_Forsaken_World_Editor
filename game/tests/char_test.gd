@@ -9,7 +9,8 @@ extends SceneTree
 # (ungültiger Name, gültiger Name), Figur in der Liste mit Vorschau, Welt betreten (Startmap
 # s10; ohne Import Meldung und zurück), Löschen mit Rückfrage, "Beenden"; Knochen-Maßstäbe der .ecm, Skins wie body.sdr
 # (B9: Augen); Lage und Größe von GFX an Modellen (Video-Fahrplan V1 - V3: CoGfx am skalierten Knochen, Aktions-GFX mit
-# Versatz und Drehung, Grundgröße der .gfx). Mit --shots ein Bild je Schritt (nur mit Fenster).
+# Versatz und Drehung, Grundgröße der .gfx); Seelen-Kugel und Zielring (V5: Bahn der Kugel, MatchSurface der Ring-Decals).
+# Mit --shots ein Bild je Schritt (nur mit Fenster).
 # Ende: "FIGUREN-TEST OK" (Exit 0) oder "FIGUREN-TEST FEHLER" (Exit 1), nach 150 s Abbruch (Exit 2).
 # ====================================================
 
@@ -141,6 +142,7 @@ func _run(game: Node) -> void:
 	_check("Beenden -> Login", ls.state == LoginScreen.State.LOGIN and ls.dlg_login.visible and not cs.dlg_list.visible)
 	await _bone_scales()
 	await _gfx_placement()
+	await _soul_orbs()
 	_end(0 if failures == 0 else 1)
 
 # Knochen-Maßstäbe der .ecm (Bug-Fahrplan B9, angelica_model_builder.gd): Faktor in der Ruhelage, bleibt beim Abspielen einer
@@ -262,6 +264,70 @@ func _gfx_placement() -> void:
 		on_hook.global_basis.get_scale().x if on_hook != null else -1.0, hit.global_basis.get_scale().x if hit != null else -1.0],
 		on_hook != null and absf(on_hook.global_basis.get_scale().x - 0.7) < 0.01 and hit != null and absf(hit.global_basis.get_scale().x - 1.4) < 0.01)
 	fig.queue_free()
+	fx.queue_free()
+	await _frames(2)
+
+# Video-Fahrplan V5: eine grüne Seelen-Kugel (soul_fx.gd, CECPlayer::_TickEnergyGFX) vom Todesort 6 m neben der Figur, Monster
+# 1 m groß, soul_delay 2 s - nach knapp 1 s schwebt sie ~1 m über dem Todesort (höchstens size / 8 daneben), nach 2 s ist sie
+# an der Figur (1 m über den Füßen) und verschwindet; der Wirbel 魂吸收 kommt an die Figur. Ring-Decals der Zielringe mit
+# MatchSurface (liegen auf dem Boden, gfx_universal_decal.gd SURFACE)
+func _soul_orbs() -> void:
+	var fx = load("res://game/client/attack_fx.gd").new()
+	get_root().add_child(fx)
+	var err = fx.setup(str(ls.settings.value("data_root")))
+	if err != "":
+		_check("Seelen-Kugel: " + err, false)
+		fx.queue_free()
+		return
+	var souls = load("res://game/client/soul_fx.gd").new()
+	souls.attack_fx = fx
+	get_root().add_child(souls)
+	souls.set_process(false) # Takt von Hand
+	var fig = Node3D.new()
+	get_root().add_child(fig)
+	var from = Vector3(6, 0, 0)
+	var n = souls.add(fig, from, [1, 0], 1.0, 2.0)
+	var hover = Vector3.INF
+	var arrive = -1.0
+	var last = Vector3.INF
+	var t = 0.0
+	while t < 2.5 and souls.active() > 0:
+		souls._process(0.05)
+		t += 0.05
+		if souls.active() > 0:
+			last = souls._orbs[0]["pos"]
+		if absf(t - 0.95) < 0.01 and souls.active() > 0:
+			hover = last
+		if souls.active() == 0 and arrive < 0.0:
+			arrive = t
+	var near = Vector2(hover.x - from.x, hover.z - from.z).length()
+	_check("V5 Seelen-Kugel: %d gestartet, nach 0,95 s %.2f m hoch / %.2f m neben dem Todesort, zuletzt %.2f m von der Figur, weg nach %.2f s, angekommen %d" % [
+		n, hover.y, near, last.distance_to(Vector3.UP), arrive, souls.absorbed], n == 1 and absf(hover.y - 1.0) < 0.08 and near <= 0.14
+		and last.distance_to(Vector3.UP) < 0.01 and arrive > 1.95 and arrive < 2.2 and souls.absorbed == 1)
+	var flat = []
+	for i in 6:
+		var sc: PackedScene = fx._scene("程序联入/目标被选中%s.gfx" % ("" if i == 0 else str(i)))
+		if sc == null:
+			flat.append("fehlt")
+			continue
+		var g = sc.instantiate()
+		var on = 0
+		var all = 0
+		for gi in g.find_children("*", "GeometryInstance3D", true, false):
+			var m = (gi as GeometryInstance3D).material_override
+			if m is ShaderMaterial and str((m as ShaderMaterial).shader.code).contains("if (MatchSurface)"):
+				all += 1
+				if (m as ShaderMaterial).get_shader_parameter("MatchSurface"):
+					on += 1
+		flat.append("%d/%d" % [on, all])
+		g.free()
+	var flat_ok = true
+	for x in flat:
+		if x == "fehlt" or x.split("/")[0] != x.split("/")[1] or int(x.split("/")[0]) == 0:
+			flat_ok = false
+	_check("V5 Zielringe 目标被选中0 - 5: Decals mit MatchSurface %s" % str(flat), flat_ok)
+	fig.queue_free()
+	souls.queue_free()
 	fx.queue_free()
 	await _frames(2)
 

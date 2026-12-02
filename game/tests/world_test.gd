@@ -515,7 +515,9 @@ func _hud(w, other) -> void:
 	_check("Monster als Ziel (%s, Stufe %s)" % [h.dlg("TargetMonster").get_text("Txt_Name"), h.dlg("TargetMonster").get_text("Txt_LV")],
 		w.target_kind == "monster" and h.dlg("TargetMonster").visible and h.dlg("TargetMonster").get_text("Txt_LV") == str(monster.level))
 	await _frames(2)
-	_check("Ring unter dem Ziel", w._ring != null and w._ring.visible and w._ring.global_position.distance_to(w._target_node().global_position) < 0.2)
+	var circle = clampi(int(w.npc_data.info(monster.tid).get("circle", 0)) + 1, 0, 5) if monster != null else -1
+	_check("Ring unter dem Ziel: 目标被选中%d.gfx (id_circle + 1 = %d)" % [w._ring_idx, circle], w._ring != null and w._ring.visible
+		and w._ring_idx == circle and w._ring.global_position.distance_to(w._target_node().global_position) < 0.2)
 	await _shot("3_target")
 	# Klick auf Lady Vestry (Kamera zu ihr gedreht)
 	var vestry = null
@@ -958,6 +960,12 @@ func _inventory(w) -> void:
 	_check("5679 bei Johnny abgeschlossen: Stufe 3 (40 * 5 EXP)", done and int(h.stats.get("level", 1)) == 3
 		and w.quest_data.task(5679) != {} and not w.quest_data.is_active(5679))
 
+# Todes-Meldungen mitschneiden (npc_leave mit die): ID -> info (Rückstoß, Seelen-Kugeln)
+func _note_death(what: String, d: Dictionary, deaths: Dictionary) -> void:
+	if what == "npc_leave" and d.get("die", false):
+		for id in d.get("ids", []):
+			deaths[int(id)] = d.get("info", {}).get(str(int(id)), {})
+
 # Kampf: 5680 (zehn Wildschweine), Treffer, Tod, EXP; Tod und Wiederbeleben bei den Giftjagdhunden
 func _combat(w) -> void:
 	var h = w.hud
@@ -970,6 +978,9 @@ func _combat(w) -> void:
 	ls.session.net.pushed.connect(func(what, d): if what == "hit" and int(d["src"]) == me: my_hits[0] += 1)
 	ls.session.net.pushed.connect(func(what, d): if what == "hit" and int(d["src"]) == me and first_hit.is_empty(): first_hit.merge(d))
 	ls.session.net.pushed.connect(func(what, d): if what == "hit" and int(d["src"]) == me and first_hit_ms[0] == 0: first_hit_ms[0] = Time.get_ticks_msec())
+	var deaths = {} # ID -> info des Todes (npc_leave: Rückstoß, Seelen-Kugeln; Video-Fahrplan V5)
+	ls.session.net.pushed.connect(_note_death.bind(deaths))
+	var orbs0 = w.soul_fx.started
 	await create_timer(0.5).timeout
 	w.route_npc(JOHNNY)
 	await _until(func(): return h.npc_open(), 40.0)
@@ -1066,6 +1077,13 @@ func _combat(w) -> void:
 				var p0 = dead_boar.anim.current_animation_position
 				await create_timer(0.6).timeout
 				var p1 = dead_boar.anim.current_animation_position if is_instance_valid(dead_boar) else -1.0
+				# Rückstoß (V5, gnpc_imp::OnDeath KnockBack 10 m): die Leiche gleitet in ~0,5 s zum Ziel des Servers
+				var kp: Array = deaths.get(bid, {}).get("knock", [])
+				var kv = Vector3(kp[0], kp[1], kp[2]) if kp.size() == 3 else Vector3.INF
+				var at = Vector2(dead_boar.global_position.x - kv.x, dead_boar.global_position.z - kv.z).length() if is_instance_valid(dead_boar) and kp.size() == 3 else INF
+				var away = Vector2(kv.x - w.player.global_position.x, kv.z - w.player.global_position.z).length() if kp.size() == 3 else 0.0
+				_check("Leiche: Rückstoß zum Ziel des Servers (%.1f m von der Figur, nach 0,6 s %.2f m davon entfernt)" % [away, at],
+					kp.size() == 3 and away > 6.0 and at < 0.3)
 				var faded = [false]
 				var fade_end = Time.get_ticks_msec() + 4000
 				while Time.get_ticks_msec() < fade_end and is_instance_valid(dead_boar):
@@ -1078,6 +1096,22 @@ func _combat(w) -> void:
 					p1 > p0 + 0.3 and faded[0] and not is_instance_valid(dead_boar))
 	if not back_checked:
 		_check("die Wildschweine schlagen zurück (%d Treffer; das erste starb am ersten Schlag)" % hits_on_me[0], hits_on_me[0] > 0)
+	# Seelen-Kugeln (V5, gnpc_imp::DispatchEnergy: grün mit 44 % beim Wildschwein, dazu eine gelbe für die Seelenmünzen):
+	# in zehn Kills fast sicher welche (kein grünes: 0,3 %); jede fliegt zur Figur, dort der Wirbel 魂吸收 an HH_spine
+	var want = 0
+	var with_soul = 0
+	for di in deaths.values():
+		var sn: Array = di.get("soul", {}).get("n", [])
+		if not sn.is_empty() and int(di["soul"].get("to", 0)) == me:
+			with_soul += 1
+			for c in sn:
+				want += int(c)
+	# der letzte Kill stirbt sichtbar (und startet seine Kugeln) erst nach dem Einschlag
+	await _until(func(): return w.soul_fx.started - orbs0 >= want, 3.0)
+	await _until(func(): return w.soul_fx.active() == 0, 5.0)
+	_check("Seelen-Kugeln: %d von %d Kills, %d erwartet, %d gestartet, %d angekommen, Wirbel an '%s'" % [with_soul, deaths.size(), want,
+		w.soul_fx.started - orbs0, w.soul_fx.absorbed, w.soul_fx.absorb_bone], with_soul > 0 and w.soul_fx.started - orbs0 == want
+		and w.soul_fx.absorbed >= want and w.soul_fx.absorb_bone.to_lower() == "hh_spine")
 	await _until(func(): return h._trace_label.text.contains(loot_name + " 10/10"), 3.0)
 	_check("zehn Wildschweine (%d), Verfolgung %s 10/10" % [killed, loot_name], killed == 10 and h._trace_label.text.contains(loot_name + " 10/10"))
 	var vestry_name = Hud_plain(w.npc_data.info(VESTRY)["name"])
