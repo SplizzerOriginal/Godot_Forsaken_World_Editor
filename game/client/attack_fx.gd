@@ -43,6 +43,11 @@ const DEFAULT_HEIGHT = 1.8
 const MOVE_PARABOLIC = 1
 const ON_TARGET = [7, 13] # Treffer am Ziel, kein Flug
 const MAX_EVENT_LIFE = 10.0 # s: GFX eines Aktions-Ereignisses höchstens
+# Ende eines Aktions-GFX wie GFX_BINDING::~GFX_BINDING -> A3DGFXExMan::QueueFadeOutGfx: es läuft weiter und wird über
+# FadeOut ms (Ereignis der .ecm, fast immer 1000) linear durchsichtig (Alpha * Rest / FadeOut), höchstens FADE_MAX ms
+# (_ANGELICA21); FadeOut 0 = sofort weg. Video 7 (0:45, Stich der Qual): der Bogen blendet nach der Aktion ~1 s aus.
+const FADE_DEFAULT = 1000 # ms, DEFAULT_GFX_FADE_OUT_TIME
+const FADE_MAX = 2000 # ms
 const SHOT_WAIT = 1.0 # s: so lange wartet ein eingeschlagener Abschuss (launch) auf seine Treffer-Meldung
 const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd") # ungebundene Partikel bleiben in der Welt (B10)
 const CoGfx = preload("res://addons/PWE-Manager/ECM/ecm_cogfx.gd") # Lage am Haken (tran_matrix), Knochen-Maßstab
@@ -236,9 +241,12 @@ func stop_events(fig: Node) -> void:
 	for shot in _shots.get(key, []).duplicate():
 		if not shot["fired"]:
 			_finish_shot(shot) # vor dem Abschuss abgebrochen: nichts fliegt, die Wirkung (falls schon da) sofort
-	for n in _event_nodes.get(key, []):
+	for n in _event_nodes.get(key, []).duplicate(): # A3DCombActDynData::Stop ohne bForceStopFx: ausblenden
 		if is_instance_valid(n):
-			n.queue_free()
+			if n.has_meta("fade_ms"):
+				fade_out(n)
+			else:
+				n.queue_free()
 	_event_nodes.erase(key)
 
 func _track(fig: Node, n: Node) -> void:
@@ -271,8 +279,14 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 	if scene == null:
 		return
 	var node: Node3D = scene.instantiate()
+	# GfxSpeed / GfxAlpha des Ereignisses (A3DSkillGfxEvent wie die CoGfx, ecm_cogfx.gd): Tempo und Alpha der GFX
+	if "Play_Speed" in node:
+		node.Play_Speed = float(e.get("GfxSpeed", "1"))
+	if "Alpha" in node:
+		node.Alpha = float(e.get("GfxAlpha", "1"))
 	var span = int(e.get("TimeSpan", "-1"))
 	var life = minf(maxf(MAX_EVENT_LIFE, left), span / 1000.0 if span > 0 else left)
+	var fade = fade_ms(e)
 	var local = event_transform(e, node.scale.x)
 	var bind = str(e.get("BindParent", "1")).strip_edges() != "0"
 	var hook = str(e.get("hook", ""))
@@ -290,7 +304,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 			ba.add_child(node)
 			node.transform = local
 			WorldTrail.enable(node) # bewegt sich mit der Figur: ungebundene Partikel bleiben zurück
-			get_tree().create_timer(life).timeout.connect(ba.queue_free)
+			_expire_after(ba, node, life, fade)
 			_track(fig, ba)
 			return
 		add_child(node) # BindParent 0: einmal an den Haken gesetzt, dann bleibt es in der Welt
@@ -303,7 +317,37 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 		add_child(node)
 		node.global_transform = ((model as Node3D).global_transform if model is Node3D else (fig as Node3D).global_transform) * local
 	_track(fig, node)
-	get_tree().create_timer(life).timeout.connect(node.queue_free)
+	_expire_after(node, node, life, fade)
+
+# FadeOut eines Aktions-Ereignisses in ms (FX_BASE_INFO::Load: Version 15 - 49 ein Schalter, ab 50 die Zeit; negativ = 0)
+static func fade_ms(e: Dictionary) -> int:
+	var v = str(e.get("FadeOut", str(FADE_DEFAULT))).strip_edges()
+	var ms = int(v) if v.is_valid_int() else FADE_DEFAULT
+	if ms == 1: # alte Dateien (Version unter 50): 1 = an
+		ms = FADE_DEFAULT
+	return clampi(ms, 0, FADE_MAX)
+
+func _expire_after(holder: Node, gfx: Node, life: float, fade: int) -> void:
+	holder.set_meta("fade_gfx", gfx)
+	holder.set_meta("fade_ms", fade)
+	get_tree().create_timer(life).timeout.connect(fade_out.bind(holder))
+
+# Ausblenden (QueueFadeOutGfx): die GFX läuft weiter, Alpha linear von jetzt auf 0, dann weg; ohne FadeOut sofort.
+# Ein ausblendendes GFX zählt nicht mehr zu den laufenden der Figur (stop_events lässt es ausklingen)
+func fade_out(holder: Node) -> void:
+	if not is_instance_valid(holder) or holder.is_queued_for_deletion() or holder.has_meta("fading"):
+		return
+	holder.set_meta("fading", true)
+	for key in _event_nodes:
+		_event_nodes[key].erase(holder)
+	var gfx = holder.get_meta("fade_gfx", null)
+	var ms = int(holder.get_meta("fade_ms", 0))
+	if ms <= 0 or not is_instance_valid(gfx) or not "Alpha" in gfx or not holder.is_inside_tree():
+		holder.queue_free()
+		return
+	var tw = holder.create_tween()
+	tw.tween_property(gfx, "Alpha", 0.0, ms / 1000.0)
+	tw.tween_callback(holder.queue_free)
 
 # Lage eines Aktions-GFX zu seinem Haken bzw. zum Modell wie GFX_BINDING::CalcGfxParentTM (A3DCombinedAction.cpp):
 # matTran = Drehung HookPitch / HookYaw / HookRot (EulerAngleToQuad) mit Versatz HookOffset, Größe GfxScale mal die
