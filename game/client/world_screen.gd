@@ -85,6 +85,7 @@ const QuestData = preload("quest_data.gd")
 const RouteEscape = preload("route_escape.gd") # Ausweichschritt der Autoroute an Gebäudewänden (B2)
 const ItemData = preload("item_data.gd")
 const AttackFx = preload("attack_fx.gd")
+const SoulFx = preload("soul_fx.gd") # Seelen-Kugeln nach einem Kill (Video-Fahrplan V5)
 const PLAYER = "res://addons/PWE-Manager/ECM/angelica_player.gd"
 const BRUSHES = "res://addons/PWE-Manager/Server/brushes.gd"
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -197,7 +198,16 @@ const MUSIC_CHECK = 0.5 # s: Gebietsmusik / Umgebungsklang am Ort der Figur nach
 const CHASE_FROM = 1.5 # m über der Reichweite: erst dann läuft die Figur nach (der Server schlägt bis
 # Reichweite + halbe Größe + 1 m zu, combat.gd RANGE_SLACK)
 const ATTACK_HOLD = 0.6 # s nach einem eigenen Treffer stehen bleiben
-const RING_COLORS = {"monster": Color(1.0, 0.3, 0.2), "npc": Color(0.55, 0.95, 0.25), "player": Color(1.0, 0.95, 0.7)}
+const PLAYER_TARGET_COLOR = Color(1.0, 0.95, 0.7) # Name einer Figur als Ziel
+# Zielring wie CECHostPlayer::UpdateGFXs (Video-Fahrplan V5): GFX 程序联入\目标被选中<n>.gfx unter dem Ziel (Boden-Decals, die
+# sich drehen / pulsieren); Monster und NPCs n = id_circle + 1 der Vorlage (0 - 5) im Maßstab scale_circle (unter 0,1: 1),
+# Figuren n = 0 (das Original färbt ihn mit SetOuterColor: eigene / freundliche 0xfffffae1, feindliche 0xffffc000 -
+# fehlt noch, die Farbe ist fast weiß)
+const RING_GFX = "程序联入/目标被选中%s.gfx"
+const RING_COUNT = 6
+const RING_UP = 0.08 # m über dem Boden: die Decals liegen in einer Ebene (MatchSurface, gfx_universal_decal.gd), gekippt zur
+# Bodennormale unter dem Ziel (das Original legt sie auf die Dreiecke des Bodens)
+const SOUL_GFX = ["程序联入/绿魂.gfx", "程序联入/黄魂.gfx", "程序联入/魂吸收.gfx"]
 const TEXTS = {
 	"Deu": {"map_missing": "Die Map %s ist nicht importiert.\nIm Editor über die Leiste ECM-GFX-MAP importieren (%s).",
 		"model": "Die Figur konnte nicht gebaut werden: %s",
@@ -287,7 +297,10 @@ var prewarmed = 0 # hinter dem Ladebildschirm vorgewärmte GFX-Szenen (nur GL, T
 var _dice_hint = {} # Hinweis-Modell eines Quest-Würfels: {node, pos, end ms} (B22)
 var _mine_glow = {} # NPC-ID eines Quest-Sammelpunkts -> sein Glitzer-GFX (B10)
 var _waiting = {} # .ecm -> NPC-IDs, die auf das Modell warten
-var _ring: MeshInstance3D
+var _ring: Node3D # GFX des Zielrings (_update_ring)
+var _ring_idx = -1 # welche der RING_COUNT
+var _ring_def = 1.0 # Grundgröße der Szene (DedaultScale)
+var soul_fx # soul_fx.gd: Seelen-Kugeln
 var _target_seq = 0 # nur die Antwort der letzten Auswahl zählt
 var _tab_seen: Array = [] # mit Tab schon gewählte (CECHostPlayer::m_vecTabSelTarget)
 var _radar_t = 0.0
@@ -427,7 +440,10 @@ func start(p_login, p_info: Dictionary) -> void:
 func _preload_fx() -> void:
 	if attack_fx == null or attack_fx.importer == null:
 		return
-	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX])
+	var rings = []
+	for i in RING_COUNT:
+		rings.append(RING_GFX % ("" if i == 0 else str(i)))
+	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX] + rings + SOUL_GFX)
 	attack_fx.prewarm_sounds([LEVELUP_SFX])
 
 # Musik und Umgebungsklänge der Gebiete dieser Map vorab (B28, B12): der Wechsel beim Betreten eines Gebiets lädt sonst mitten
@@ -727,6 +743,10 @@ func _load() -> String:
 	attack_fx = AttackFx.new()
 	attack_fx.name = "Angriffe"
 	add_child(attack_fx)
+	soul_fx = SoulFx.new()
+	soul_fx.name = "Seelen-Kugeln"
+	soul_fx.attack_fx = attack_fx
+	add_child(soul_fx)
 	var aerr = attack_fx.setup(str(login.settings.value("data_root")))
 	if aerr != "":
 		warnings.append(aerr)
@@ -1193,10 +1213,11 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 				if n != null:
 					if data.get("die", false):
 						corpses.append(n) # Sterbe-Aktion und Ausblenden laufen weiter, auch ohne Eintrag in npcs
-					if data.get("die", false) and attack_fx != null:
-						attack_fx.after_impacts(n, n.die) # stirbt sichtbar erst nach dem Einschlag
-					elif data.get("die", false):
-						n.die()
+						var death = _npc_death.bind(n, data.get("info", {}).get(str(int(id)), {}))
+						if attack_fx != null:
+							attack_fx.after_impacts(n, death) # stirbt sichtbar erst nach dem Einschlag
+						else:
+							death.call()
 					else:
 						n.queue_free()
 					npcs.erase(int(id))
@@ -1656,7 +1677,7 @@ func select_target(id: int) -> void:
 	target_kind = str(t.get("kind", ""))
 	_set_buffs(id, t.get("buffs", []))
 	var shown_name = str(t.get("name", ""))
-	var color = RING_COLORS["player"]
+	var color = PLAYER_TARGET_COLOR
 	if target_kind == "monster" or target_kind == "npc":
 		var i = npc_data.info(int(t.get("tid", 0)))
 		shown_name = npc_data.display_name(i, int(t.get("level", 1)))
@@ -1717,30 +1738,59 @@ func tab_candidates(pos: Vector3, cam_dir: Vector3) -> Array:
 
 func _update_ring() -> void:
 	var node = _target_node()
-	if node == null or not is_instance_valid(node):
+	if node == null or not is_instance_valid(node) or attack_fx == null:
 		if _ring != null:
-			_ring.visible = false
+			_ring.queue_free()
+			_ring = null
+			_ring_idx = -1
 		return
-	if _ring == null:
-		_ring = MeshInstance3D.new()
+	var idx = 0
+	var sc = 1.0
+	if (target_kind == "monster" or target_kind == "npc") and npc_data != null and node.get("tid") != null:
+		var i: Dictionary = npc_data.info(int(node.tid))
+		idx = clampi(int(i.get("circle", 0)) + 1, 0, RING_COUNT - 1)
+		sc = float(i.get("circle_scale", 1.0))
+		if sc < 0.1:
+			sc = 1.0
+	if _ring == null or idx != _ring_idx:
+		if _ring != null:
+			_ring.queue_free()
+			_ring = null
+		var scene = attack_fx._scene(RING_GFX % ("" if idx == 0 else str(idx)))
+		if scene == null:
+			return
+		_ring = scene.instantiate()
 		_ring.name = "Zielring"
-		var torus = TorusMesh.new()
-		torus.inner_radius = 0.55
-		torus.outer_radius = 0.68
-		torus.rings = 48
-		torus.ring_segments = 6
-		_ring.mesh = torus
-		_ring.scale = Vector3(1.0, 0.08, 1.0)
-		var mat = StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_ring.material_override = mat
-		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_ring)
-	var c: Color = RING_COLORS.get(target_kind, RING_COLORS["player"])
-	(_ring.material_override as StandardMaterial3D).albedo_color = Color(c.r, c.g, c.b, 0.85)
-	_ring.global_position = node.global_position + Vector3(0, 0.06, 0)
-	_ring.visible = true
+		_ring_idx = idx
+		_ring_def = _ring.scale.x
+	# MatchSurface (A3DDecalEx: das Decal folgt dem Boden) hier als Ebene: die des Bodens unter dem Ziel (Strahl auf Ebene 1)
+	var up = Vector3.UP
+	var at: Vector3 = node.global_position
+	var q = PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.6, at - Vector3.UP * 2.0, 1)
+	var hit = get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty() and (hit["normal"] as Vector3).y > 0.5:
+		up = hit["normal"]
+		at = hit["position"]
+	var b = Basis(Quaternion(Vector3.UP, up)).scaled(Vector3.ONE * _ring_def * sc)
+	_ring.global_transform = Transform3D(b, at + up * RING_UP)
+
+# Ein Monster stirbt sichtbar (nach dem letzten Einschlag): Sterbe-Aktion mit Rückstoß der Leiche, Seelen-Kugeln vom Todesort
+# zur Figur, die sie bekommt (npc_leave info, Video-Fahrplan V5)
+func _npc_death(n, info: Dictionary) -> void:
+	if not is_instance_valid(n):
+		return
+	var from: Vector3 = n.global_position
+	var kp: Array = info.get("knock", [])
+	n.die(Vector3(kp[0], kp[1], kp[2]) if kp.size() == 3 else null)
+	var soul: Dictionary = info.get("soul", {})
+	if soul.is_empty() or soul_fx == null or npc_data == null:
+		return
+	var to = int(soul.get("to", 0))
+	var fig = player if to == my_id else remotes.get(to)
+	if fig != null:
+		var i: Dictionary = npc_data.info(int(n.tid))
+		soul_fx.add(fig, from, soul.get("n", []), float(i.get("size", 1.0)), float(i.get("soul_delay", 0.0)))
 
 # Monster der Map für die Gebietskarte (B31a): Spawn-Orte der importierten Map (Spawns/Monster, wie der Server sie hat), je
 # Vorlage Name und erste Stufe in der Sprache des Clients; ohne Namen (Deko-Tiere) nicht. Sortiert nach Stufe und Name

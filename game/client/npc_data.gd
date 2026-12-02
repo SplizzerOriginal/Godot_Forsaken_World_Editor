@@ -51,7 +51,8 @@ func open(data_root: String, language: String, map_root: Node) -> String:
 	return elements.open(path, files)
 
 # Vorlage -> {npc, mine, name, title, levels, level_names, name_color, scale, scene, tab (Tab-Auswahl),
-# minimap (show_on_minimap)}; Name leer wie in den Daten (Deko-Tiere ohne Schild)
+# minimap (show_on_minimap), circle / circle_scale (Zielring), Monster: size / soul_delay (Seelen-Kugeln)}; Name leer wie in
+# den Daten (Deko-Tiere ohne Schild)
 func info(tid: int) -> Dictionary:
 	if _cache.has(tid):
 		return _cache[tid]
@@ -60,9 +61,16 @@ func info(tid: int) -> Dictionary:
 	var out = {"npc": t == "NPC_ESSENCE", "mine": t == "MINE_ESSENCE", "name": _clean(r.get("name", "")), "title": "", "levels": [],
 		"level_names": [], "name_color": 0, "scale": 1.0, "scene": models.get(tid, ""),
 		"tab": t == "MONSTER_ESSENCE" and int(r.get("can_select_by_tab", 1)) != 0}
+	if t == "NPC_ESSENCE" or t == "MONSTER_ESSENCE":
+		# Zielring (Video-Fahrplan V5, CECHostPlayer::UpdateGFXs): 目标被选中<id_circle + 1>.gfx, Maßstab scale_circle
+		out["circle"] = int(r.get("id_circle", 0))
+		out["circle_scale"] = float(r.get("scale_circle", 1.0))
 	if t == "NPC_ESSENCE":
 		out["title"] = _clean(r.get("name_org", ""))
 	elif t == "MONSTER_ESSENCE":
+		# Seelen-Kugeln (V5, CECPlayer::AddEnergyGfx): steigen um size, fliegen in soul_delay s zur Figur
+		out["size"] = float(r.get("size", 1.0))
+		out["soul_delay"] = float(r.get("soul_delay", 0.0))
 		out["levels"] = r.get("level", [])
 		out["level_names"] = r.get("level_name", []).map(func(s): return _clean(s))
 		out["name_color"] = int(r.get("name_color", 0))

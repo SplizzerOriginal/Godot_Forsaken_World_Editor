@@ -186,7 +186,10 @@ In der Welt
   Ziel: linke Maustaste auf einen NPC, ein Monster oder einen Spieler wählt ihn (statt zu laufen),
   Tab das nächste Monster (wie im Spiel nach script\SelectTargetRule.lua: höchstens 20 m, ab 5 m
   nur im Blickfeld; wiederholt das nächste noch nicht gewählte), F1 die eigene Figur. Das Ziel-
-  Fenster zeigt Name, Stufe, Leben / Mana, ein farbiger Ring liegt unter dem Ziel.
+  Fenster zeigt Name, Stufe, Leben / Mana; unter dem Ziel dreht sich der Zielring des Originals (gfx\程序联入\
+  目标被选中*.gfx: je Monster / NPC die Variante und Größe aus den Spieldaten, z.B. der weiß-goldene Ring der
+  Wildschweine; die eigene Figur und andere Spieler den Grund-Ring), flach auf dem Boden unter dem Ziel. Effekt-Flächen,
+  die das Original auf den Boden legt (MatchSurface, z.B. Fallen- und Frostkreise), liegen ebenfalls flach.
   Chat: Enter öffnet die Eingabe (Figur bleibt stehen), Enter sendet "Sagen" an alle im Umkreis
   120 m, Esc schließt die Eingabe. Höchstens 120 Zeichen, 5 Nachrichten in 5 s; Wörter der
   Wortliste werden durch * ersetzt.
@@ -424,7 +427,12 @@ In der Welt
   Bogen) und beim Einschlag das Treffer-GFX am Ziel (Funken, Blut, Blitz ... - auch für Monster).
   Erst mit dem Einschlag erscheinen Schadenszahl, Treffer-Aktion und das Leben im Ziel-Fenster;
   ein Monster bzw. die eigene Figur stirbt sichtbar erst danach: das Monster spielt seine Sterbe-Aktion
-  ganz (das Wildschwein bäumt sich auf und bricht zusammen), liegt kurz und blendet aus. Im Kampf steht es
+  ganz (das Wildschwein bäumt sich auf und bricht zusammen), liegt kurz und blendet aus. Lässt es etwas fallen
+  (Seelenmünzen oder Seelen-Energie) und ist es kein Boss, stößt der Tod die Leiche bis 10 m vom Angreifer weg (in
+  ~0,5 s, bis vor das erste Hindernis der Wegekarte). Seelen-Energie (beim Wildschwein in 44 % der Kills 1 - 5) fliegt
+  als grüne Kugeln zur Figur, die den Kill bekam (dazu eine gelbe für die Seelenmünzen): sie steigen am Todesort auf,
+  schweben kurz und ziehen dann in einer Kurve mit grünem Schweif zur Figur, wo ein grüner Wirbel aufleuchtet (alle
+  in Sicht sehen das). Die Energie selbst (Anima-Leiste) gibt es noch nicht. Im Kampf steht es
   zwischen seinen Angriffen in der Kampfhaltung (战斗站立), danach wieder normal. Die GFX baut der Client zur Laufzeit
   aus den Spieldaten (nichts wird geschrieben; die eigenen schon im Ladebildschirm).
   Waffen: außerhalb des Kampfes auf dem Rücken (Schwert, Stab, Zepter, Harfe, Gewehr, Hammer, Kreuz,

@@ -20,6 +20,8 @@ extends Node3D
 # Tod: der Server meldet bei Monstern ohne Leichenzeit (dead_body_exist_time 0, fast alle) das Verschwinden gleich mit dem
 # Tod (gs/npc.cpp GM_MSG_OBJ_ZOMBIE_END) - die Sterbe-Aktion läuft ganz durch (world_screen.gd führt sie in corpses weiter),
 # die Leiche liegt CORPSE_HOLD s und blendet in CORPSE_FADE s aus (Video 1: das Wildschwein bäumt sich auf und ist bald weg).
+# Rückstoß (Video-Fahrplan V5, CECNPC::TickWork_Dead): meldet der Server ein Ziel (die(knock), npc_leave info.knock), gleitet
+# die Leiche dorthin, Tempo 0,5 * Abstand² + 10 m/s (KNOCK_MIN - KNOCK_MAX), die Höhe folgt dem Boden - 10 m in ~0,5 s.
 # ====================================================
 
 const ACT_STANDS = ["站立", "动作", "休闲"] # erste vorhandene = Stehen
@@ -34,6 +36,8 @@ const FIGHT_HOLD = 6.0 # s Kampfhaltung nach dem letzten Angriff / Treffer (wie 
 const CORPSE_HOLD = 0.4 # s nach dem Ende der Sterbe-Aktion
 const CORPSE_FADE = 0.5 # s Ausblenden der Leiche
 const CORPSE_NO_ACTION = 1.5 # s Leiche ohne Sterbe-Aktion
+const KNOCK_MIN = 5.0 # m/s Rückstoß der Leiche
+const KNOCK_MAX = 80.0
 const RUN_FROM = 2.5 # m/s
 const IDLE_MIN = 8.0
 const IDLE_MAX = 20.0
@@ -67,6 +71,7 @@ var _idle_t = 0.0
 var _idle_end = 0.0
 var _fight_t = 0.0 # s Kampfhaltung übrig
 var _fade_t = -1.0 # s Ausblenden der Leiche (>= 0: läuft)
+var knock = null # Vector3: Ziel des Rückstoßes der Leiche (null = keiner / angekommen)
 
 
 # entry: [id, Vorlage, x, y, z, Richtung, Stufe, Gang]; scene: PackedScene oder null;
@@ -232,10 +237,12 @@ func play_hurt() -> void:
 			return
 	_play(_stand()) # ohne Treffer-Aktion gleich in die Kampfhaltung
 
-# Tod: Sterbe-Aktion bis zum Ende, keine Auswahl mehr, dann CORPSE_HOLD s liegen und CORPSE_FADE s ausblenden
-func die() -> void:
+# Tod: Sterbe-Aktion bis zum Ende, keine Auswahl mehr, dann CORPSE_HOLD s liegen und CORPSE_FADE s ausblenden;
+# knock_to (Vector3): Rückstoß der Leiche dorthin
+func die(knock_to = null) -> void:
 	dead = true
 	target = null
+	knock = knock_to if knock_to is Vector3 else null
 	if label != null:
 		label.visible = false
 	if quest_icon != null:
@@ -269,6 +276,8 @@ func _process(delta: float) -> void:
 	if model != null and absf(angle_difference(model.rotation.y, _dir)) > TURN_DONE:
 		model.rotation.y = lerp_angle(model.rotation.y, _dir, clampf(TURN_RATE * delta, 0.0, 1.0))
 	if dead:
+		if knock != null:
+			_knock_step(delta)
 		if _fade_t >= 0.0:
 			_fade_t += delta
 			var a = clampf(_fade_t / CORPSE_FADE, 0.0, 1.0)
@@ -312,6 +321,20 @@ func _process(delta: float) -> void:
 		if _has(act):
 			anim.play(act, 0.2)
 			_idle_end = anim.get_animation(act).length
+
+# Rückstoß der Leiche ein Bild weiter (CECNPC::TickWork_Dead: m_fMoveSpeed = 0,5 * d² + 10, begrenzt auf 5 - 80 m/s)
+func _knock_step(delta: float) -> void:
+	var to: Vector3 = knock
+	var flat = Vector2(to.x - position.x, to.z - position.z)
+	var d = flat.length()
+	var step = clampf(0.5 * d * d + 10.0, KNOCK_MIN, KNOCK_MAX) * delta
+	if d <= step:
+		position = Vector3(to.x, _ground(to.x, to.y, to.z), to.z)
+		knock = null
+		return
+	var f = flat / d * step
+	var y = lerpf(position.y, to.y, step / d)
+	position = Vector3(position.x + f.x, _ground(position.x + f.x, y, position.z + f.y), position.z + f.y)
 
 # Bodenhöhe unter (x, z) nahe y (Ebene 1), sonst y
 func _ground(x: float, y: float, z: float) -> float:
