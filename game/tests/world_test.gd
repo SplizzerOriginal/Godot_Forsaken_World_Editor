@@ -102,6 +102,7 @@ const Music = preload("../client/music.gd")
 const Renderer = preload("../client/renderer.gd")
 const ResourceMonitor = preload("../client/resource_monitor.gd")
 const DayNight = preload("../client/day_night.gd")
+const CustomItems = preload("../common/custom_items.gd")
 var server_dir = "" # Ordner des laufenden Test-Servers (run_all.gd --server_dir): Tageszeit von Hand
 const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
@@ -269,6 +270,7 @@ func _run(game: Node) -> void:
 	if ls.world != null and h2 != null:
 		await _prayer(ls.world) # erst hier: vorher würde der Testbefehl Gebet vor der Quest-Belohnung lehren
 		await _market(ls.world)
+		await _potion(ls.world)
 		_transfer_done = false
 		await _transfer(ls.world) # zuletzt: hebt die Stufe (debug_char) und versetzt die Figur
 		_check("Teleport-Test lief bis zum Ende (kein Skriptfehler)", _transfer_done)
@@ -1351,6 +1353,18 @@ func _light(w) -> void:
 		and w.map_nodes("Terrain").all(func(t): return t.find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.layers & ModelLight.SHADOW_LAYER)))
 	dn_obj.fixed_time = fixed
 	await _frames(2)
+	# Himmel (Himmel-Fahrplan H1): Godot-Himmel mit den Bildern des Bereichs am Ort (geladen), mittags Sonne, kein Mond
+	var env_sky: Environment = w._environment()
+	var sky_st: Dictionary = w.sky.state() if w.sky != null else {}
+	var want_sets: Array = w.sky.sets_for(w.fog.area).map(func(s): return s["names"]) if w.sky != null and w.fog != null else []
+	var sp: Dictionary = sky_st.get("params", {})
+	_check("Himmel: Hintergrund %s, Bilder des Bereichs %d %s geladen (%d Bilder), Sonne sichtbar %s, Mond %s, Nacht-Anteil %.2f" % [
+		str(env_sky.background_mode if env_sky != null else -1), w.fog.area_id if w.fog != null else -1,
+		str(sky_st.get("cur", [[]])[0] if not sky_st.get("cur", []).is_empty() else []), int(sky_st.get("textures", 0)),
+		str(sp.get("sun_color", Vector4.ZERO).w), str(sp.get("moon_color", Vector4.ZERO).w), float(sp.get("night_mix", -1.0))],
+		env_sky != null and env_sky.background_mode == Environment.BG_SKY and env_sky.sky != null and not want_sets.is_empty()
+		and sky_st.get("cur", []) == want_sets and int(sky_st.get("textures", 0)) >= 3 and float(sp.get("sun_color", Vector4.ZERO).w) == 1.0
+		and float(sp.get("moon_color", Vector4.ZERO).w) == 0.0 and float(sp.get("night_mix", -1.0)) == 0.0)
 	# Tageszeit von Hand am laufenden Server (Leiste SERVER: Datei tageszeit -> server.gd set_time_of_day, Push "clock")
 	if server_dir != "":
 		var tf = server_dir.path_join("tageszeit")
@@ -1361,6 +1375,27 @@ func _light(w) -> void:
 		await _frames(3)
 		var night_dn = w.dn
 		var night_ok = absf(dn_obj.fixed_time - 22.0 / 24.0) < 0.001 and w.tiles.Night
+		var np: Dictionary = w.sky.state()["params"] if w.sky != null else {}
+		# Mondphase von Hand (Datei mondphase -> server.gd set_moon_phase, Push "clock"): Tag 7 = zunehmender Halbmond
+		var mf = server_dir.path_join("mondphase")
+		f = FileAccess.open(mf, FileAccess.WRITE)
+		f.store_string("7")
+		f = null
+		await _until(func(): return dn_obj.fixed_moon >= 0.0, 5.0)
+		await _frames(3)
+		var moon_fixed = dn_obj.fixed_moon
+		var moon_param = float(w.sky.state()["params"].get("moon_phase", -1.0)) if w.sky != null else -1.0
+		f = FileAccess.open(mf, FileAccess.WRITE)
+		f.store_string("")
+		f = null
+		await _until(func(): return dn_obj.fixed_moon < 0.0, 5.0)
+		var real = dn_obj.moon_phase()
+		_check("Himmel nachts: Nacht-Anteil %.2f, Mond sichtbar %s, Sonne %s, Sterne %.2f; Mondphase von Hand Tag 7 -> %.3f (Shader %.3f), zurück zum Mondkalender %.3f" % [
+			float(np.get("night_mix", -1.0)), str(np.get("moon_color", Vector4.ZERO).w), str(np.get("sun_color", Vector4.ZERO).w),
+			float(np.get("stars", 0.0)), moon_fixed, moon_param, real], float(np.get("night_mix", -1.0)) > 0.99
+			and float(np.get("moon_color", Vector4.ZERO).w) == 1.0 and float(np.get("sun_color", Vector4.ZERO).w) == 0.0
+			and float(np.get("stars", 0.0)) > 0.9 and absf(moon_fixed - 7.0 / DayNight.SYNODIC_DAYS) < 0.001
+			and absf(moon_param - moon_fixed) < 0.001 and dn_obj.fixed_moon < 0.0)
 		f = FileAccess.open(tf, FileAccess.WRITE)
 		f.store_string("12:00")
 		f = null
@@ -2480,6 +2515,54 @@ func _market(w) -> void:
 	_check("Rechtsklick: Leiste '%s' (%s), danach Cocktail weg, Chat %s" % [desc, str(bar), str(gained.map(func(l): return Hud_plain(l)))],
 		bar and desc != "" and not h.progress_shown() and count.call(9056) == 0 and not gained.is_empty() and not h.lvup_open())
 	await _items(w)
+
+# Trank der Vollendung (eigener Gegenstand, game/common/custom_items.gd): im Reiter "Gratis EXP" von Shylias Markt als letzter
+# Eintrag ("Gratis", Knopf frei); Knopf -> Trank in der Tasche (free_item), Tooltip mit Namen; Rechtsklick -> Leiste
+# "Trinken", danach Stufe 80 im HUD und Aufstiegs-Meldung; danach die alte Stufe zurück (debug_char)
+func _potion(w) -> void:
+	var h = w.hud
+	var potion = CustomItems.MAX_LEVEL_POTION
+	var pos_of = func(id: int) -> int:
+		for p in h.inventory["bag"]:
+			if int(h.inventory["bag"][p][0]) == id:
+				return p
+		return -1
+	var level0 = int(h.stats.get("level", 1))
+	var money0 = int(h.stats.get("money", 0))
+	var bind0 = int(h.stats.get("bind_money", 0))
+	h.open_lvup(3)
+	await _frames(2)
+	var d = h.dlg(h.LVUP)
+	var n = h._lvup_entries.map(func(e): return int(e.get("custom", 0))).find(potion) + 1
+	var pname = CustomItems.text(potion, "name", w.login.language)
+	_check("Gratis EXP: Trank der Vollendung als Eintrag %d ('%s', Preis '%s', Knopf frei)" % [n, d.get_text("Name_%d" % n) if n > 0 else "-",
+		d.get_text("Price_%d" % n) if n > 0 else "-"], n > 0 and d.get_text("Name_%d" % n) == pname and d.is_shown("Name_%d" % n)
+		and (d.item("Btn_%d" % n) as BaseButton).disabled == false and d.get_text("Price_%d" % n) == CustomItems.text(potion, "price", w.login.language))
+	if n <= 0:
+		return
+	d.send("Btn_%d" % n)
+	await _until(func(): return pos_of.call(potion) >= 0, 5.0)
+	h.close_lvup()
+	var pos = pos_of.call(potion)
+	if not h.window_open(h.INVENTORY):
+		h.open_window(h.INVENTORY)
+	h._on_slot_hover("bag", pos)
+	var tip: String = h.tooltip_text()
+	h.hide_tooltip()
+	_check("Trank in der Tasche (Platz %d), Tooltip '%s'" % [pos, tip.replace("\n", " | ")], pos >= 0 and tip.contains(pname))
+	var lines = h.chat_lines.size()
+	_right_click(h._slot_control("bag", pos))
+	await _until(func(): return h.progress_shown(), 3.0)
+	var bar = h.progress_shown()
+	await _until(func(): return int(h.stats.get("level", 0)) == 80 and pos_of.call(potion) < 0 and not h.progress_shown(), 8.0)
+	var said = h.chat_lines.slice(lines).map(func(l): return Hud_plain(l))
+	_check("Rechtsklick: Leiste %s, danach Stufe %d, Trank weg, Chat %s" % [str(bar), int(h.stats.get("level", 0)), str(said)],
+		bar and int(h.stats.get("level", 0)) == 80 and pos_of.call(potion) < 0 and said.any(func(l): return l.contains("80")))
+	await _shot("27_potion")
+	await w.session.debug_char(level0, money0, bind0)
+	await _until(func(): return int(h.stats.get("level", 0)) == level0, 5.0)
+	if h.window_open(h.INVENTORY):
+		h.close_window(h.INVENTORY)
 
 # Gegenstände (B1): Essenz-Tooltip, nicht zerstörbar, Rechtsklick ohne Wirkung; zweiter Cocktail aus dem Markt wird über
 # Btn_Destroy + Klick zerstört (Meldungsfenster mit dem Namen, OK)

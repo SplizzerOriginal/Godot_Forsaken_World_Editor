@@ -15,6 +15,9 @@ extends SceneTree
 #                   (proc 0x400) -> ITEM_NOT_DESTROYABLE, bleiben
 #   Benutzen        Quest-Gegenstand -> ITEM_NOT_USABLE; EXP-Cocktail 9056: Benutzungszeit 2 s, danach ein Stück weg
 #                   und EXP (40 * Stufenfaktor)
+#   Trank           Trank der Vollendung (eigener Gegenstand, game/common/custom_items.gd): Benutzungszeit 2 s, danach ein
+#                   Stück weg und die Figur auf der Höchststufe 80 (EXP 0, volle HP / MP, Werte der Stufe, stats gemeldet);
+#                   auf der Höchststufe -> LEVEL_MAX, der Trank bleibt
 #   Werwolf-Kette   (Bug-Fahrplan B17, dazu die echten Effekte server/buffs.gd und das echte Zaubern server/skill_cast.gd mit
 #                   skill_templates.json / state_templates.json) 15358 "Segen des Wolfs" händigt das Blut des Werwolfgottes
 #                   44134 aus; das Blut per Rechtsklick (item_use): wirkt 4572 (Zaubern 500 ms, Antwort mit skill / time),
@@ -44,6 +47,7 @@ const Buffs = preload("../server/buffs.gd")
 const SkillCast = preload("../server/skill_cast.gd")
 const Npcs = preload("../server/npcs.gd")
 const Proto = preload("../common/protocol.gd")
+const CustomItems = preload("../common/custom_items.gd")
 const WOLF_BLESSING = 15358
 const WOLF_CALL = 15396
 const WOLF_WISH = 15790
@@ -151,6 +155,7 @@ func _initialize() -> void:
 	_torch_chain()
 	_destroy()
 	_use()
+	_potion()
 	_werewolf()
 	_abandon_items()
 	_end()
@@ -232,6 +237,27 @@ func _use() -> void:
 	inv.tick(1, p, null)
 	_check("EXP-Cocktail benutzt (%s, %d s): noch %d, EXP %d -> %d" % [_code(r[0]), secs, _count(p, COCKTAIL), exp0, int(p["exp"])],
 		r[0] == Proto.Code.OK and secs == 2 and _count(p, COCKTAIL) == 1 and int(p["exp"]) > exp0)
+
+# Trank der Vollendung: 2 s trinken, dann Höchststufe wie ein Aufstieg; auf ihr nicht mehr nutzbar
+func _potion() -> void:
+	var p = _player()
+	var potion = CustomItems.MAX_LEVEL_POTION
+	var top = inv.stats.max_level()
+	inv.add(p, potion, 2)
+	var hp0 = int(p["max_hp"])
+	net.pushed.clear()
+	var r = inv.use(1, p, _pos_of(p, potion))
+	var secs = int(r[1].get("time", 0))
+	p["use"]["end"] = 0
+	inv.tick(1, p, null)
+	var sent = net.pushed.filter(func(m): return m[1] == "stats").map(func(m): return int(m[2]["level"]))
+	_check("Trank der Vollendung (%s, %d s): Stufe 5 -> %d (Höchststufe %d), EXP %d, HP %d / %d (max vorher %d), noch %d, stats %s" % [
+		_code(r[0]), secs, int(p["level"]), top, int(p["exp"]), int(p["hp"]), int(p["max_hp"]), hp0, _count(p, potion), str(sent)],
+		r[0] == Proto.Code.OK and secs == 2 and top == 80 and int(p["level"]) == top and int(p["exp"]) == 0
+		and int(p["hp"]) == int(p["max_hp"]) and int(p["max_hp"]) > hp0 and _count(p, potion) == 1 and top in sent)
+	r = inv.use(1, p, _pos_of(p, potion))
+	_check("auf der Höchststufe nochmal: %s, Trank bleibt (%d)" % [_code(r[0]), _count(p, potion)],
+		r[0] == Proto.Code.LEVEL_MAX and _count(p, potion) == 1 and p["use"].is_empty())
 
 # Werwolf-Kette (B17) mit echten Effekten und echtem Zaubern
 func _werewolf() -> void:

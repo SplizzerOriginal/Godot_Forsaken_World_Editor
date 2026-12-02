@@ -7,18 +7,24 @@ extends SceneTree
 # Ohne Fenster: Tag-Nacht-Faktor wie CECSunMoon zu festen Tageszeiten, Tageszeit aus Server-Uhr und Zeitzone (4-Stunden-Tag),
 # Mondlicht-Gebiete (s11, s31, Düsterwald in s2), Licht und Nebel der Gegend nach dem Faktor gemischt (fog.gd), Umstellen
 # älterer Figuren-Materialien (angelica_model_light.gd prepare: Skin-Shader, Zusatz-Leuchten einmal, Effekte bleiben),
-# Tooltip-Text der Minikarte (printf-Platzhalter).
+# Tooltip-Text der Minikarte (printf-Platzhalter). Himmel (Himmel-Fahrplan H1 - H4): Bahnen von Sonne und Mond am Himmel, Mondphase
+# nach dem Mondkalender (bekannte Neu- / Vollmonde) und von Hand (Server-Einstellung mondphase), Bilder je Bereich (Sumpf-Himmel
+# für den Schlafenden Dschungel, abgedunkelte Nacht ohne eigene Bilder), Abendglühen nach dem Tag-Nacht-Faktor.
 # Mit Fenster (Vulkan / GL) zusätzlich Pixel: Figuren-Licht wie Fixed Function in Gamma-Werten (weiß und mit Textur, Wrap),
 # echte Schatten der Sonne auf einer Figur (nur Umgebung + Leuchten) und auf einem Gebäude (gebackene Sonne herausgerechnet,
-# echte dazu: Licht 0,4 = Umgebung 0,2 + gebackene Sonne -> im Licht 0,2 + 0,55 * Sonne, im Schatten 0,2).
+# echte dazu: Licht 0,4 = Umgebung 0,2 + gebackene Sonne -> im Licht 0,2 + 0,55 * Sonne, im Schatten 0,2); Mondphase im
+# Himmel-Shader (zunehmender Halbmond: im gespiegelten Bild wie im Client rechts hell, links nur Erdlicht).
 # Ende: "LICHT-TEST OK" (Exit 0) oder "LICHT-TEST FEHLER" (Exit 1).
 # ====================================================
 
 const DayNight = preload("../client/day_night.gd")
+const SkyScript = preload("../client/sky.gd")
+const MirrorView = preload("../client/mirror_view.gd")
 const Server = preload("../server/server.gd")
 const Fog = preload("../client/fog.gd")
 const ML = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const LITMODEL = preload("res://addons/PWE-Manager/ECM/angelica_litmodel.gdshader")
+const Buildings = preload("res://addons/PWE-Manager/MAP/angelica_buildings.gd")
 const HUD = "res://game/client/hud.gd"
 const GFX_SCRIPT = "res://addons/PWE-Manager/GFX/gfx_data_node.gd"
 const PIXEL_TOLERANCE = 3
@@ -37,8 +43,10 @@ func _run() -> void:
 	_fog_light()
 	_prepare()
 	_tooltip()
+	_sky()
 	if DisplayServer.get_name() != "headless":
 		await _pixels()
+		await _moon_pixels()
 	_end()
 
 # Tag-Nacht-Faktor und Tageszeit (EC_SunMoon, CECGame::SetServerTime)
@@ -248,12 +256,137 @@ func _pixels() -> void:
 	await _frames(6)
 	p = await _probe(cam)
 	_check("Wrap 0,5, Sonne quer: Skin %d (erwartet 85 = 0,2 + 0,4 / 3)" % p[0], _near(p[0], 85))
+	# Nachtfarben der Gebäude (CUSTOM0 als Float-Bitmuster, angelica_buildings.gd NIGHT_FORMAT): nachts ohne Sonne Farbe x 2 in
+	# allen drei Kanälen (Compatibility las das frühere RGBA8 nur rot: rote Bäume)
+	sun.light_color = Color.BLACK
+	ML.set_sun(Vector3.DOWN, Color.BLACK)
+	ML.set_light(1.0, 0.0, 1.0)
+	lit.set_shader_parameter("has_night", true)
+	lit.set_shader_parameter("night_packed", true)
+	bld.queue_free()
+	var night_bld = _quad_mesh(lit, Vector3(1.2, 0, 0), true, Color(0.4, 0.4, 0.4), Color8(77, 38, 64))
+	node.add_child(night_bld)
+	await _frames(6)
+	await RenderingServer.frame_post_draw
+	var nc = root.get_texture().get_image().get_pixelv(Vector2i(cam.unproject_position(Vector3(1.2, 0, 0))))
+	var got = [roundi(nc.r * 255.0), roundi(nc.g * 255.0), roundi(nc.b * 255.0)]
+	_check("Gebäude nachts (Nachtfarbe 77 / 38 / 64 gepackt): %s (erwartet 154 / 76 / 128 = x 2)" % str(got),
+		_near(got[0], 154) and _near(got[1], 76) and _near(got[2], 128))
 	ML.set_light(0.0, ML.DEFAULT_WRAP, 1.0)
 	node.queue_free()
 	await _frames(2)
 
+# Himmel ohne Fenster: Bahnen, Mondphase, Bilder je Bereich, Abendglühen
+func _sky() -> void:
+	var d = DayNight.new()
+	d.moon = 0.0
+	var baked = Vector3(0.47, -0.79, -0.40).normalized()
+	d.fixed_time = 0.5
+	var noon = d.sky_bodies(baked)
+	d.fixed_time = 23.0 / 24.0
+	var night = d.sky_bodies(baked)
+	d.fixed_time = DayNight.DAWN
+	var dawn = d.sky_bodies(baked)
+	_check("Himmel: mittags Sonne oben (Höhe %.2f), kein Mond; 23 Uhr Mond (%.2f) ohne Sonne; Sonnenaufgang am Horizont (%.3f)" % [
+		noon["sun"].y, night["moon"].y, dawn["sun"].y], noon["sun_up"] and not noon["moon_up"] and noon["sun"].y > 0.5
+		and night["moon_up"] and not night["sun_up"] and night["moon"].y > 0.1 and dawn["sun_up"] and absf(dawn["sun"].y) < 0.01)
+	# Neumond 8.4.2024 18:21 UTC (Sonnenfinsternis), Vollmond 23.4.2024 23:49 UTC
+	d.set_server_time(1712600460.0, 0)
+	var nm = d.moon_phase()
+	d.set_server_time(1713916140.0, 3600)
+	var fm = d.moon_phase()
+	d.fixed_moon = 0.25
+	_check("Mondphase nach dem Kalender: Neumond 8.4.2024 %.3f, Vollmond 23.4.2024 %.3f (beleuchtet %.2f); von Hand 0,25 -> %.2f" % [nm, fm,
+		DayNight.moon_lit(fm), d.moon_phase()], minf(nm, 1.0 - nm) < 0.03 and absf(fm - 0.5) < 0.03 and DayNight.moon_lit(fm) > 0.99
+		and d.moon_phase() == 0.25)
+	var parsed = ["", "15", "7,5", "0", "31", "Vollmond"].map(func(t): return snappedf(Server.parse_moon_phase(t), 0.001))
+	_check("Server-Einstellung mondphase (Tag des Zyklus): %s" % str(parsed), parsed == [-1.0, snappedf(15.0 / 29.530588853, 0.001),
+		snappedf(7.5 / 29.530588853, 0.001), 0.0, -1.0, -1.0])
+	# Bilder je Bereich: Sumpf-Himmel im Schlafenden Dschungel (Standard-Bereiche), Sonderbereich bleibt; Nacht ohne eigene Bilder
+	var sk = SkyScript.new()
+	var mex = ["墨西哥天空\\墨西哥白天顶2.bmp", "墨西哥天空\\墨西哥白天侧21.bmp", "墨西哥天空\\墨西哥白天侧22.bmp"]
+	var inst = ["副本天空\\副本天空顶.dds", "副本天空\\副本天空侧面.dds", "副本天空\\副本天空侧面.dds"]
+	sk.override = SkyScript.OVERRIDES["s4"]
+	var jungle = sk.sets_for({"default": true, "sky": mex, "sky_n": inst})
+	var special = sk.sets_for({"default": false, "sky": mex, "sky_n": inst})
+	var area = {"default": true, "day": [50.0, 200.0, Color(0.43, 0.65, 0.46)], "night": [50.0, 200.0, Color(0.29, 0.38, 0.36)]}
+	sk._apply_fog_override(area)
+	sk.override = {}
+	var same = sk.sets_for({"default": true, "sky": mex, "sky_n": mex})
+	sk.synth_night = false
+	var moonzone = sk.sets_for({"default": true, "sky": mex, "sky_n": mex})
+	var empty = sk.sets_for({"default": true, "sky": [], "sky_n": []})
+	_check("Himmel-Bilder: Dschungel Tag %s / Nacht %s (Tönung %s), Nebel %s; Sonderbereich %s; Nacht = Tag -> Tönung %s, im Mondlicht-Gebiet %s; ohne Bilder %s" % [
+		str(jungle[0]["names"][1]), str(jungle[1]["names"][1]), (jungle[1]["tint"] as Color).to_html(false), (area["day"][2] as Color).to_html(false),
+		str(special[0]["names"][0]), (same[1]["tint"] as Color).to_html(false), (moonzone[1]["tint"] as Color).to_html(false), str(empty[0]["names"][0])],
+		jungle[0]["names"] == SkyScript.SWAMP and jungle[1]["names"] == SkyScript.SWAMP and (jungle[1]["tint"] as Color).v < 0.3
+		and area["day"][2] == SkyScript.OVERRIDES["s4"]["fog"] and special[0]["names"] == mex and special[1]["names"] == inst
+		and same[1]["tint"] == SkyScript.SYNTH_TINT and moonzone[1]["tint"] == Color.WHITE and empty[0]["names"] == SkyScript.DEFAULT_SKY)
+	var shine = [0.0, 0.45, 0.7, 0.9, 1.0].map(func(f): return snappedf(SkyScript.shine_strength(f, false), 0.01))
+	_check("Abendglühen nach dem Tag-Nacht-Faktor (0 / 0,45 / 0,7 / 0,9 / 1): %s, abends gedämpft %.2f" % [str(shine),
+		SkyScript.shine_strength(0.7, true)], shine == [0.0, 0.5, 1.0, 0.5, 0.0] and absf(SkyScript.shine_strength(0.7, true) - 0.8) < 0.001)
+
+# Mondphase im Himmel-Shader: weiße Scheibe im Atlas, Mond geradeaus, zunehmender Halbmond; Bild gespiegelt wie im Client
+func _moon_pixels() -> void:
+	var node = Node3D.new()
+	root.add_child(node)
+	var we = WorldEnvironment.new()
+	var env = Environment.new()
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var mat = ShaderMaterial.new()
+	mat.shader = SkyScript.SHADER
+	var sky = Sky.new()
+	sky.sky_material = mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	we.environment = env
+	node.add_child(we)
+	var cam = Camera3D.new()
+	cam.fov = 60.0
+	node.add_child(cam)
+	cam.current = true
+	node.add_child(MirrorView.layer())
+	var atlas = Image.create_empty(1024, 512, false, Image.FORMAT_RGBA8)
+	atlas.fill(Color(0, 0, 0, 0))
+	for y in 512:
+		for x in 512:
+			var q = Vector2((x + 0.5) / 512.0 - 0.496, (y + 0.5) / 512.0 - 0.488) / Vector2(0.326, 0.307)
+			if q.length() < 1.0:
+				atlas.set_pixel(x, y, Color.WHITE)
+	atlas.generate_mipmaps()
+	mat.set_shader_parameter("sprites", ImageTexture.create_from_image(atlas))
+	for k in ["tint_a", "horizon_color"]:
+		mat.set_shader_parameter(k, Vector3.ZERO)
+	# Mond so, dass die Scheibe (40 x 40 unter der Richtung, Mitte 0,488 tief) in der Bildmitte liegt
+	var fwd = -cam.global_basis.z
+	var drop = atan(40.0 * 0.488 / 100.0)
+	var s = fwd.rotated(cam.global_basis.x, drop).normalized()
+	mat.set_shader_parameter("moon_dir", s)
+	mat.set_shader_parameter("moon_color", Vector4(1, 1, 1, 1))
+	mat.set_shader_parameter("moon_phase", 0.25)
+	await _frames(4)
+	await RenderingServer.frame_post_draw
+	var img = root.get_texture().get_image()
+	var up = cam.global_basis.y # wie der Shader: oben = Kreuz(s, Kreuz(Y, s)), rechts = Kreuz(oben, s)
+	var r0 = Vector3.UP.cross(s)
+	var u = s.cross(r0).normalized()
+	var right = u.cross(s)
+	var center = s * 100.0 - u * (40.0 * 0.488)
+	var w = img.get_width()
+	var at = func(side: float) -> Vector2i:
+		var p = cam.unproject_position(center + right * side * 6.0)
+		return Vector2i(clampi(roundi(w - p.x), 0, w - 1), clampi(roundi(p.y), 0, img.get_height() - 1)) # gespiegelt
+	var lit_at: Vector2i = at.call(1.0)
+	var dark_at: Vector2i = at.call(-1.0)
+	var lit = roundi(img.get_pixelv(lit_at).r * 255.0)
+	var dark = roundi(img.get_pixelv(dark_at).r * 255.0)
+	_check("Mond zunehmender Halbmond: helle Seite %d bei x %d, dunkle (Erdlicht) %d bei x %d - rechts hell %s" % [lit, lit_at.x, dark,
+		dark_at.x, str(lit_at.x > dark_at.x)], lit > 200 and dark < 40 and lit_at.x > dark_at.x and up != Vector3.ZERO)
+	node.queue_free()
+	await _frames(2)
+
 # Waagerechtes Quadrat (Normale +Y) mit Material, optional Vertexfarbe (Gebäude)
-func _quad_mesh(mat: Material, at: Vector3 = Vector3.ZERO, flat: bool = false, color: Color = Color.WHITE) -> MeshInstance3D:
+func _quad_mesh(mat: Material, at: Vector3 = Vector3.ZERO, flat: bool = false, color: Color = Color.WHITE, night = null) -> MeshInstance3D:
 	var arrays = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	var h = 1.0
@@ -264,8 +397,15 @@ func _quad_mesh(mat: Material, at: Vector3 = Vector3.ZERO, flat: bool = false, c
 	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
 	arrays[Mesh.ARRAY_COLOR] = PackedColorArray([color, color, color, color])
 	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3]) if flat else PackedInt32Array([0, 2, 1, 0, 3, 2])
+	var fmt = 0
+	if night is Color: # Nachtfarbe wie die Gebäude der Maps
+		var nb = PackedByteArray()
+		for i in 4:
+			nb.append_array(PackedByteArray([night.r8, night.g8, night.b8, 0]))
+		arrays[Mesh.ARRAY_CUSTOM0] = Buildings.pack_night(nb)
+		fmt = Buildings.NIGHT_FORMAT
 	var mesh = ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, fmt)
 	mesh.surface_set_material(0, mat)
 	var mi = MeshInstance3D.new()
 	mi.mesh = mesh
