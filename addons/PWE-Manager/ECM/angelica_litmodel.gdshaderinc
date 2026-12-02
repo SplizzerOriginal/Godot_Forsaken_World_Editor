@@ -6,6 +6,7 @@
 // gespeicherten (Gamma-)Werten wie in D3D, erst am Ende für Godot umgerechnet (angelica_output.gdshaderinc).
 // Tag / Nacht (Licht-Fahrplan L2): Nachtfarben in CUSTOM0 (has_night), nach dem Tag-Nacht-Faktor angelica_light.x
 // überblendet (A3DLitModelRender::SetDNFactor); Helligkeit mal angelica_light.z (Mondlicht-Gebiete). Ältere Importe: Tag.
+// Seit dem Himmel-Fahrplan (night_packed) als Bitmuster eines Floats (angelica_buildings.gd NIGHT_FORMAT: GL las RGBA8 nur rot).
 // Die Sonne wandert (Licht-Fahrplan L5, angelica_baked_sun.gdshaderinc): gebackene Sonne samt Schatten aus den Vertexfarben
 // herausgerechnet, echte Sonne mit Echtzeit-Schatten dazu, weich wie die Figuren (Wrap); render_mode ambient_light_disabled.
 // ====================================================
@@ -14,14 +15,23 @@ uniform sampler2D texture_albedo : filter_linear_mipmap_anisotropic, repeat_enab
 uniform float alpha_ref = 0.3294;
 uniform float brightness = 1.0;
 uniform bool has_night = false;
+uniform bool night_packed = false; // CUSTOM0.x = Bytes R, G, B als Float-Bitmuster (sonst RGBA8 wie bis 02.12.)
 
 varying vec3 v_light;
 
 #define BS_WRAP angelica_light.y
 #include "res://addons/PWE-Manager/ECM/angelica_baked_sun.gdshaderinc"
 
+vec3 night_color(vec4 c0) {
+	if (night_packed) {
+		uint u = floatBitsToUint(c0.x);
+		return vec3(float(u & 255u), float((u >> 8u) & 255u), float((u >> 16u) & 255u)) / 255.0;
+	}
+	return c0.rgb;
+}
+
 void vertex() {
-	v_light = has_night ? mix(COLOR.rgb, CUSTOM0.rgb, angelica_light.x) : COLOR.rgb;
+	v_light = has_night ? mix(COLOR.rgb, night_color(CUSTOM0), angelica_light.x) : COLOR.rgb;
 }
 
 void fragment() {

@@ -28,7 +28,11 @@ const SHADER_2SIDED = preload("../ECM/angelica_litmodel_2s.gdshader")
 const BUILDING_FLAGS_VERSION = 0x80000001
 const MESH_VERSIONS = [0x10000002, 0x10000003, 0x10000004, 0x10000005, 0x10000006, 0x10000100]
 const MESH_LIGHTMAP_VERSION = 0x10000100
-const NIGHT_FORMAT = Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT # Nachtfarben in CUSTOM0
+# Nachtfarben in CUSTOM0: die drei Bytes als Bitmuster eines Floats (R_FLOAT; pack_night). Godots Compatibility-Renderer liest
+# gepackte Zusatzkanäle nur zum Teil (gemessen: RGBA8 nur Rot, Halbfloat RGBA nur Rot und Grün - nachts rote Bäume); ein
+# Float kommt in beiden Renderern unverändert an. Das vierte Byte 0x3F hält den Float im Normalbereich (kein NaN / Denormal).
+const NIGHT_FORMAT = Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+const NIGHT_TAG = 0x3F
 # Gebäude-Kollision vorab (Performance-Fahrplan P2b): der Map-Import speichert sie als <map><COLLISION_SUFFIX> neben die
 # Map-Szene, der Client lädt sie statt sie bei jedem Betreten aus den Hüllen zu rechnen (s9 3,1 s, s31 2,1 s)
 const COLLISION_SUFFIX = "_collision.res"
@@ -268,7 +272,7 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 	var normals = PackedVector3Array()
 	var uvs = PackedVector2Array()
 	var colors = PackedColorArray()
-	var night = PackedByteArray() # RGBA8 je Vertex (CUSTOM0)
+	var night = PackedByteArray() # RGB + NIGHT_TAG je Vertex (CUSTOM0 als Float, pack_night)
 	positions.resize(nv)
 	normals.resize(nv)
 	uvs.resize(nv)
@@ -285,7 +289,7 @@ func _read_mesh(b: PackedByteArray, p: int) -> Dictionary:
 		night[i * 4] = (cn >> 16) & 0xFF
 		night[i * 4 + 1] = (cn >> 8) & 0xFF
 		night[i * 4 + 2] = cn & 0xFF
-		night[i * 4 + 3] = 255
+		night[i * 4 + 3] = NIGHT_TAG
 	# WORD-Indizes, Dreiecke umgedreht (gespiegelte Koordinaten)
 	var indices = PackedInt32Array()
 	indices.resize(nf * 3)
@@ -413,13 +417,20 @@ func _mesh(d: Dictionary) -> ArrayMesh:
 		arrays[Mesh.ARRAY_NORMAL] = m["normals"]
 		arrays[Mesh.ARRAY_TEX_UV] = m["uvs"]
 		arrays[Mesh.ARRAY_COLOR] = m["colors"]
-		arrays[Mesh.ARRAY_CUSTOM0] = m["night"]
+		arrays[Mesh.ARRAY_CUSTOM0] = pack_night(m["night"])
 		arrays[Mesh.ARRAY_INDEX] = m["indices"]
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | NIGHT_FORMAT)
 		var s = mesh.get_surface_count() - 1
 		mesh.surface_set_name(s, m["name"])
 		mesh.surface_set_material(s, _material(m["texture"], m["two_sided"]))
 	return mesh if mesh.get_surface_count() > 0 else null
+
+# Nachtfarben (je Vertex 4 Bytes RGB + beliebig) -> Floats für CUSTOM0 (NIGHT_FORMAT), viertes Byte NIGHT_TAG
+static func pack_night(bytes: PackedByteArray) -> PackedFloat32Array:
+	var b = bytes.duplicate()
+	for i in range(3, b.size(), 4):
+		b[i] = NIGHT_TAG
+	return b.to_float32_array()
 
 # Material je Textur und Seitigkeit, für alle Gebäude der Map geteilt
 func _material(tex_name: String, two_sided: bool) -> ShaderMaterial:
@@ -429,6 +440,7 @@ func _material(tex_name: String, two_sided: bool) -> ShaderMaterial:
 	var mat = ShaderMaterial.new()
 	mat.shader = SHADER_2SIDED if two_sided else SHADER
 	mat.set_shader_parameter("has_night", true) # Nachtfarben in CUSTOM0
+	mat.set_shader_parameter("night_packed", true) # als Float-Bitmuster (NIGHT_FORMAT)
 	if tex_name != "":
 		var src = importer.find_game_file(tex_name)
 		if src == "":

@@ -33,8 +33,9 @@ const OCCLUDERS = preload("angelica_occluders.gd") # Verdecker je Kachel (Perfor
 const HEIGHTFIELD = preload("angelica_heightfield.gd") # Gelände-Kollision als Höhenfeld (Performance-Fahrplan P7 H)
 # Gebäude einer Kachel je Block dieser Größe und Material zu einem Netz (Performance-Fahrplan P6 D); 0 = einzeln lassen
 const BUILDING_BLOCK = 64.0
-# Nachtfarben der Gebäude in CUSTOM0 (RGBA8, angelica_buildings.gd NIGHT_FORMAT): beim Zusammenlegen mitnehmen
-const NIGHT_FORMAT = Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+const Buildings = preload("angelica_buildings.gd")
+# Nachtfarben der Gebäude in CUSTOM0 (Float-Bitmuster, angelica_buildings.gd NIGHT_FORMAT): beim Zusammenlegen mitnehmen
+const NIGHT_FORMAT = Buildings.NIGHT_FORMAT
 const T2BK_ID = 0x54424B42 # "TBKB"
 const T2MK_ID = 0x544D4B42 # "TMKB"
 const T2LM_ID = 0x54324C4D # "T2LM"
@@ -374,7 +375,7 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 		return {"error": trn2_path.get_file() + ": kein Maskenbereich lesbar"}
 	# Gebäude als eigene (binäre) Szene, hier eingebunden; nur die, die <map>.ecwld / .ecbsd nennen
 	var world = preload("angelica_world.gd").new(importer)
-	var buildings = preload("angelica_buildings.gd").new(importer).build(map_name, out_dir.path_join(map_name + "_buildings.scn"), world.building_files(trn2_path))
+	var buildings = Buildings.new(importer).build(map_name, out_dir.path_join(map_name + "_buildings.scn"), world.building_files(trn2_path))
 	if buildings.has("error"):
 		_warn(buildings["error"])
 	elif buildings.has("scene"):
@@ -382,7 +383,7 @@ func build(trn2_path: String, scene_path: String) -> Dictionary:
 		root.add_child(inst)
 		inst.owner = root
 	var objects = world.build(trn2_path, root, out_dir)
-	var tiles = split_tiles(root, map_name, out_dir, preload("angelica_buildings.gd").new(importer).collision_faces(map_name)["faces"])
+	var tiles = split_tiles(root, map_name, out_dir, Buildings.new(importer).collision_faces(map_name)["faces"])
 	var packed = PackedScene.new()
 	var err = packed.pack(root)
 	root.free()
@@ -540,11 +541,11 @@ func split_tiles(root: Node3D, map_name: String, out_dir: String, coll_faces: Pa
 # Mitte, angelica_tiles.gd zählt ihn zur Weite dazu - so ist das Netz sichtbar, sobald eines seiner Gebäude es einzeln wäre
 # (ohne ihn verschwand bei Sicht 3 ein Turm am Rand der Sicht). Die einzelnen Gebäude bleiben in <map>_buildings.scn.
 # Danach: Buildings/Block_<x>_<z>/Netz_<n> -> [Netze vorher, nachher]
-# Sammler für zusammengelegte Gebäude-Netze. Statt SurfaceTool: der liest die Nachtfarben (CUSTOM0 RGBA8) nicht ("Extracting
-# Byte/Half formats is not supported") und ließ sie weg - nachts wären die Gebäude schwarz (Licht-Fahrplan L2)
+# Sammler für zusammengelegte Gebäude-Netze. Statt SurfaceTool: der las die Nachtfarben (CUSTOM0, damals RGBA8) nicht
+# ("Extracting Byte/Half formats is not supported") und ließ sie weg - nachts wären die Gebäude schwarz (Licht-Fahrplan L2)
 static func _merge_new() -> Dictionary:
 	return {"pos": PackedVector3Array(), "nrm": PackedVector3Array(), "uv": PackedVector2Array(), "col": PackedColorArray(),
-		"night": PackedByteArray(), "idx": PackedInt32Array()}
+		"night": PackedFloat32Array(), "idx": PackedInt32Array()}
 
 static func _merge_add(acc: Dictionary, mesh: Mesh, s: int, x: Transform3D) -> void:
 	var a = mesh.surface_get_arrays(s)
@@ -574,8 +575,10 @@ static func _merge_add(acc: Dictionary, mesh: Mesh, s: int, x: Transform3D) -> v
 		col.fill(Color(0.5, 0.5, 0.5))
 	acc["col"].append_array(col)
 	var night = a[Mesh.ARRAY_CUSTOM0]
-	if night is PackedByteArray and night.size() == n * 4:
+	if night is PackedFloat32Array and night.size() == n:
 		acc["night"].append_array(night)
+	elif night is PackedByteArray and night.size() == n * 4: # älterer Import (RGBA8)
+		acc["night"].append_array(Buildings.pack_night(night))
 	else: # ohne Nachtfarben: wie Tag
 		var nb = PackedByteArray()
 		nb.resize(n * 4)
@@ -584,8 +587,7 @@ static func _merge_add(acc: Dictionary, mesh: Mesh, s: int, x: Transform3D) -> v
 			nb[i * 4] = c.r8
 			nb[i * 4 + 1] = c.g8
 			nb[i * 4 + 2] = c.b8
-			nb[i * 4 + 3] = 255
-		acc["night"].append_array(nb)
+		acc["night"].append_array(Buildings.pack_night(nb))
 	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
 	if base > 0:
 		idx = idx.duplicate()
