@@ -1220,7 +1220,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 	# 3. TYP 101 & BASIS-ROTATION
 	# ====================================================
 	shader_code += "\n\t// --- LOKALE Z-ROTATION (CtrlType 101) ---\n"
-	shader_code += "\tif (abs(ctrl_rot_z) > 0.0001) {\n"
+	shader_code += "\tif (!MatchSurface && abs(ctrl_rot_z) > 0.0001) {\n"
 	shader_code += "\t\tfloat s = sin(ctrl_rot_z);\n"
 	shader_code += "\t\tfloat c = cos(ctrl_rot_z);\n"
 	shader_code += "\t\tfloat nx = local_pos.x * c - local_pos.y * s;\n"
@@ -1242,10 +1242,15 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 	shader_code += "\t}\n"
 
 
+	# MatchSurface: auf dem Boden statt in der Ebene der Keypoint-Richtung (wie der Universal-Shader, gfx_universal_decal.gd SURFACE)
+	shader_code += "\n\t// --- ROTATION (KP 0 Direction) bzw. MatchSurface ---\n"
+	shader_code += "\tvec4 q0 = %s;\n" % ("KP_0_Direction" if has_kp0_direction else "vec4(0.0, 0.0, 0.0, 1.0)")
+	shader_code += "\tif (MatchSurface) {\n" + preload("gfx_universal_decal.gd").SURFACE + "\t}"
 	if has_kp0_direction:
-		shader_code += "\n\t// --- ROTATION (KP 0 Direction) ---\n"
-		shader_code += "\tvec4 q = KP_0_Direction;\n"
-		shader_code += "\tlocal_pos = local_pos + 2.0 * cross(q.xyz, cross(q.xyz, local_pos) + q.w * local_pos);\n"
+		shader_code += " else {\n"
+		shader_code += "\t\tlocal_pos = local_pos + 2.0 * cross(q0.xyz, cross(q0.xyz, local_pos) + q0.w * local_pos);\n"
+		shader_code += "\t}"
+	shader_code += "\n"
 
 	# ====================================================
 	# 4. POSITIONIERUNG & ORBIT (CtrlType 102 & 103)

@@ -77,7 +77,7 @@ static func build(parent_node: Node, parsed_data: Dictionary, param_types: Dicti
 	a["GFX_Data"] = _pack(info, old)
 
 	c += GLSL_FUNCS.replace("%W%", str(KPS.DATA_W))
-	c += GLSL_VERTEX.replace("%N%", str(ENTRY)).replace("%BILLBOARD%", BILLBOARD_NORMAL if normal_billboard else BILLBOARD_Z)
+	c += GLSL_VERTEX.replace("%N%", str(ENTRY)).replace("%BILLBOARD%", BILLBOARD_NORMAL if normal_billboard else BILLBOARD_Z).replace("%SURFACE%", SURFACE)
 	c += _fragment(blend, has_warp)
 	return [c, a]
 
@@ -475,7 +475,7 @@ const GLSL_VERTEX = """void vertex() {
 	// --- DYNAMISCHE SKALIERUNG (CtrlType 106) ---
 	local_pos.xy *= max(vec2(0.0), vec2(1.0) + ctrl_scale_offset);
 	// --- LOKALE Z-ROTATION (CtrlType 101) ---
-	if (abs(ctrl_rot_z) > 0.0001) {
+	if (!MatchSurface && abs(ctrl_rot_z) > 0.0001) {
 		float s = sin(ctrl_rot_z);
 		float c = cos(ctrl_rot_z);
 		float nx = local_pos.x * c - local_pos.y * s;
@@ -493,7 +493,10 @@ const GLSL_VERTEX = """void vertex() {
 		local_pos = local_pos.x * right + local_pos.y * up + local_pos.z * forward;
 	}
 	vec4 q0 = gd(3);
-	local_pos = local_pos + 2.0 * cross(q0.xyz, cross(q0.xyz, local_pos) + q0.w * local_pos);
+	if (MatchSurface) {
+%SURFACE%	} else {
+		local_pos = local_pos + 2.0 * cross(q0.xyz, cross(q0.xyz, local_pos) + q0.w * local_pos);
+	}
 	vec3 target_pos = gd(4).xyz;
 
 	// --- 3D ORBIT & ACHSENROTATION (CtrlType 102 & 103) ---
@@ -537,6 +540,22 @@ const GLSL_VERTEX = """void vertex() {
 	VERTEX = local_pos;
 }
 
+"""
+
+# MatchSurface (A3DDecalEx::Update, Video-Fahrplan V5): das Decal liegt auf dem Boden statt in der Ebene XY der Richtung des
+# Keypoints - Breite nach rechts, Höhe nach vorn (vDir = Z um Rad_2D um die Senkrechte gedreht, CtrlType 101 ändert Rad_2D;
+# Drehung wie D3DXMatrixRotationY: x' = x cos + z sin, z' = -x sin + z cos); SurfaceUseParentDir: vDir aus der Richtung des
+# Keypoints (waagrecht) und dann Rad_2D. Das Original legt die Fläche auf die Dreiecke des Bodens im Umkreis
+# (SetupSurfaceData) - hier eine Ebene (gekippt mit dem Node, z.B. der Zielring zur Bodennormale, world_screen.gd).
+const SURFACE = """		float surf_a = ctrl_rot_z;
+		if (SurfaceUseParentDir) {
+			vec3 fz = vec3(0.0, 0.0, 1.0);
+			fz = fz + 2.0 * cross(q0.xyz, cross(q0.xyz, fz) + q0.w * fz);
+			if (length(fz.xz) > 0.0001) surf_a += atan(fz.x, fz.z);
+		}
+		float surf_s = sin(surf_a);
+		float surf_c = cos(surf_a);
+		local_pos = vec3(local_pos.x * surf_c + local_pos.y * surf_s, 0.0, -local_pos.x * surf_s + local_pos.y * surf_c);
 """
 
 # 100: Z-Billboard (RotFromView), sonst keine Ausrichtung zur Kamera
@@ -584,7 +603,7 @@ const BILLBOARD_NORMAL = """	// --- BILLBOARDING ---
 			float pz = dot(local_pos, new_z);
 			local_pos = -px * target_x + py * new_z + pz * target_y;
 		}
-	} else {
+	} else if (!MatchSurface) { // MatchSurface: liegt auf dem Boden (A3DDecalEx::Update gilt für alle Decal-Arten)
 		vec3 look_dir = cam_pos_local - (target_pos + ctrl_offset);
 		if (length(look_dir) > 0.001) {
 			look_dir = normalize(look_dir);
