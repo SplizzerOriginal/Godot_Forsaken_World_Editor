@@ -28,7 +28,7 @@ const vec2 MOON_CENTER = vec2(0.496, 0.488); // Mondscheibe in moon111.tga (geme
 const vec2 MOON_RADIUS = vec2(0.326, 0.307);
 const vec3 EARTHSHINE = vec3(0.11, 0.13, 0.18); // dunkle Seite des Mondes (Erdlicht, bläulich), schimmert durch
 const float CRESCENT = 0.35; // Sichel-Betonung: Beleuchtungswinkel - CRESCENT * sin -> Halbmond mit runder Grenze
-const float MOON_COVER = 0.75; // Mondscheibe verdeckt den Himmel (Sterne, Wolken) zu diesem Teil
+const float MOON_COVER = 0.75; // Mondscheibe verdeckt den Himmel (Wolken, Dämmerung) zu diesem Teil, Sterne ganz
 
 uniform sampler2D cap_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D front_a : filter_linear_mipmap, repeat_disable;
@@ -186,12 +186,13 @@ void sky() {
 			col = mix(prev, col, area_mix);
 		}
 
-		// Sterne, wo der Himmel dunkel ist, zum Horizont hin schwächer
+		// Sterne, wo der Himmel dunkel ist, zum Horizont hin schwächer; erst nach dem Mond dazu, der sie ganz verdeckt
+		vec3 star_col = vec3(0.0);
 		if (stars > 0.0 && d.y > 0.0) {
 			float lum = dot(col, vec3(0.299, 0.587, 0.114));
 			float px = max(length(ddx), length(ddy));
 			float s = star_field(d, px) * stars * (1.0 - smoothstep(0.1, 0.32, lum)) * smoothstep(0.0, 0.2, d.y);
-			col += vec3(0.95, 0.97, 1.0) * s;
+			star_col = vec3(0.95, 0.97, 1.0) * s;
 		}
 
 		vec2 xy;
@@ -227,9 +228,11 @@ void sky() {
 				// die Scheibe verdeckt den Himmel dahinter, die dunkle Seite schimmert im Erdlicht
 				float disc = (1.0 - smoothstep(0.92, 1.0, sqrt(r2))) * moon_color.a;
 				col *= 1.0 - MOON_COVER * disc;
+				star_col *= 1.0 - disc; // keine Sterne durch die Scheibe (auch nicht auf der dunklen Seite)
 				col += m.rgb * m.a * moon_color.rgb * moon_color.a * mix(EARTHSHINE, vec3(1.0), lit);
 			}
 		}
+		col += star_col;
 		COLOR = to_linear(col);
 	}
 }
