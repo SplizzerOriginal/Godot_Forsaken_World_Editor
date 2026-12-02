@@ -33,7 +33,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
   during dusk and dawn), rebuilt from the game data exactly like the original sky sphere.
 - Sun with a red-orange glow at sunrise and sunset, at night the moon and twinkling stars. The moon phase follows the real
   lunar calendar; in the SERVER dock it can be set by hand like the time of day ("Mond: manuell", server setting
-  `mondphase` = day of the lunar cycle 0 – 29).
+  `mondphase` = day of the lunar cycle 0 – 29). The half moon is drawn as a rounded crescent, and the dark part shimmers
+  faintly in earthshine in front of the sky.
 - The Sleeping Jungle has its own swamp sky (an unused sky from the game data) with matching misty fog.
 - In OpenGL, trees and buildings were red at night; their night colours now show correctly in both renderers.
 - Needs a new **EXPORT** (sky images for the standalone game, night colours of buildings).
