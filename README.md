@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, time of day setting</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -23,8 +23,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
   mouse picking and 3D sound follow the flipped view as before. Characters and monsters cast clearly visible shadows.
 - Maps whose data has no night (e.g. the human and elf starting areas) get a generated night with darker, bluish light and
   fog; all nights are a bit darker.
-- New server setting `tageszeit` (field "Tageszeit" in the SERVER dock): empty follows the server clock, `HH:MM` fixes the
-  game time, e.g. `22:00` for night.
+- Manual time of day: in the SERVER dock, tick "manuell" and move the slider (0:00 – 23:45); the running server switches
+  everyone in the world at once. Unticked, day and night follow the server clock. The same value is the server setting
+  `tageszeit` (`HH:MM`).
 - Needs a new **EXPORT** (terrain normals for the moving sun).
 
 </details>
