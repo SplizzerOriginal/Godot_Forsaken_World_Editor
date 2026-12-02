@@ -10,7 +10,8 @@ extends SceneTree
 #         -- --elements=<.../config/elements.data>
 # Monster (MONSTER_ESSENCE): Name (englisch, für das Log), Stufen und ihre Wahrscheinlichkeiten,
 # Größe, Modell-Maßstab, Geh- / Renntempo, Umherlaufen (patroll_mode), Respawn-Zeit,
-# Kampfwerte mit Zuwachs je Stufe (für Schritt 9), Beute-Tabellen.
+# Kampfwerte mit Zuwachs je Stufe (für Schritt 9), Beute-Tabellen, Seelen-Kugeln (soul: soul_drop je Art
+# [Wahrscheinlichkeit, Mittel, Streuung]; 0 grün = XP-Energie, 1 gelb = Seelenmünzen).
 # NPC (NPC_ESSENCE): Name, Quell-Monster (Stufe, Größe, Tempo kommen von dort, wie der gs),
 # Respawn-Zeit, Dienste (id_*_service ungleich 0).
 # Teleport (NPC_TRANSMIT_SERVICE, Bug-Fahrplan B31b): die Dienste der NPCs (services.transmit) und alle ihre Ziele - Welt,
@@ -177,6 +178,8 @@ func _monster(r: Dictionary) -> Dictionary:
 	up["exp"] = r["lvlup_mainprof_exp"]
 	up["money"] = r["lvlup_money_average"]
 	m["lvlup"] = up
+	# Seelen-Kugeln (Video-Fahrplan V5, gnpc_imp::DispatchEnergy): soul_drop je Art [Wahrscheinlichkeit, Mittel, Streuung]
+	m["soul"] = (r["soul_drop"] as Array).map(func(s): return [snappedf(float(s["prop"]), 0.0001), int(s["average"]), int(s["var"])])
 	return m
 
 func _npc(r: Dictionary) -> Dictionary:
