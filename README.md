@@ -11,6 +11,25 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, time of day setting</summary>
+
+**Light**
+- The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
+  takes the same path. Terrain and buildings no longer show the baked sun shadows from the map's fixed light direction;
+  their baked sunlight is replaced by the moving sun with real-time shadows, while ambient light and baked lamps stay.
+  Terrain now casts shadows too (mountains, cliffs).
+- Shadows no longer flicker or pop in and out while turning the camera: the mirrored view is now done by flipping the
+  finished 3D image instead of a mirrored camera, which broke Godot's sun shadows. Names, floating numbers, quest icons,
+  mouse picking and 3D sound follow the flipped view as before. Characters and monsters cast clearly visible shadows.
+- Maps whose data has no night (e.g. the human and elf starting areas) get a generated night with darker, bluish light and
+  fog; all nights are a bit darker.
+- New server setting `tageszeit` (field "Tageszeit" in the SERVER dock): empty follows the server clock, `HH:MM` fixes the
+  game time, e.g. `22:00` for night.
+- Needs a new **EXPORT** (terrain normals for the moving sun).
+
+</details>
+
+<details>
 <summary><b>2026-12-01</b> – faster particle effects and lights, less memory, detailed resource monitor, names, water, character eyes and skin, day and night, real shadows</summary>
 
 **Frame rate**
