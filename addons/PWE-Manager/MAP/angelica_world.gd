@@ -46,6 +46,11 @@ const BLOCK_INFO_SIZE = 44
 const BOXAREA_LIGHT_END = 144 # ECBSDFILEBOXAREA bis dwDirLtCol_n
 const BOXAREA_FOG_END = 224 # bis dwUWFogCol_n (Nebel unter Wasser nachts, fog_areas)
 const BOXAREA_TIME_END = 232 # erste Felder von tmBorn / tmDie (0xFFFFFFFF = kein Zeitfenster)
+# Größe von ECBSDFILEBOXAREA je Version der .ecbsd; dahinter die Himmel-Bilder (fog_areas). 15: mit Zeitfenster und Wolken
+# der Kappe (fCapTileSpeed / fCapRotSpeed), 14: ohne diese, 11 - 13: ohne Zeitfenster
+const BOXAREA_SIZE = {15: 280, 14: 272, 13: 224, 12: 224, 11: 224}
+const BOXAREA_SUN = 0x08 # CECScnBoxArea::FLAG_SUN: Sonne am Himmel (Standard-Bereich)
+const BOXAREA_MOON = 0x10 # FLAG_MOON
 const EFFECT_SIZE = 60 # ECWDFILEEFFECT12 (mit Füllbytes)
 const ECMODEL_SIZE = 44 # ECWDFILEECMODEL
 const SOUND_SIZE = {13: 32, 14: 52} # je Version, zugleich die lesbaren Versionen
@@ -328,14 +333,18 @@ func _build_light(w: Dictionary, root: Node3D) -> bool:
 # Nebel-Bereiche der Map (Box-Bereiche der .ecbsd, ECBSDFILEBOXAREA15-Felder wie CECScnBoxArea; Performance-Fahrplan P5-B):
 # [{id, default, priority, xform (Achsen + Mitte), ext (halbe Ausdehnung), day / night / uw / uw_night: [Start, Ende, Farbe],
 # trans_ms (Übergangszeit), light: {ambient, sun, ambient_n, sun_n} (Gamma-Farben; Sonne mal fSunPower wie
-# CECScene::AdjustEnvironment, Licht-Fahrplan L2), flags}]. Die Dichte bleibt weg: das Spiel setzt linearen Nebel
-# (A3DFOG_LINEAR), D3D nimmt sie dabei nicht. Bereiche mit Zeitfenster (tmBorn / tmDie, Priorität 2: Feste) fehlen noch.
+# CECScene::AdjustEnvironment, Licht-Fahrplan L2), flags (BOXAREA_SUN / _MOON: Sonne bzw. Mond am Himmel),
+# sky / sky_n: [Kappe, Rundum vorn, Rundum hinten] für Tag / Nacht (Pfade unter textures\sky, CECScnBoxArea::Load liest sie
+# als AStrings hinter dem Satz), cap_tile / cap_rot (Wolken der Kappe: Wiederholung, Drehung; Himmel-Fahrplan H1)}].
+# Die Dichte bleibt weg: das Spiel setzt linearen Nebel (A3DFOG_LINEAR), D3D nimmt sie dabei nicht. Bereiche mit
+# Zeitfenster (tmBorn / tmDie, Priorität 2: Feste) fehlen noch.
 func fog_areas(trn2_path: String) -> Array:
 	var w = _read(trn2_path)
 	var out = []
 	if w.has("error") or w["bsd"].is_empty():
 		return out
 	var b: PackedByteArray = w["bsd"]
+	var size: int = BOXAREA_SIZE.get(b.decode_u32(8), 0) # Satzgröße nach der Version der .ecbsd
 	for id in w["boxes"]:
 		var o: int = w["boxes"][id]
 		if o + BOXAREA_FOG_END > b.size():
@@ -343,10 +352,25 @@ func fog_areas(trn2_path: String) -> Array:
 		if o + BOXAREA_TIME_END <= b.size() and (b.decode_u32(o + 224) != 0xFFFFFFFF or b.decode_u32(o + 228) != 0xFFFFFFFF):
 			continue # Zeitfenster gesetzt (Fest-Bereich)
 		var basis = Basis(_vec(b, o + 32), _vec(b, o + 44), _vec(b, o + 56))
-		out.append({"id": int(id), "default": b.decode_s32(o) != 0, "priority": 1,
+		var a = {"id": int(id), "default": b.decode_s32(o) != 0, "priority": 1,
 			"xform": Transform3D(basis, _vec(b, o + 8)), "ext": _vec(b, o + 20),
 			"day": _fog(b, o + 68), "uw": _fog(b, o + 84), "night": _fog(b, o + 100), "uw_night": _fog(b, o + 208),
-			"trans_ms": b.decode_u32(o + 156), "flags": b.decode_u32(o + 4), "light": _area_light(b, o)})
+			"trans_ms": b.decode_u32(o + 156), "flags": b.decode_u32(o + 4), "light": _area_light(b, o),
+			"sky": [], "sky_n": [], "cap_tile": 8.0, "cap_rot": 0.0}
+		if size >= 280 and o + 280 <= b.size():
+			a["cap_tile"] = b.decode_float(o + 272)
+			a["cap_rot"] = b.decode_float(o + 276)
+		if size > 0 and o + size + 24 <= b.size():
+			var at = [o + size]
+			var names = []
+			for i in 6:
+				if at[0] + 4 > b.size() or b.decode_s32(at[0]) < 0 or b.decode_s32(at[0]) > 260:
+					break
+				names.append(_string(b, at))
+			if names.size() == 6:
+				a["sky"] = names.slice(0, 3)
+				a["sky_n"] = names.slice(3, 6)
+		out.append(a)
 	return out
 
 # Licht eines Box-Bereichs (ECBSDFILEBOXAREA: dwAmbient 128, dwDirLtCol 132, *_n 136 / 140, fSunPower 184 / 188)

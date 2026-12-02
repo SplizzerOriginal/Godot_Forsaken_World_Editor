@@ -11,6 +11,7 @@ extends RefCounted
 #   resources/configs             alle Dateien (Statuseffekte, Fertigkeits-Texte, Gegenstands-Texte ...)
 #   data, <Sprache>/data          DATA_FILES (domain.dat: Gebiete der Weltkarte, hud.gd _read_regions)
 #   maps/<Map>                    Wegekarte (movemaps/*), precinct.clt, <Map>.ecwld, <Map>.ecbsd
+#   resources/textures/sky, nature  Himmel-Bilder, Sonne und Mond (game/client/sky.gd, Himmel-Fahrplan H1)
 #   Pfadverzeichnis (P2f6)        alle Ordner und Dateien der Original-Daten (Name, Ordner ja / nein, Größe) in Teilen je
 #                                 Bereich (angelica_store.gd LISTING) - das exportierte Spiel findet damit ohne die
 #                                 Original-Daten weiter jede Datei über ihren Pfad
@@ -30,6 +31,7 @@ const Tasks = preload("../Data/angelica_tasks.gd")
 const LANGUAGES = ["Deu", "Eng", "Franz"]
 const MAP_FILES = ["precinct.clt"] # dazu <Map>.ecwld, <Map>.ecbsd und movemaps/*
 const DATA_FILES = ["domain.dat"] # aus data\ und <Sprache>\data\, die der Client selbst liest (nicht über elements / tasks)
+const SKY_DIRS = ["resources/textures/sky", "resources/textures/nature"] # Himmel (sky.gd liest die Bilder selbst)
 
 var warnings: Array = []
 var written: Array = []
@@ -94,6 +96,11 @@ func convert(data_root: String) -> Dictionary:
 	if configs != "":
 		for p in _walk(configs):
 			n_files += _file(p)
+	for sub in SKY_DIRS:
+		var sky_dir: String = _files.resolve(sub)
+		if sky_dir != "":
+			for p in _walk(sky_dir):
+				n_files += _file(p)
 	for dir in ["data"] + LANGUAGES.map(func(l): return l + "/data"):
 		for f in DATA_FILES:
 			var p: String = _files.resolve(dir + "/" + f)
