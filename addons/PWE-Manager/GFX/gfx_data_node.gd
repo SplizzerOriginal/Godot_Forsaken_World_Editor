@@ -12,7 +12,7 @@ extends Node3D
 #  - DedaultScale setzt der Import als Node-Scale (CalcActualScale = DefScale * Scale).
 #  - Alpha = DefaultAlpha * Alpha (bei FadeByDist statt Alpha das Ausblenden nach Kameraabstand
 #    (FadeEnd - Abstand) / (FadeEnd - FadeStart)); unter 0.05 zeichnet Angelica nichts.
-#    Wirkt über das Uniform GFX_Alpha der Element-Shader (Modelle 160 / 230 nicht), auf eigenen
+#    Wirkt über das Uniform GFX_Alpha der Element-Shader (Modelle 160 holen es selbst, gfx_model_160.gd _outer_alpha), auf eigenen
 #    Material-Kopien des Headers (_claim).
 #  - FaceToViewer: die ganze GFX zeigt jeden Frame mit +Z zur Kamera (_build_matrix).
 #  - NoChangeDir: die GFX übernimmt vom Elternteil nur Lage und Scale, ihre Drehung bleibt die der

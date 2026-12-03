@@ -98,6 +98,11 @@ var _last_move_dir = Vector3.ZERO
 func _ready() -> void:
 	if _dirty:
 		rebuild_model()
+	# Bis zum ersten Takt unsichtbar: wird die GFX nach den _process des Bildes eingehängt (z.B. aus einem Zeitgeber von
+	# attack_fx.gd), zeichnete das Bild sonst das Modell in Ruhestellung - beim Bogen von Stich der Qual ein schwarz-weißes
+	# Brett an den Füßen (Video-Fahrplan V7). Die Zeit kennt erst der Takt (der Kopf setzt Time_Manual beim ersten Takt).
+	if not Engine.is_editor_hint():
+		visible = false
 
 func _process(_delta: float) -> void:
 	apply_time(_clock_ms())
@@ -198,16 +203,20 @@ func _setup_materials(node: Node) -> void:
 			own_alpha = true
 			if mi.material_override != null:
 				mi.material_override = _prepare_material(mi.material_override)
-				own_alpha = mi.material_override is BaseMaterial3D
+				own_alpha = _own(mi.material_override)
 			else:
 				for s in range(mi.mesh.get_surface_count()):
 					var nm = _prepare_material(mi.get_active_material(s))
 					mi.set_surface_override_material(s, nm)
-					own_alpha = own_alpha and nm is BaseMaterial3D
+					own_alpha = own_alpha and _own(nm)
 		if not own_alpha:
 			_alpha_geometries.append(node)
 	for child in node.get_children(true):
 		_setup_materials(child)
+
+# Material mit Farbe / Alpha aus _apply_color (eigene Kopie oder eigener Shader)
+static func _own(m: Material) -> bool:
+	return m is BaseMaterial3D or (m != null and m.has_meta(MODEL_SHADER_META))
 
 func _prepare_material(src: Material) -> Material:
 	var mat: BaseMaterial3D
@@ -217,6 +226,8 @@ func _prepare_material(src: Material) -> Material:
 		mat = src.duplicate()
 	else:
 		return src # ShaderMaterial: Alpha nur über GeometryInstance3D.transparency (Forward+ / Mobile)
+	if not Engine.is_editor_hint() and (Blend_Add or not Z_Write or _needs_alpha):
+		return _effect_material(mat)
 
 	# Ohne WriteZ zeichnet Angelica das Modell nach der Szene wie einen Effekt.
 	# Kann es ausblenden, liegt es von Anfang an im Alpha-Durchgang (kein Shaderwechsel zur Laufzeit).
@@ -227,6 +238,9 @@ func _prepare_material(src: Material) -> Material:
 		mat.alpha_scissor_threshold = ALPHA_REF
 	if Blend_Add:
 		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	# Zeichenreihenfolge wie die übrigen Elemente (B10, RenderLayer und Platz in der Datei): ohne sie lagen z.B. die weißen
+	# additiven Schichten (FRONT4) des Bogens von Stich der Qual unter seinen türkisen und dunklen (Video-Fahrplan V7)
+	mat.render_priority = _render_priority()
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS if Z_Write else BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.no_depth_test = not Z_Test
 	if not Engine.is_editor_hint():
@@ -240,6 +254,71 @@ func _prepare_material(src: Material) -> Material:
 	_materials.append({"mat": mat, "albedo": albedo, "emission": mat.emission, "srgb": srgb})
 	return mat
 
+
+# Durchsichtiges Modell im Spiel wie A3DGFXModel / A3DSkinRender des Originals (Video-Fahrplan V7), statt Godots
+# Standard-Material:
+#  - Licht wie Fixed Function in Gamma-Werten (D3D-Vertex-Licht): Farbe = Textur * min(1, Leuchten + Material * (Umgebung
+#    der Gegend + GFX-Licht * N·L)); das GFX-Licht ist das feste von AfxGetLightparam (Diffus 0,8 / 0,8 / 0,9, Richtung
+#    0 / -0,7 / 1 - der FW-Client setzt keinen eigenen), die Umgebung der globale Wert angelica_ambient. Material = Farbe der
+#    .ski mal Keypoint-Farbe (MTL_SCALED: Umgebung, Diffus und Leuchten skaliert).
+#  - AlphaCmp als Alpha-Test (Referenz 84) auch beim Mischen: die zarten Ränder der schwarzen Schicht des Bogens von
+#    Stich der Qual fallen weg wie im Original (Godots Standard-Material kennt Alpha-Test nur ohne Mischen - dort lag ein
+#    dunkler Saum um den Bogen).
+#  - Ausgabe, GFX-Alpha, SrcBlend ONE und Nebel wie alle GFX-Shader (gfx_parser.gd add_gfx_alpha / srgb_blend).
+const MODEL_SHADER_META = &"gfx_model_shader"
+const GFX_LIGHT = "vec3(0.8, 0.8, 0.9)" # AfxGetLightparam: Diffus
+const GFX_LIGHT_DIR = "vec3(0.0, -0.7, 1.0)" # AfxGetLightparam: Richtung (Lichtlauf)
+
+static func model_shader_code(add: bool, z_test: bool) -> String:
+	var c = "shader_type spatial;\n"
+	c += "render_mode %s, depth_draw_never, cull_disabled, unshaded%s;\n\n" % ["blend_add" if add else "blend_mix", "" if z_test else ", depth_test_disabled"]
+	c += "// GFX-Modell (gfx_model_160.gd): Licht wie A3DSkinRender, Alpha-Test AlphaCmp\n"
+	c += "global uniform vec4 angelica_ambient;\n"
+	c += "uniform sampler2D tex_albedo : filter_linear_mipmap, repeat_enable;\n"
+	c += "uniform bool has_tex = false;\n"
+	c += "uniform vec4 albedo = vec4(1.0);\n"
+	c += "uniform vec3 emissive = vec3(0.0);\n"
+	c += "uniform float alpha_ref = 0.0;\n"
+	c += "varying vec3 v_light;\n\n"
+	c += "void vertex() {\n"
+	c += "\tvec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);\n"
+	c += "\tfloat ndl = max(dot(n, -normalize(" + GFX_LIGHT_DIR + ")), 0.0);\n"
+	c += "\tv_light = clamp(emissive + albedo.rgb * (angelica_ambient.rgb + " + GFX_LIGHT + " * ndl), 0.0, 1.0);\n"
+	c += "}\n\n"
+	c += "void fragment() {\n"
+	c += "\tvec4 t = has_tex ? texture(tex_albedo, UV) : vec4(1.0);\n"
+	c += "\tfloat a = t.a * albedo.a;\n"
+	c += "\tif (alpha_ref > 0.0 && a < alpha_ref) {\n\t\tdiscard;\n\t}\n"
+	c += "\tALBEDO = t.rgb * v_light;\n"
+	c += "\tALPHA = a;\n"
+	c += "}\n"
+	return GfxParser.add_gfx_alpha(c)
+
+func _effect_material(src: BaseMaterial3D) -> ShaderMaterial:
+	var sm = ShaderMaterial.new()
+	sm.shader = GfxParser.shared_shader(model_shader_code(Blend_Add, Z_Test))
+	sm.set_meta(MODEL_SHADER_META, true)
+	var tex = src.albedo_texture
+	sm.set_shader_parameter("tex_albedo", tex)
+	sm.set_shader_parameter("has_tex", tex != null)
+	sm.set_shader_parameter("alpha_ref", ALPHA_REF if Alpha_Compare else 0.0)
+	sm.render_priority = _render_priority()
+	var el = get_parent()
+	var d = el.get("parsed_data") if el != null else null
+	if typeof(d) == TYPE_DICTIONARY:
+		GfxParser.apply_src_blend(sm, d)
+	var emission = src.emission * src.emission_energy_multiplier if src.emission_enabled else Color.BLACK
+	_materials.append({"mat": sm, "albedo": src.albedo_color, "emission": emission, "shader": true})
+	return sm
+
+# Platz in der Zeichenreihenfolge (gfx_parser.gd element_priority): das Element mit seinen Daten ist der Eltern-Node
+# (create_id_160.gd) - so gilt sie auch für schon umgewandelte GFX ohne neuen Import
+func _render_priority() -> int:
+	var el = get_parent()
+	var d = el.get("parsed_data") if el != null else null
+	if typeof(d) != TYPE_DICTIONARY or d.is_empty():
+		return 0
+	return GfxParser.element_priority(el, d)
 
 # ====================================================
 # ZUSTAND ZUR GLOBALEN ZEIT (A3DGFXModel::TickAnimation / UpdateModel)
@@ -275,7 +354,7 @@ func apply_time(active_time: float) -> void:
 			basis = _dir_up_basis(move, basis.y)
 
 	transform = Transform3D(basis.scaled(Vector3(s, s, s)), state["pos"])
-	_apply_color(state["color"])
+	_apply_color((state["color"] as Color) * Color(1.0, 1.0, 1.0, _outer_alpha()))
 	if _player != null and _anim_name != &"":
 		_apply_action(_action_ms(active_time))
 	visible = true
@@ -294,16 +373,49 @@ func _apply_color(c: Color) -> void:
 	if _last_color != null and c.is_equal_approx(_last_color):
 		return
 	_last_color = c
+	var ca = 1.0 if _is_src_one() else c.a # SrcBlend ONE: Alpha zählt nicht (gfx_parser.gd SRC_ONE)
 	for m in _materials:
 		var albedo: Color = m["albedo"]
 		var emission: Color = m["emission"]
-		var a = albedo.a * c.a
+		if m.get("shader", false): # eigener Shader (_effect_material): Gamma-Werte, Ausgabe macht der Shader
+			m["mat"].set_shader_parameter("albedo", Color(albedo.r * c.r, albedo.g * c.g, albedo.b * c.b, albedo.a * c.a))
+			m["mat"].set_shader_parameter("emissive", Vector3(emission.r * c.r, emission.g * c.g, emission.b * c.b))
+			continue
+		var a = albedo.a * ca
 		if m.get("srgb", false):
 			a = GfxParser.srgb_alpha(a, Blend_Add)
 		m["mat"].albedo_color = Color(albedo.r * c.r, albedo.g * c.g, albedo.b * c.b, a)
 		m["mat"].emission = Color(emission.r * c.r, emission.g * c.g, emission.b * c.b, emission.a)
 	for g in _alpha_geometries:
-		g.transparency = 1.0 - GfxParser.srgb_alpha(c.a, false)
+		g.transparency = 1.0 - GfxParser.srgb_alpha(ca, false)
+
+# Alpha der GFX darüber (A3DGFXModel: kp.MultiplyAlpha(m_pGfx->GetActualAlpha())): Container-Keypoint-Alpha und Alpha des
+# obersten Kopfs (DefaultAlpha * Alpha, Ausblenden am Ende der Aktion) - die Modell-Netze hängen intern und erreicht das
+# GFX_Alpha der Köpfe nicht
+func _outer_alpha() -> float:
+	var a = 1.0
+	var n = get_parent()
+	while n != null:
+		if n.has_method("prepare_sub_gfx"): # Container: Alpha seines Keypoints
+			var v = n.get("_last_alpha")
+			if v != null and float(v) >= 0.0:
+				a *= float(v)
+		elif n.has_method("actual_alpha") and not n.is_passive(): # oberster Kopf: _last_alpha = Durchsichtigkeit
+			var v = n.get("_last_alpha")
+			if v != null and float(v) >= 0.0:
+				a *= 1.0 - float(v)
+			break
+		n = n.get_parent()
+	return a
+
+# SrcBlend ONE des Elements (Daten am Eltern-Node, wie _render_priority)
+var _src_one_cache = -1
+func _is_src_one() -> bool:
+	if _src_one_cache < 0:
+		var el = get_parent()
+		var d = el.get("parsed_data") if el != null else null
+		_src_one_cache = 1 if typeof(d) == TYPE_DICTIONARY and GfxParser.src_one(d) else 0
+	return _src_one_cache == 1
 
 # Aktive Elementzeit seit dem GFX-Start: die Aktion läuft nur, solange das Element tickt,
 # und startet erst mit einem neuen GFX-Durchlauf (Play) neu, nicht bei RepeatCount
