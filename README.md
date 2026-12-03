@@ -23,8 +23,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
   mouse picking and 3D sound follow the flipped view as before. Characters and monsters cast clearly visible shadows.
 - Maps whose data has no night (e.g. the human and elf starting areas) get a generated night with darker, bluish light and
   fog; all nights are a bit darker.
-- Note: as in the original, one game day lasts 4 real hours, while the minimap shows the real server clock; at 18:20
-  server time it is 14:00 in the game.
+- Day and night now follow the minimap clock over a full 24-hour day. The original runs a 4-hour game day while its
+  minimap shows the real server clock, so light and clock never matched (at 18:20 it was 14:00 in the game); a manual
+  time of day now looks exactly like the same clock time.
 - Manual time of day: in the SERVER dock, tick "manuell" and move the slider (0:00 – 23:45); the running server switches
   everyone in the world at once. Unticked, day and night follow the server clock. The same value is the server setting
   `tageszeit` (`HH:MM`).
