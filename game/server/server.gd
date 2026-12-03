@@ -646,6 +646,7 @@ func _world_ready(id: int, p: Dictionary, _args: Dictionary) -> Array:
 	data["skills"]["switched"] = game_world.buffs.switched(pl) if game_world.buffs != null else []
 	data["skills"]["catalog"] = game_world.skills.catalog(pl)
 	data["buffs"] = game_world.buffs.list_of(pl) if game_world.buffs != null else []
+	data["look"] = game_world.buffs.look_of(pl) if game_world.buffs != null else {}
 	data["towns"] = game_world.combat.towns_of(pl) if game_world.combat != null else []
 	data.merge(server_clock())
 	return [Proto.Code.OK, data]

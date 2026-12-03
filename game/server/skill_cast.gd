@@ -224,9 +224,12 @@ func _begin(peer: int, p: Dictionary, sk: Dictionary, level: int, ctx: Dictionar
 			return [Proto.Code.TOO_CLOSE, {}]
 	var nm = world.npc_maps.get(p["map"])
 	target = int(o["id"])
-	var total = total_time(sk, ctx)
+	if buffs != null:
+		buffs.break_sneak(p) # eine Fertigkeit beendet die Tarnung (Video-Fahrplan V9)
+	var time_f = Buffs.skill_time_factor(p) # Werwolf-Verwandlung: 15 % schneller
+	var total = int(round(total_time(sk, ctx) * time_f))
 	var c = {"id": id, "level": level, "target": target, "kind": tr[0], "start": now, "pos": p["pos"], "idx": 0, "ctx": ctx,
-		"cost": cost, "cool": maxi(0, int(Expr.value(sk["cool"], ctx))), "done": false}
+		"cost": cost, "cool": maxi(0, int(Expr.value(sk["cool"], ctx))), "done": false, "time_f": time_f}
 	c.merge(extra)
 	for k in DEFAULTS:
 		ctx[k] = DEFAULTS[k]
@@ -376,7 +379,7 @@ func _run_proc(sk: Dictionary, c: Dictionary, idx: int) -> int:
 	Expr.value(str(proc["calc"]), ctx)
 	if int(ctx.get("player.perform", 0)) == 1:
 		c["done"] = true
-	return maxi(MIN_TIME, int(Expr.value(str(proc["time"]), ctx)))
+	return maxi(MIN_TIME, int(Expr.value(str(proc["time"]), ctx) * float(c.get("time_f", 1.0))))
 
 # Wirkung: Mana, Abklingzeit, Schaden
 func _perform(peer: int, p: Dictionary, sk: Dictionary, c: Dictionary, nm, o) -> void:

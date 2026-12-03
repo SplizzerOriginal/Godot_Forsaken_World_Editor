@@ -41,12 +41,17 @@ extends RefCounted
 #     ist ein Anteil des max. Manas (skill_templates.py CLIENT_TEXT_DATA) - nicht wie im Dump laufend aus dem Mana.
 #     shield(obj, Schaden) -> aufgefangen; combat.gd (Treffer) und _hurt (Schaden über Zeit) ziehen es ab.
 #     Noch nicht: Ende nach n Treffern (end 5, z.B. 流音守护) bzw. unter n % Mana (end 12).
+#   Aussehen (Video-Fahrplan V9): invisible (潜行, Pirschender Schatten / Mondnebel) und changeShape (变身, Wert = Vorlage
+#     CHANGE_SHAPE_ESSENCE, z.B. 44132 Werwolf-Verwandlung) -> look_of {sneak, shape} in jeder Meldung buffs; getarnte
+#     Spieler bemerkt kein Monster (combat.gd), ein eigener Angriff oder eine Fertigkeit beendet die Tarnung (break_sneak);
+#     modifySkillTimeByS (Verhältnis, z.B. 0,15 der Werwolf-Verwandlung): Zauberzeiten um diesen Anteil kürzer
+#     (skill_time_factor, skill_cast.gd)
 #   übrige (genState, clearCoolDown ... -> F10): Effekt liegt und zählt, wirkt aber noch nicht (einmal im Log)
 # Passive Fertigkeiten / Schalter (F7): apply(..., extra) markiert Effekte mit passive (Dauer-Effekt einer passiven
 #   Fertigkeit: nicht bannbar, bleibt über den Tod) bzw. switch (Schalter: an, solange einer seiner Effekte liegt;
 #   Meldung skill_switch {id, on}); switch_off / remove_passive entfernen sie.
 # Meldungen: buffs {id, list} an alle in Sicht des Trägers (auch an ihn selbst), list = [[Effekt, Stapel,
-#   Rest ms (0 = ohne Ende), Dauer ms, Sichtbar-Index light (GFX am Modell, -1 = keiner)]]; beim Erscheinen in Sicht
+#   Rest ms (0 = ohne Ende), Dauer ms, Sichtbar-Index light (GFX am Modell, -1 = keiner)], look {sneak, shape}]; beim Erscheinen in Sicht
 #   schickt world.gd die Liste ebenso (Träger mit Effekten); hit {src, dst, dmg, buff, hp, max_hp} für Schaden über Zeit,
 #   heal {src, dst, amount, buff, hp, max_hp}; stats an Spieler bei Leben / Mana / Tempo.
 # ====================================================
@@ -67,7 +72,10 @@ const MODS = {"modifyPhyDamage": "dmg", "adjustPhyDamage": "dmg%", "modifyPhyDef
 	"modifyMastery0": "mastery0", "modifyMastery1": "mastery1", "modifyMastery2": "mastery2", "modifyMastery3": "mastery3",
 	"modifyMastery4": "mastery4", "modifyMastery5": "mastery5", "modifyMastery6": "mastery6", "modifyAllMastery": "mastery_all",
 	# Schaden absorbieren (Bruchteil des erlittenen Schadens, z.B. Segen der Steinmenschen 1 %; combat.gd damage)
-	"absorbDamage": "absorb"}
+	"absorbDamage": "absorb",
+	# Zauberzeit kürzer um diesen Anteil (skill_time_factor)
+	"modifySkillTimeByS": "skill_time"}
+const LOOK_KINDS = ["invisible", "changeShape"] # Aussehen: look_of
 # Wirkungen ohne Wirkung hier, aber bekannt (keine Meldung "noch nicht umgesetzt"): Tempo auf dem Reittier / beim Fliegen
 # (gibt es noch nicht), empty (nur das GFX light des Effekts, z.B. 1268 Vitalität)
 const KNOWN_NOOP = ["modifyMountSpeed", "enhanceFlySpeed", "empty"]
@@ -303,7 +311,7 @@ func _activate(obj: Dictionary, b: Dictionary) -> void:
 # Wirkung einmal anwenden (TakeEffect)
 func _take(obj: Dictionary, b: Dictionary, e: Dictionary) -> void:
 	var n: String = e["name"]
-	if MODS.has(n) or SEALS.has(n) or n == "immune":
+	if MODS.has(n) or SEALS.has(n) or n == "immune" or n in LOOK_KINDS:
 		e["times"] = int(e["times"]) + 1
 		_recalc(obj)
 	elif n in INSTANT:
@@ -787,8 +795,48 @@ func _dispel(obj: Dictionary, b: Dictionary, match_fn: Callable, last_only: bool
 # HILFEN
 # ====================================================
 func _changed(obj: Dictionary) -> void:
-	_to_viewers(obj, str(obj.get("buff_map", obj.get("map", ""))), "buffs", {"id": obj["id"], "list": list_of(obj)})
+	_to_viewers(obj, str(obj.get("buff_map", obj.get("map", ""))), "buffs", {"id": obj["id"], "list": list_of(obj), "look": look_of(obj)})
 	_switch_sync(obj)
+
+
+# ====================================================
+# AUSSEHEN (Video-Fahrplan V9): Tarnung und Verwandlung
+# ====================================================
+# {sneak: getarnt, shape: Vorlage CHANGE_SHAPE_ESSENCE oder 0} aus den wirkenden Effekten; bei mehreren Verwandlungen
+# gilt die mit dem höchsten Vorrang (param, 0 - 100) wie CECPlayer::TransformShape
+static func look_of(obj: Dictionary) -> Dictionary:
+	var sneak = false
+	var shape = 0
+	var prio = -1
+	for b in obj.get("buffs", []):
+		if not b.get("active", false):
+			continue
+		for e in b["effects"]:
+			if int(e.get("times", 0)) <= 0:
+				continue
+			if e["name"] == "invisible":
+				sneak = true
+			elif e["name"] == "changeShape" and int(e["param"]) > prio and int(e["value"]) > 0:
+				prio = int(e["param"])
+				shape = int(e["value"])
+	return {"sneak": sneak, "shape": shape}
+
+static func sneaking(obj: Dictionary) -> bool:
+	return bool(look_of(obj)["sneak"])
+
+# Eigener Angriff oder eine Fertigkeit: Effekte mit invisible enden (auch ein Schalter wie Pirschender Schatten geht aus)
+# -> true, wenn eine Tarnung endete
+func break_sneak(obj: Dictionary) -> bool:
+	var gone = obj.get("buffs", []).filter(func(b): return b["effects"].any(func(e): return e["name"] == "invisible"))
+	for b in gone:
+		_remove(obj, b)
+	if not gone.is_empty():
+		_changed(obj)
+	return not gone.is_empty()
+
+# Faktor der Zauberzeiten (modifySkillTimeByS): 0,15 -> 0,85
+static func skill_time_factor(obj: Dictionary) -> float:
+	return clampf(1.0 - float(mods_of(obj).get("skill_time", 0.0)), 0.1, 3.0)
 
 
 # ====================================================

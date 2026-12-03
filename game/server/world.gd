@@ -284,7 +284,7 @@ static func _npc_move(o: Dictionary, nm) -> Dictionary:
 # Figur / Monster mit Statuseffekten kommt in Sicht: buffs wie bei einer Änderung (GFX am Modell, Ziel-Fenster)
 func _push_buffs(peer: int, o: Dictionary) -> void:
 	if buffs != null and not o.get("buffs", []).is_empty():
-		net.push(peer, "buffs", {"id": o["id"], "list": buffs.list_of(o)})
+		net.push(peer, "buffs", {"id": o["id"], "list": buffs.list_of(o), "look": buffs.look_of(o)})
 
 # Zwischen zwei ganzen Sicht-Rechnungen: nur Tode und Gänge der gesehenen NPCs
 func _npc_changes(peer: int, nm, seen: Dictionary) -> void:

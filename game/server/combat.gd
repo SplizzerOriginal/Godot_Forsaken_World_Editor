@@ -160,6 +160,8 @@ func attack(peer: int, p: Dictionary, id: int) -> Array:
 	var o = nm.objects.get(id) if nm != null and p["npc_seen"].has(id) else null
 	if o == null or o["npc"] or o.get("mine", false) or not o["select"] or int(o["hp"]) <= 0:
 		return [Proto.Code.ATTACK_INVALID, {}]
+	if buffs != null:
+		buffs.break_sneak(p) # Angriff beendet die Tarnung (Video-Fahrplan V9)
 	var now = Time.get_ticks_msec() / 1000.0
 	var keep = p.get("attack", {})
 	p["attack"] = {"id": id, "next": maxf(now, float(keep.get("next", 0.0)))}
@@ -327,7 +329,7 @@ static func roll_energy(soul: Array) -> Array:
 func _monsters(nm, map_name: String, now: float) -> void:
 	var near = []
 	for p in world.players.values():
-		if p["map"] == map_name and not p.get("dead", false):
+		if p["map"] == map_name and not p.get("dead", false) and not Buffs.sneaking(p): # getarnt: kein Monster bemerkt ihn
 			near.append(p)
 	for o in nm.objects.values():
 		if o["npc"] or o.get("mine", false):
