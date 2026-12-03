@@ -54,6 +54,7 @@ var aui # aui_manager.gd (texture)
 var camera: Camera3D
 var bar = {} # Kopfbalken: {pos: Vector3, frac: 0 .. 1}, leer = keiner
 var made = 0 # Zahlen gezeigt (Tests)
+var made_kinds = {} # je Art gezeigt (Tests: Schadenszahlen ohne EXP)
 var last: Dictionary = {} # zuletzt erzeugte (Tests): {kind, parts, idx}
 var _tex = {} # Datei -> Texture2D oder null
 var _bubbles: Array = []
@@ -112,6 +113,7 @@ func bubble(kind: int, at: Vector3, half: float, num: int, idx: int, host: bool)
 		_bubbles.pop_front()
 	_bubbles.append({"pos": pos, "vel": dir * float(k["speed"]), "t": 0.0, "k": k, "parts": parts})
 	made += 1
+	made_kinds[kind] = int(made_kinds.get(kind, 0)) + 1
 	last = {"kind": kind, "parts": parts.map(func(p): return [str(p[0]).get_file(), p[1]]), "idx": idx}
 	queue_redraw()
 	return true

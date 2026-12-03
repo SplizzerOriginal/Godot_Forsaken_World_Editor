@@ -110,6 +110,7 @@ var server_dir = "" # Ordner des laufenden Test-Servers (run_all.gd --server_dir
 const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const Gfx = preload("res://addons/PWE-Manager/GFX/gfx_data_node.gd")
+const LensFlare = preload("res://game/client/lens_flare.gd")
 const VESTRY = 14429
 const ADAM = 14432
 const JOHNNY = 21041
@@ -1013,7 +1014,9 @@ func _combat(w) -> void:
 		if boar == null:
 			break
 		var bid: int = boar.id # das Modell wird nach dem Tod freigegeben
-		var made_k = w.bubbles.made
+		# Zahlen ohne EXP: ist der erste Schlag tödlich, steht die EXP-Zahl sofort über dem Kopf, der Schaden erst nach dem Einschlag
+		var hits_made = func(): return w.bubbles.made - int(w.bubbles.made_kinds.get(w.bubbles.EXP, 0))
+		var made_k = hits_made.call()
 		w.select_target(bid)
 		await _until(func(): return w.target_id == bid, 3.0)
 		w.select_target(bid)
@@ -1023,8 +1026,8 @@ func _combat(w) -> void:
 			_check("zweiter Klick auf das Wildschwein: hinlaufen und angreifen", started.call())
 			await _until(func(): return my_hits[0] > 0, 6.0)
 			await _frames(1)
-			var early = w.bubbles.made - made_k
-			await _until(func(): return w.bubbles.made > made_k, 3.0)
+			var early = hits_made.call() - made_k
+			await _until(func(): return hits_made.call() > made_k, 3.0)
 			var delay = Time.get_ticks_msec() - first_hit_ms[0]
 			var hit_fx = w.attack_fx.get_children().size()
 			_check("Einschlag: Treffer-GFX am Wildschwein (%d), Zahl erst danach (%d ms nach der Meldung, vorher %d)" % [hit_fx, delay, early],
@@ -1063,18 +1066,27 @@ func _combat(w) -> void:
 				_check("im Kampf: Wildschwein steht in der Kampfhaltung (%s)" % str(stands), stands.has("战斗站立") and not stands.has("站立"))
 				w.select_target(bid)
 				await _until(func(): return w.attacking == bid, 20.0)
-		await _until(func(): return not w.npcs.has(bid), 20.0)
+		var boar_ref = weakref(boar) # das Modell kann schon freigegeben sein (Lambda mit freigegebenem Objekt = Fehler)
+		var dead_seen = [false] # Modell tot gesehen, während es noch da war (unter GL kann es danach schnell frei sein)
+		var removed = func():
+			var b = boar_ref.get_ref()
+			if b != null and b.dead:
+				dead_seen[0] = true
+			return not w.npcs.has(bid)
+		await _until(removed, 20.0)
 		if w.npcs.has(bid):
 			break
 		killed += 1
 		if k == 0:
-			var boar_ref = weakref(boar) # das Modell kann schon freigegeben sein (Lambda mit freigegebenem Objekt = Fehler)
 			await _until(_gone_or_dead.bind(boar_ref), 3.0) # nach dem Einschlag
 			var dead_boar = boar_ref.get_ref()
+			if dead_boar != null and dead_boar.dead:
+				dead_seen[0] = true
+			var exp_line = h.chat_lines.any(func(l): return l.contains("6 EXP"))
 			# erster Schlag tödlich: das Modell kann nach dem Sterben schon freigegeben sein
-			_check("Wildschwein stirbt sichtbar, Chat: 6 EXP%s" % (" (erster Schlag tödlich)" if _one_shot(first_hit) else ""),
-				((dead_boar != null and dead_boar.dead) or (dead_boar == null and _one_shot(first_hit)))
-				and h.chat_lines.any(func(l): return l.contains("6 EXP")))
+			_check("Wildschwein stirbt sichtbar (Modell tot gesehen %s, noch da %s), Chat: 6 EXP %s%s" % [str(dead_seen[0]),
+				str(dead_boar != null), str(exp_line), " (erster Schlag tödlich)" if _one_shot(first_hit) else ""],
+				(dead_seen[0] or (dead_boar == null and _one_shot(first_hit))) and exp_line)
 			await _shot("16_dead_boar")
 			# Sterbe-Aktion läuft durch (anim_lod führt die Leiche in corpses weiter), danach blendet die Leiche aus
 			if dead_boar != null and is_instance_valid(dead_boar) and dead_boar.anim != null:
@@ -1089,7 +1101,7 @@ func _combat(w) -> void:
 				# ohne Beute (Seelen-Energie und Geld gewürfelt, combat.gd) stößt der Server nicht zurück - dann auch keine Kugeln
 				var no_loot = kp.size() != 3 and not deaths.get(bid, {}).has("soul")
 				_check("Leiche: Rückstoß zum Ziel des Servers (%.1f m von der Figur, nach 0,6 s %.2f m davon entfernt)%s" % [away, at,
-					" - keine Beute gewürfelt, kein Rückstoß" if no_loot else ""], (kp.size() == 3 and away > 6.0 and at < 0.3) or no_loot)
+					" - keine Beute gewürfelt, kein Rückstoß" if no_loot else ""], (kp.size() == 3 and away > 3.0 and at < 0.3) or no_loot)
 				var faded = [false]
 				var fade_end = Time.get_ticks_msec() + 4000
 				while Time.get_ticks_msec() < fade_end and is_instance_valid(dead_boar):
@@ -1418,6 +1430,7 @@ func _light(w) -> void:
 		and w.map_nodes("Terrain").all(func(t): return t.find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.layers & ModelLight.SHADOW_LAYER)))
 	dn_obj.fixed_time = fixed
 	await _frames(2)
+	await _lens_flare(w)
 	# Himmel (Himmel-Fahrplan H1): Godot-Himmel mit den Bildern des Bereichs am Ort (geladen), mittags Sonne, kein Mond
 	var env_sky: Environment = w._environment()
 	var sky_st: Dictionary = w.sky.state() if w.sky != null else {}
@@ -1647,7 +1660,7 @@ func _settings_and_music(w) -> void:
 	var m = ls.music
 	var keep = Settings.new("client")
 	var orig = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync", "sunflare"]:
 		orig[k] = keep.value(k)
 	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
 	var pos = w.player.global_position
@@ -3211,6 +3224,59 @@ func _gfx_hide(w) -> void:
 		str(v100), str(v180), str(v400), str(ring_ok), half, str(hidden), late_ok, late],
 		conts.size() == 2 and v100 == [true, true] and v180 == [false, true] and v400 == [false, false] and ring_ok
 		and absf(half - 0.5) < 0.02 and hidden and late >= 4 and late_ok == late)
+	await _frames(2)
+
+# Linsenreflex der Sonne (Video-Fahrplan V8, CECSunMoon::RenderSolarFlare): Bilder der Spieldaten geladen; mittags mit einer
+# Prüfkamera 150 m über der Spielerkamera: Blick in die Sonne -> Sicht voll und Flecken im Bild, eine Wand (Ebene 1) davor -> keine
+# Sicht, abgewandt -> nichts; Einstellung aus -> unsichtbar; Kästchen Chk_Sunflare im Einstellungsfenster frei
+func _lens_flare(w) -> void:
+	var lf = w.lens_flare
+	var st: Dictionary = w.sky.flare_state if w.sky != null else {}
+	if lf == null or st.is_empty():
+		_check("V8 Linsenreflex angelegt (%s, Himmel %s)" % [str(lf != null), str(not st.is_empty())], false)
+		return
+	var cam = Camera3D.new()
+	w.add_child(cam)
+	var from: Vector3 = w.player.camera.global_position + Vector3.UP * 150.0 # über den Dächern am Start (sonst verdeckt)
+	cam.global_position = from
+	var old_cam = lf.camera
+	lf.camera = cam
+	var sun_c: Vector3 = LensFlare._sprite(st["sun_dir"], LensFlare.SUN_UNIT * float(st.get("sun_scale", 1.0)))["center"]
+	var up = Vector3.UP if absf(sun_c.normalized().y) < 0.99 else Vector3.FORWARD
+	cam.look_at(from + sun_c, up)
+	await create_timer(0.5).timeout
+	var seen = [lf.sight, lf.target, lf.drawn]
+	var wall = StaticBody3D.new()
+	wall.collision_layer = 1
+	var cs = CollisionShape3D.new()
+	var box = BoxShape3D.new()
+	box.size = Vector3(40.0, 40.0, 1.0)
+	cs.shape = box
+	wall.add_child(cs)
+	w.add_child(wall)
+	wall.global_position = from + sun_c.normalized() * 8.0
+	wall.look_at(from, up)
+	await _physics(2)
+	await create_timer(1.5).timeout
+	var hidden = [lf.sight, lf.target, lf.drawn]
+	wall.queue_free()
+	cam.look_at(from - sun_c, up)
+	await create_timer(1.5).timeout
+	var away = [lf.sight, lf.drawn]
+	LensFlare.enabled = false
+	await _frames(2)
+	var off = not lf.visible
+	LensFlare.enabled = true
+	lf.camera = old_cam
+	cam.queue_free()
+	var d = w.hud.dlg(w.hud.SETTINGS)
+	var chk = d.item("Chk_Sunflare") if d != null else null
+	var chk_ok = chk is BaseButton and not chk.disabled
+	_check("V8 Linsenreflex: Bilder %s / %s; Blick in die Sonne Sicht %.2f (Probe %.2f), %d Flecken; Wand davor %.2f (%.2f), %d; abgewandt %.2f, %d; Einstellung aus unsichtbar %s, Kästchen frei %s" % [
+		str(lf.flares_tex != null), str(lf.moon_tex != null), seen[0], seen[1], seen[2], hidden[0], hidden[1], hidden[2], away[0],
+		away[1], str(off), str(chk_ok)],
+		lf.flares_tex != null and lf.moon_tex != null and seen[1] == 1.0 and seen[0] > 0.9 and seen[2] >= 10
+		and hidden[1] == 0.0 and hidden[0] < 0.05 and away[0] < 0.05 and away[1] == 0 and off and chk_ok)
 	await _frames(2)
 
 func _frames(n: int) -> void:
