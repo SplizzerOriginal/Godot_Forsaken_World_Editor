@@ -50,7 +50,7 @@ const DEFAULTS = {
 		"realm": "1",
 		"region": "Lokal",
 		"name": "", # leer = Godot-FW-Server
-		# Tageszeit der Welt (Licht-Fahrplan L5): leer = nach der Server-Uhr (ein Spieltag = 4 echte Stunden wie das Original),
+		# Tageszeit der Welt (Licht-Fahrplan L5): leer = nach der Server-Uhr (24-Stunden-Tag wie die Uhr der Minikarte),
 		# sonst feste Spielzeit "HH:MM" (z.B. "22:00" für Nacht); Mondlicht-Gebiete bleiben Nacht
 		"tageszeit": "",
 		# Mondphase am Himmel (Himmel-Fahrplan H3): leer = nach dem echten Mondkalender, sonst fester Tag des Mondzyklus

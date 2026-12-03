@@ -4,7 +4,9 @@ extends RefCounted
 # Tag und Nacht nach der Server-Zeit (Licht-Fahrplan L2), wie CECGame::SetServerTime und CECSunMoon:
 # - Der Server schickt beim Betreten der Welt seine Uhr (Unix-Zeit) und seine Zeitzone; hier bleibt der Abstand zur eigenen
 #   Uhr. Server-Ortszeit = Unix-Zeit + Zeitzone (GetServerLocalTime).
-# - Tageszeit 0 .. 1 (0 = 0:00): Sekunden des Server-Tags / (4 * 3600), Rest über 1 - ein Spieltag dauert 4 echte Stunden.
+# - Tageszeit 0 .. 1 (0 = 0:00): Sekunden des Server-Tags / DAY_SECONDS. Das Original rechnet / (4 * 3600) und schneidet
+#   den Rest über 1 ab (ein Spieltag = 4 echte Stunden, die Minikarte zeigt aber die echte Uhr); auf Wunsch des Spielers
+#   läuft der Tag hier 24 Stunden lang mit der Uhr der Minikarte (Video-Fahrplan, Vermerk 02.12.).
 # - Tag-Nacht-Faktor (CECSunMoon::UpdateWithTime): 1 (Nacht) bis 3:00, bis 7:00 linear auf 0, Tag bis 18:00, bis 21:00 linear
 #   auf 1 (jeweils Spielzeit). Nacht für Effekte, Klänge, Musik: Faktor > 0,5 (wie bNight im Original).
 # - Mondlicht-Gebiete (Wunsch des Spielers): Vampir-Gebiet s11 (Morgental, Kindred), Werwolf-Gebiet s31 (Dunkelmond-Wald;
@@ -22,7 +24,7 @@ extends RefCounted
 #   Neumond 6.1.2000 18:14 UTC) zur Server-Uhr, oder fest von Hand (Server-Einstellung mondphase, fixed_moon).
 # ====================================================
 
-const DAY_SECONDS = 4.0 * 3600.0 # ein Spieltag in echten Sekunden
+const DAY_SECONDS = 24.0 * 3600.0 # ein Spieltag in echten Sekunden (Original 4 * 3600)
 const NIGHT_DAY_START = 3.0 / 24.0
 const NIGHT_DAY_END = 7.0 / 24.0
 const DAY_NIGHT_START = 18.0 / 24.0
@@ -65,7 +67,7 @@ func server_unix() -> float:
 func server_local() -> Dictionary:
 	return Time.get_datetime_dict_from_unix_time(int(server_unix()) + zone)
 
-# Tageszeit 0 .. 1 im 4-Stunden-Tag
+# Tageszeit 0 .. 1 (0:00 bis 24:00 Server-Ortszeit)
 func time_of_day() -> float:
 	if fixed_time >= 0.0:
 		return fixed_time

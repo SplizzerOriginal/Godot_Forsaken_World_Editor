@@ -4,7 +4,7 @@ extends SceneTree
 # Test des Lichts (Licht-Fahrplan L1 - L4), ohne Server:
 #   godot [--headless | --rendering-driver vulkan | --rendering-method gl_compatibility] --path <Projekt> \
 #         -s res://game/tests/light_test.gd
-# Ohne Fenster: Tag-Nacht-Faktor wie CECSunMoon zu festen Tageszeiten, Tageszeit aus Server-Uhr und Zeitzone (4-Stunden-Tag),
+# Ohne Fenster: Tag-Nacht-Faktor wie CECSunMoon zu festen Tageszeiten, Tageszeit aus Server-Uhr und Zeitzone (24-Stunden-Tag),
 # Mondlicht-Gebiete (s11, s31, Düsterwald in s2), Licht und Nebel der Gegend nach dem Faktor gemischt (fog.gd), Umstellen
 # älterer Figuren-Materialien (angelica_model_light.gd prepare: Skin-Shader, Zusatz-Leuchten einmal, Effekte bleiben),
 # Tooltip-Text der Minikarte (printf-Platzhalter). Himmel (Himmel-Fahrplan H1 - H4): Bahnen von Sonne und Mond am Himmel, Mondphase
@@ -58,13 +58,13 @@ func _day_night() -> void:
 		if absf(f - float(want[h])) > 0.001:
 			bad.append("%.1f h: %.3f statt %.1f" % [h, f, want[h]])
 	_check("Tag-Nacht-Faktor zu festen Spielzeiten (Nacht bis 3, Tag 7 - 18, Nacht ab 21)%s" % (": " + ", ".join(bad) if not bad.is_empty() else ""), bad.is_empty())
-	# 1700000000 = 14.11.2023 22:13:20 UTC; Zone +1 h -> 23:13:20 -> 83600 s, Rest im 4-Stunden-Tag 11600 s -> 0,8056
+	# 1700000000 = 14.11.2023 22:13:20 UTC; Zone +1 h -> 23:13:20 -> 83600 s von 86400 -> 0,9676 (Licht wie die Uhr der Minikarte)
 	var d = DayNight.new()
 	d.set_server_time(1700000000.0, 3600)
 	var t = d.time_of_day()
 	var local = d.server_local()
-	_check("Tageszeit aus Server-Uhr: %.4f (Ortszeit %02d:%02d, erwartet ~0,8056 / 23:13)" % [t, int(local["hour"]), int(local["minute"])],
-		absf(t - 11600.0 / 14400.0) < 0.002 and int(local["hour"]) == 23 and int(local["minute"]) == 13)
+	_check("Tageszeit aus Server-Uhr: %.4f (Ortszeit %02d:%02d, erwartet ~0,9676 / 23:13)" % [t, int(local["hour"]), int(local["minute"])],
+		absf(t - 83600.0 / 86400.0) < 0.002 and int(local["hour"]) == 23 and int(local["minute"]) == 13)
 	var zones = [["s11", -1, true], ["s31", 7, true], ["s2", 2673, true], ["s2", 1, false], ["s9", -1, false], ["s1", 2673, false]]
 	bad = []
 	for z in zones:

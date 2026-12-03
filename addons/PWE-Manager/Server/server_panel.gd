@@ -89,7 +89,7 @@ func _init() -> void:
 	var tod_label = Label.new()
 	tod_label.text = "Tageszeit:"
 	bar.add_child(tod_label)
-	# Tageszeit von Hand (Licht-Fahrplan L5): aus = nach der Server-Uhr (ein Spieltag = 4 echte Stunden wie das Original), an =
+	# Tageszeit von Hand (Licht-Fahrplan L5): aus = nach der Server-Uhr (24-Stunden-Tag wie die Uhr der Minikarte), an =
 	# feste Spielzeit vom Regler; wirkt sofort für alle in der Welt (Datei TIME_FILE) und beim nächsten Start (--tageszeit)
 	_time_manual = CheckBox.new()
 	_time_manual.text = "manuell"
