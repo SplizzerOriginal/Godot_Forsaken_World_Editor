@@ -7,7 +7,8 @@ extends Node3D
 #  - Zeit: ein gemeinsamer Takt in ms für alle Shader (Time_Manual / Time) und Treiber
 #    (Time_Manual / Time_Ms), mal PlaySpeed der Datei * Play_Speed (m_fActualSpeed).
 #    Playing hält an, Time_Manual + Time_Ms setzen die GFX-Zeit direkt.
-#    Die Elemente wiederholen sich wie bisher nach ihrer GlobalLoopTime.
+#    Die Elemente wiederholen sich wie bisher nach ihrer GlobalLoopTime (Editor, Map-Effekte, Dauer-GFX); im Spiel
+#    laufen Aktions- und Treffer-GFX einmal (play_once): jedes Element seine RepeatCount, dann ist die GFX fertig.
 #  - DedaultScale setzt der Import als Node-Scale (CalcActualScale = DefScale * Scale).
 #  - Alpha = DefaultAlpha * Alpha (bei FadeByDist statt Alpha das Ausblenden nach Kameraabstand
 #    (FadeEnd - Abstand) / (FadeEnd - FadeStart)); unter 0.05 zeichnet Angelica nichts.
@@ -41,6 +42,11 @@ const SHAKE_DAMP_LINEAR = 1
 const SHAKE_DAMP_QUADRATIC = 2
 const DEFAULT_SHAKE_ATTENU = 30.0 # IShakeCamera::m_fShakeAttenuDist
 const HIDE_ALPHA = 0.05 # A3DGFXEx::Render
+const NO_LOOP_MS = 1000000000.0 # GlobalLoopTime beim Einmal-Abspielen: kein Neustart (wie gfx_container_200.gd)
+const META_LOOP = &"gfx_loop_ms" # ursprüngliche GlobalLoopTime eines umgestellten Materials / Treibers
+
+## Einmal abgespielt (play_once): alle Elemente sind fertig (A3DGFXEx::TickAnimation -> Stop)
+signal gfx_finished
 
 @export_storage var parsed_data: Dictionary = {}:
 	set(value):
@@ -91,6 +97,16 @@ var free_run = false:
 			if is_inside_tree():
 				set_process(true)
 var _free = false # Freilauf greift (in _prepare entschieden): Kopf schläft
+## Im Spiel einmal abspielen wie A3DGFXEx (Aktions- und Treffer-GFX, attack_fx.gd), nicht gespeichert: kein Neustart nach
+## GlobalLoopTime, jedes Element läuft seine RepeatCount durch; sind alle fertig (end_ms), ist die GFX zu Ende
+## (finished, unsichtbar, Signal gfx_finished) wie Stop() in A3DGFXEx::TickAnimation, wenn TickElements fertig meldet.
+var play_once = false:
+	set(value):
+		if play_once != value:
+			play_once = value
+			_dirty = true
+var finished = false
+var _end_ms = INF
 var _cfg = {}
 # aus _cfg (je Bild ohne Dictionary-Zugriffe)
 var _speed = 1.0
@@ -259,9 +275,14 @@ func tick(dt_ms: float) -> void:
 		if is_inside_tree() and not Engine.is_editor_hint():
 			set_process(false)
 		return
+	if finished:
+		return
 	ticked += 1
 	var step = dt_ms * _speed * Play_Speed if (Playing and not Time_Manual and not player_paused) else 0.0
 	_t += step
+	if play_once and _t >= _end_ms and not Time_Manual:
+		_finish()
+		return
 	var t = gfx_time()
 	_push_time(t)
 	if _no_dir:
@@ -290,6 +311,61 @@ func actual_speed() -> float:
 func restart() -> void:
 	_t = 0.0
 	_shake_stop()
+	if finished:
+		finished = false
+		visible = true
+		set_process(true)
+
+# Einmal abgespielt: unsichtbar, kein Takt mehr, Signal an den Besitzer (gibt die GFX frei)
+func _finish() -> void:
+	finished = true
+	visible = false
+	_shake_stop()
+	if is_inside_tree() and not Engine.is_editor_hint():
+		set_process(false)
+	gfx_finished.emit()
+
+# Ende eines Durchlaufs in GFX-ms (vor Play_Speed, mit PlaySpeed der Datei wie _t): das späteste Ende der Elemente;
+# INF, wenn eines endlos läuft (RepeatCount -1, unendlicher Keypoint) oder keine Element-Daten da sind.
+# A3DGFXEx::TickElements überspringt Dummy-Elemente (IsDummyEle).
+func end_ms() -> float:
+	var end = -1.0
+	for c in get_children():
+		var d = c.get("parsed_data")
+		if not str(c.name).begins_with("Element_") or typeof(d) != TYPE_DICTIONARY or d.is_empty():
+			continue
+		if _as_bool(d.get("IsDummy", "0")):
+			continue
+		var e = element_end_ms(d)
+		if e == INF:
+			return INF
+		end = maxf(end, e)
+	return end if end >= 0.0 else INF
+
+# Ende eines Elements (A3DGFXKeyPointSet: fertig nach RepeatCount Durchläufen, RepeatDelay dazwischen)
+static func element_end_ms(d: Dictionary) -> float:
+	var start = float(str(d.get("StartTime", "0")))
+	var span = 0.0
+	for kp in d.get("_keypoints", []):
+		var ts = float(str(kp.get("TimeSpan", "0")))
+		if ts < 0.0:
+			return INF
+		span += ts
+	var rep = int(float(str(d.get("RepeatCount", "1"))))
+	if rep < 0:
+		return INF
+	if rep == 0:
+		return start
+	return start + rep * span + (rep - 1) * maxf(0.0, float(str(d.get("RepeatDelay", "0"))))
+
+# Ausblenden beginnt (A3DGFXEx::SetFadingOut): Elemente mit CanDoFadeOut 0 tickt und zeichnet das Original dann nicht mehr
+func start_fade_out() -> void:
+	for c in get_children():
+		var d = c.get("parsed_data")
+		if typeof(d) == TYPE_DICTIONARY and d.has("CanDoFadeOut") and not _as_bool(d["CanDoFadeOut"]) and c is Node3D:
+			(c as Node3D).visible = false
+			for g in c.find_children("*", "GeometryInstance3D", true, false):
+				(g as GeometryInstance3D).visible = false
 
 # ====================================================
 # GFX-PLAYER (gfx_player_dock.gd): Zeiten in echten ms seit dem Start, vor PlaySpeed
@@ -359,6 +435,7 @@ func _prepare() -> void:
 		_collect(child)
 	if _loop_ms <= 0.0:
 		_loop_ms = 3000.0
+	_end_ms = end_ms() if play_once else INF
 	var was_free = _free
 	_free = _can_free_run()
 	for mat in _materials:
@@ -395,14 +472,27 @@ func _collect(node: Node) -> void:
 		var mat = node.get("material_override")
 		if mat is ShaderMaterial and mat.shader != null:
 			var timed = _has_uniform(mat.shader, "Time_Manual")
+			if timed and play_once and not mat.has_meta(META_LOOP):
+				# Einmal abspielen: eigene Kopie (das geteilte Material der Szene wiederholt sich weiter, z.B. als Dauer-GFX)
+				var loop = _shader_float(mat, "GlobalLoopTime")
+				mat = mat.duplicate()
+				node.material_override = mat
+				mat.set_meta(META_LOOP, loop)
+				mat.set_shader_parameter("GlobalLoopTime", NO_LOOP_MS)
 			if timed or _has_uniform(mat.shader, "GFX_Alpha"):
 				mat = _claim(node, mat)
 				_claimed.append(mat)
 			if timed: # Time_Manual setzt _prepare (Freilauf oder Takt des Kopfs)
-				_loop_ms = maxf(_loop_ms, _shader_float(mat, "GlobalLoopTime"))
+				_loop_ms = maxf(_loop_ms, float(mat.get_meta(META_LOOP)) if mat.has_meta(META_LOOP) else _shader_float(mat, "GlobalLoopTime"))
 				_materials.append(mat)
 	if "Time_Manual" in node and "Time_Ms" in node: # Time_Manual setzt _prepare
-		_loop_ms = maxf(_loop_ms, float(node.get("GlobalLoopTime")) if node.get("GlobalLoopTime") != null else 0.0)
+		var loop = float(node.get("GlobalLoopTime")) if node.get("GlobalLoopTime") != null else 0.0
+		if node.has_meta(META_LOOP):
+			loop = float(node.get_meta(META_LOOP))
+		elif play_once and node.get("GlobalLoopTime") != null:
+			node.set_meta(META_LOOP, loop)
+			node.set("GlobalLoopTime", NO_LOOP_MS)
+		_loop_ms = maxf(_loop_ms, loop)
 		_drivers.append(node)
 		# Ein Container steuert seinen Teilbaum selbst
 		if node.has_method("prepare_sub_gfx"):

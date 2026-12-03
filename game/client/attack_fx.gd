@@ -30,8 +30,9 @@ extends Node3D
 # pending(Ziel) zählt noch nicht eingeschlagene Treffer: ein Monster stirbt erst danach sichtbar
 # (after_impacts).
 # GFX baut ein eigener Importer im Laufzeit-Modus (nichts wird geschrieben), je Datei einmal
-# (prewarm() vorab, z.B. für die eigene Figur im Ladebildschirm); ein Treffer-GFX lebt seine Länge
-# (player_length_ms), höchstens MAX_LIFE s.
+# (prewarm() vorab, z.B. für die eigene Figur im Ladebildschirm). Aktions- und Treffer-GFX laufen einmal wie A3DGFXEx im
+# Spiel (gfx_data_node.gd play_once): jedes Element seine RepeatCount, kein Neustart nach der Länge der Datei; sind alle
+# fertig, ist die GFX weg (auch mitten im Ausblenden). Ein endloses Treffer-GFX lebt höchstens HIT_MAX_LIFE s.
 # ====================================================
 
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -39,6 +40,7 @@ const ATT = "res://addons/PWE-Manager/GFX/angelica_att.gd"
 const FALLBACK = 0.4 # s
 const GRAVITY = 9.8
 const MAX_LIFE = 3.0 # s
+const HIT_MAX_LIFE = 2.0 # s: endloses Treffer-GFX (HIT_GFX_MAX_TIMESPAN, _ANGELICA21)
 const DEFAULT_HEIGHT = 1.8
 const MOVE_PARABOLIC = 1
 const ON_TARGET = [7, 13] # Treffer am Ziel, kein Flug
@@ -304,6 +306,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 			ba.add_child(node)
 			node.transform = local
 			WorldTrail.enable(node) # bewegt sich mit der Figur: ungebundene Partikel bleiben zurück
+			_play_once(node, ba, _gfx_done)
 			_expire_after(ba, node, life, fade)
 			_track(fig, ba)
 			return
@@ -317,6 +320,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 		add_child(node)
 		node.global_transform = ((model as Node3D).global_transform if model is Node3D else (fig as Node3D).global_transform) * local
 	_track(fig, node)
+	_play_once(node, node, _gfx_done)
 	_expire_after(node, node, life, fade)
 
 # FadeOut eines Aktions-Ereignisses in ms (FX_BASE_INFO::Load: Version 15 - 49 ein Schalter, ab 50 die Zeit; negativ = 0)
@@ -345,9 +349,31 @@ func fade_out(holder: Node) -> void:
 	if ms <= 0 or not is_instance_valid(gfx) or not "Alpha" in gfx or not holder.is_inside_tree():
 		holder.queue_free()
 		return
+	if gfx.has_method("start_fade_out"):
+		gfx.start_fade_out() # Elemente mit CanDoFadeOut 0 sind sofort weg
 	var tw = holder.create_tween()
 	tw.tween_property(gfx, "Alpha", 0.0, ms / 1000.0)
 	tw.tween_callback(holder.queue_free)
+
+# Einmal abgespielt (gfx_data_node.gd play_once / gfx_finished): weg, auch mitten im Ausblenden (UpdateFadeOutGfxLst:
+# ST_STOP beendet das Ausblenden)
+func _gfx_done(holder: Node) -> void:
+	if not is_instance_valid(holder) or holder.is_queued_for_deletion():
+		return
+	for key in _event_nodes:
+		_event_nodes[key].erase(holder)
+	holder.queue_free()
+
+func _free_if_valid(n) -> void: # ungetypt: der Zeitgeber kann ein schon freigegebenes Objekt liefern
+	if is_instance_valid(n) and not n.is_queued_for_deletion():
+		n.queue_free()
+
+# GFX einmal abspielen lassen (Aktions- und Treffer-GFX wie A3DGFXEx im Spiel); holder wird frei, wenn sie fertig ist
+static func _play_once(node: Node, holder: Node, done: Callable) -> void:
+	if not "play_once" in node:
+		return
+	node.play_once = true
+	node.gfx_finished.connect(done.bind(holder), CONNECT_ONE_SHOT)
 
 # Lage eines Aktions-GFX zu seinem Haken bzw. zum Modell wie GFX_BINDING::CalcGfxParentTM (A3DCombinedAction.cpp):
 # matTran = Drehung HookPitch / HookYaw / HookRot (EulerAngleToQuad) mit Versatz HookOffset, Größe GfxScale mal die
@@ -496,10 +522,15 @@ func _hit(att: Dictionary, attacker, target, key: int, impact: Callable, shot: D
 			s = clampf(_height(target) / maxf(0.01, float(hit.get("target_scale", 1.8))) * s, float(hit.get("min_scale", 0.01)),
 				float(hit.get("max_scale", 99999.0)))
 		node.scale = Vector3.ONE * s * def_scale
+		# Einmal abspielen, bis alle Elemente fertig sind (A3DSkillGfxEvent: ST_STOP gibt das Treffer-GFX frei); ein endloses
+		# höchstens HIT_MAX_LIFE s; Zeitgeber als Rückfall, falls der Kopf nicht tickt
 		var life = MAX_LIFE
-		if node.has_method("player_length_ms"):
-			life = clampf(node.player_length_ms() / 1000.0, 0.2, MAX_LIFE)
-		get_tree().create_timer(life).timeout.connect(node.queue_free)
+		if node.has_method("end_ms"):
+			_play_once(node, node, _free_if_valid)
+			var end = float(node.end_ms())
+			var speed = maxf(0.01, float(node.actual_speed()))
+			life = HIT_MAX_LIFE if end == INF else end / speed / 1000.0 + 0.25
+		get_tree().create_timer(life).timeout.connect(_free_if_valid.bind(node))
 	if not shot.is_empty():
 		_shot_landed(shot)
 	elif impact.is_valid():
