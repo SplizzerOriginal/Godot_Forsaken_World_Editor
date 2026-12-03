@@ -220,6 +220,7 @@ func build_particle_node(parent_node: Node, max_group_time: float) -> MeshInstan
 			else: mat.set_shader_parameter(uniform_name, val)
 
 	mat.render_priority = preload("gfx_parser.gd").element_priority(parent_node, parsed_data) # Reihenfolge in der Datei, nicht Priority
+	preload("gfx_parser.gd").apply_src_blend(mat, parsed_data) # SrcBlend ONE: Farbe ohne Alpha
 	if _as_bool(parsed_data.get("Warp", "0")): # Warp zuerst, die übrigen GFX darüber (gfx_parser.gd warp_fragment)
 		mat.render_priority = preload("gfx_parser.gd").WARP_PRIORITY
 	mesh_instance.material_override = mat
@@ -858,9 +859,6 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 		shader_code += preload("gfx_parser.gd").warp_fragment("tex_color", "v_color.a")
 	else:
 		shader_code += "\ttex_color *= v_color;\n"
-		if render_blend_mode == "blend_mix":
-			shader_code += "\t// Alpha leicht dämpfen, damit Mix-Sprites nicht zu massiv wirken (wie ID_100)\n"
-			shader_code += "\ttex_color.a *= 0.70;\n"
 		shader_code += "\tALBEDO = tex_color.rgb;\n"
 		shader_code += "\tALPHA = tex_color.a;\n"
 	shader_code += "}\n"

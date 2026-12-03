@@ -247,6 +247,7 @@ func _build_material(parsed_data: Dictionary, z_test: bool) -> ShaderMaterial:
 	mat.set_shader_parameter("VReverse", _as_bool(parsed_data.get("VReverse", "0")))
 	mat.set_shader_parameter("UVExchg", _as_bool(parsed_data.get("UVExchg", "0")))
 	mat.render_priority = clampi(int(parsed_data.get("Priority", 0)), Material.RENDER_PRIORITY_MIN, Material.RENDER_PRIORITY_MAX)
+	preload("gfx_parser.gd").apply_src_blend(mat, parsed_data) # SrcBlend ONE: Farbe ohne Alpha
 	return mat
 
 func _build_shader_code(parsed_data: Dictionary, z_test: bool) -> String:
@@ -318,9 +319,6 @@ func _build_shader_code(parsed_data: Dictionary, z_test: bool) -> String:
 	c += "}\n\n"
 	c += "void fragment() {\n"
 	c += "\tvec4 tex_color = texture(TexFile, UV) * v_color;\n"
-	if blend == "blend_mix":
-		c += "\t// Alpha leicht dämpfen, damit Mix-Sprites nicht zu massiv wirken (wie ID_100)\n"
-		c += "\ttex_color.a *= 0.70;\n"
 	c += "\tALBEDO = tex_color.rgb;\n"
 	c += "\tALPHA = tex_color.a;\n"
 	c += "}\n"

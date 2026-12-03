@@ -132,8 +132,6 @@ static func build_trail(parent_node: Node, parsed_data: Dictionary, param_types:
 		c += preload("gfx_parser.gd").warp_fragment("tex_color", "v_base_color.a * mask")
 	else:
 		c += "\ttex_color *= v_base_color;\n"
-		if blend == "blend_mix":
-			c += "\ttex_color.a *= 0.70;\n"
 		c += "\tALBEDO = tex_color.rgb;\n\tALPHA = tex_color.a * mask;\n"
 	c += "}\n"
 	return [c, a]
@@ -260,13 +258,9 @@ static func _fragment(blend: String, has_warp: bool) -> String:
 		c += preload("gfx_parser.gd").warp_fragment("tex_color", "v_base_color.a", "\t\t")
 		c += "\t} else {\n"
 		c += "\t\ttex_color *= v_base_color;\n"
-		if blend == "blend_mix":
-			c += "\t\ttex_color.a *= 0.70;\n"
 		c += "\t\tALBEDO = tex_color.rgb;\n\t\tALPHA = tex_color.a;\n\t}\n"
 	else:
 		c += "\ttex_color *= v_base_color;\n"
-		if blend == "blend_mix":
-			c += "\t// Alpha leicht dämpfen, damit Mix-Sprites nicht zu massiv wirken\n\ttex_color.a *= 0.70;\n"
 		c += "\tALBEDO = tex_color.rgb;\n\tALPHA = tex_color.a;\n"
 	c += "}\n"
 	return c

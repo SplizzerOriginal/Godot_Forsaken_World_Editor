@@ -144,8 +144,27 @@ static func add_gfx_alpha(code: String) -> String:
 	var end = code.find("\n}", at)
 	if end < 0:
 		return code
-	code = code.substr(0, end + 1) + "\tALPHA *= GFX_Alpha;\n" + code.substr(end + 1)
-	return fog_black(srgb_blend(code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n\n" + code.substr(at)))
+	code = code.substr(0, end + 1) + "\tALPHA *= GFX_Alpha;\n\tif (" + SRC_ONE + ") ALPHA = 1.0;\n" + code.substr(end + 1)
+	return fog_black(srgb_blend(code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n"
+		+ "// SrcBlend ONE (gfx_parser.gd apply_src_blend): Farbe ohne Alpha addieren\nuniform bool " + SRC_ONE + " = false;\n\n" + code.substr(at)))
+
+# SrcBlend ONE wie das Original (Video-Fahrplan V7): der FW-Client zeichnet GFX ohne eigene Pixel-Shader (Angelica 2.1, die
+# gfx_default_ps_*.txt fehlen in den Spieldaten) - Farbe = Textur * Keypoint-Farbe, Alpha = Textur-Alpha * Keypoint-Alpha * GFX-Alpha
+# (MultiplyAlpha) nur als Mischfaktor. Mit SrcBlend ONE ("SuperLightMode" ONE / ONE, 899 Elemente in 486 Dateien; ONE /
+# INVSRCCOLOR, 209 in 138) zählt dieses Alpha nicht: die Farbe wird voll addiert, ausgeblendet wird über die Farbe (Keypoints
+# nach Schwarz). Godots blend_add mischt mit SRC_ALPHA - mit Alpha 1 ist es ONE / ONE. Vorher fehlten so z.B. die hellblauen
+# Leuchtflächen am Bogen von Stich der Qual (Keypoint-Alpha 0,04 bei voller Farbe). ONE / INVSRCCOLOR (Aufhellen) wird
+# dabei wie ONE / ONE gezeichnet (Godot kennt kein solches Mischen; der Unterschied zeigt sich nur auf hellem Grund).
+const SRC_ONE = "Src_One"
+# Alpha-gemischte Elemente (blend_mix) zeichnen ihr Alpha unverändert wie das Original; der frühere Faktor 0,7 aller Generatoren
+# ("damit Mix-Sprites nicht zu massiv wirken") ist weg - er machte z.B. die weiße Grundfläche des Bogens von Stich der Qual blass.
+
+static func src_one(parsed_data: Dictionary) -> bool:
+	return str(parsed_data.get("SrcBlend", "5")).strip_edges() == "2"
+
+static func apply_src_blend(mat: ShaderMaterial, parsed_data: Dictionary) -> void:
+	if src_one(parsed_data):
+		mat.set_shader_parameter(SRC_ONE, true)
 
 # Nebel der additiven Elemente wie das Original (Bug "Rahmen der GFX im Nebel", Performance-Fahrplan P1-e U4): Angelica zeichnet
 # sie in schwarzen Nebel - im Nebel verblassen sie. Godot mischt jedes Durchsichtige zur Nebelfarbe; bei blend_add addiert das

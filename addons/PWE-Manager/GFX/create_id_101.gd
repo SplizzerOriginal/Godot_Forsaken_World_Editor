@@ -1495,8 +1495,6 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 		shader_code += "\t\t// Warp ist aus -> Sprite GANZ NORMAL zeichnen\n"
 		shader_code += "\t\ttex_color *= v_base_color;\n"
 		
-		if render_blend_mode == "blend_mix":
-			shader_code += "\t\ttex_color.a *= 0.70;\n"
 			
 		shader_code += "\t\tALBEDO = tex_color.rgb;\n"
 		shader_code += "\t\tALPHA = tex_color.a;\n"
@@ -1506,9 +1504,6 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 		shader_code += "\n\t// --- NORMALE FARBANPASSUNG ---\n"
 		shader_code += "\ttex_color *= v_base_color;\n\n"
 		
-		if render_blend_mode == "blend_mix":
-			shader_code += "\t// Alpha leicht dämpfen, damit Mix-Sprites nicht zu massiv wirken\n"
-			shader_code += "\ttex_color.a *= 0.70;\n\n"
 			
 		shader_code += "\tALBEDO = tex_color.rgb;\n"
 		shader_code += "\tALPHA = tex_color.a;\n"
@@ -1548,6 +1543,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 	
 	# Priority an den Shader (für den Z-Achsen Offset)
 	mat.render_priority = preload("gfx_parser.gd").element_priority(parent_node, parsed_data) # Reihenfolge in der Datei, nicht Priority
+	preload("gfx_parser.gd").apply_src_blend(mat, parsed_data) # SrcBlend ONE: Farbe ohne Alpha
 	if warp_active: # Warp zuerst, die übrigen GFX darüber (gfx_parser.gd warp_fragment)
 		mat.render_priority = preload("gfx_parser.gd").WARP_PRIORITY
 	sprite.material_override = mat
