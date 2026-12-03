@@ -372,15 +372,18 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	# ====================================================
 	# UV: SPRITESHEET (Element-Zeit) bzw. TILE MODE
 	# ====================================================
+	# Bildfolge und Verschieben zählen ab StartTime: A3DGFXElement::TexAnimation tickt nur, solange das Element aktiv ist
+	# (sonst springt ein spät startendes Element vor seinem Ende auf das erste Bild zurück, z.B. der Bogen von Kehlenschnitt).
+	# Offen: TexAnimMaxTime (bleibt danach auf dem Bild stehen) und Weiterzählen über Wiederholungen ohne ResetLoopEnd.
 	shader_code += "\n\t// --- TEXTUR-ANIMATION (wie ID_100) ---\n"
 	shader_code += "\tfloat f_cols = max(1.0, float(" + KeyPointShader.u(declared, "TexCol", "1") + "));\n"
 	shader_code += "\tfloat f_rows = max(1.0, float(" + KeyPointShader.u(declared, "TexRow", "1") + "));\n"
 	shader_code += "\tfloat f_interval = max(1.0, float(" + KeyPointShader.u(declared, "TexInterval", "50") + "));\n"
-	shader_code += "\tfloat frame = mod(floor(v_current_time / f_interval), f_cols * f_rows);\n"
+	shader_code += "\tfloat frame = mod(floor(max(0.0, v_current_time - LocalStartTime) / f_interval), f_cols * f_rows);\n"
 	shader_code += "\tUV = (vec2(mod(frame, f_cols), floor(frame / f_cols)) + cell_uv) / vec2(f_cols, f_rows);\n"
 	if declared.has("TileMode"):
 		shader_code += "\tif (TileMode) {\n"
-		shader_code += "\t\tUV = cell_uv * vec2(f_cols, f_rows) + (v_current_time / 1000.0) * vec2(" + KeyPointShader.u(declared, "TexSpeed_1", "0.0") + ", " + KeyPointShader.u(declared, "TexSpeed_2", "0.0") + ");\n"
+		shader_code += "\t\tUV = cell_uv * vec2(f_cols, f_rows) + (max(0.0, v_current_time - LocalStartTime) / 1000.0) * vec2(" + KeyPointShader.u(declared, "TexSpeed_1", "0.0") + ", " + KeyPointShader.u(declared, "TexSpeed_2", "0.0") + ");\n"
 		shader_code += "\t}\n"
 	shader_code += _gen_uv_post(declared)
 	shader_code += "}\n\n"

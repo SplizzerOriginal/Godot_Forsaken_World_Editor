@@ -1440,8 +1440,8 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 			var ts2_str = "float(TexSpeed_2)" if has_speed2 else "0.0"
 			
 			# Textur scrollen! v_current_time ist in ms, daher / 1000.0 für saubere Sekunden
-			shader_code += "\t\tfinal_uv.x += (v_current_time / 1000.0) * " + ts1_str + ";\n"
-			shader_code += "\t\tfinal_uv.y += (v_current_time / 1000.0) * " + ts2_str + ";\n"
+			shader_code += "\t\tfinal_uv.x += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * " + ts1_str + ";\n"
+			shader_code += "\t\tfinal_uv.y += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * " + ts2_str + ";\n"
 			
 			shader_code += "\t} else {\n"
 		else:
@@ -1451,7 +1451,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 		shader_code += "\t\t// --- 2. NORMALE ANIMATION (Frames) ---\n"
 		shader_code += "\t\tif (f_cols > 1.0 || f_rows > 1.0) {\n"
 		shader_code += "\t\t\tfloat total_frames = f_cols * f_rows;\n"
-		shader_code += "\t\t\tfloat current_frame = floor(v_current_time / f_interval);\n"
+		shader_code += "\t\t\tfloat current_frame = floor(max(0.0, v_current_time - LocalStartTime) / f_interval);\n"
 		shader_code += "\t\t\tcurrent_frame = mod(current_frame, total_frames);\n\n"
 		
 		shader_code += "\t\t\tfloat frame_x = mod(current_frame, f_cols);\n"

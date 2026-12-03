@@ -233,18 +233,18 @@ static func _fragment(blend: String, has_warp: bool) -> String:
 	c += "\tvec2 final_uv = UV;\n"
 	c += "\tif (UReverse) {\n\t\tfinal_uv.x = 1.0 - final_uv.x;\n\t}\n"
 	c += "\tif (VReverse) {\n\t\tfinal_uv.y = 1.0 - final_uv.y;\n\t}\n"
-	c += "\t// --- TILE MODE & SPRITE ANIMATION ---\n"
+	c += "\t// --- TILE MODE & SPRITE ANIMATION (ab StartTime, wie create_id_140) ---\n"
 	c += "\tfloat f_cols = max(1.0, float(TexCol));\n"
 	c += "\tfloat f_rows = max(1.0, float(TexRow));\n"
 	c += "\tfloat f_interval = max(1.0, float(TexInterval));\n"
 	c += "\tif (TileMode) {\n"
 	c += "\t\tfinal_uv.x *= f_cols;\n\t\tfinal_uv.y *= f_rows;\n"
-	c += "\t\tfinal_uv.x += (v_current_time / 1000.0) * float(TexSpeed_1);\n"
-	c += "\t\tfinal_uv.y += (v_current_time / 1000.0) * float(TexSpeed_2);\n"
+	c += "\t\tfinal_uv.x += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * float(TexSpeed_1);\n"
+	c += "\t\tfinal_uv.y += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * float(TexSpeed_2);\n"
 	c += "\t} else {\n"
 	c += "\t\tif (f_cols > 1.0 || f_rows > 1.0) {\n"
 	c += "\t\t\tfloat total_frames = f_cols * f_rows;\n"
-	c += "\t\t\tfloat current_frame = floor(v_current_time / f_interval);\n"
+	c += "\t\t\tfloat current_frame = floor(max(0.0, v_current_time - LocalStartTime) / f_interval);\n"
 	c += "\t\t\tcurrent_frame = mod(current_frame, total_frames);\n"
 	c += "\t\t\tfloat frame_x = mod(current_frame, f_cols);\n"
 	c += "\t\t\tfloat frame_y = floor(current_frame / f_cols);\n"
@@ -847,12 +847,12 @@ const TRAIL_FRAGMENT = """void fragment() {
 	float f_interval = max(1.0, float(TexInterval));
 	if (TileMode) {
 		final_uv.x *= f_cols; final_uv.y *= f_rows;
-		final_uv.x += (v_current_time / 1000.0) * float(TexSpeed_1);
-		final_uv.y += (v_current_time / 1000.0) * float(TexSpeed_2);
+		final_uv.x += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * float(TexSpeed_1);
+		final_uv.y += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * float(TexSpeed_2);
 	} else {
 		if (f_cols > 1.0 || f_rows > 1.0) {
 			float total_frames = f_cols * f_rows;
-			float current_frame = mod(floor(v_current_time / f_interval), total_frames);
+			float current_frame = mod(floor(max(0.0, v_current_time - LocalStartTime) / f_interval), total_frames);
 			float frame_x = mod(current_frame, f_cols);
 			float frame_y = floor(current_frame / f_cols);
 			final_uv.x = (final_uv.x / f_cols) + (frame_x / f_cols);

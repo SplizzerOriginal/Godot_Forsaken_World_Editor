@@ -834,15 +834,15 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 			shader_code += "\t\tfinal_uv.x *= f_cols; final_uv.y *= f_rows;\n"
 			var ts1_str = "float(TexSpeed_1)" if has_speed1 else "0.0"
 			var ts2_str = "float(TexSpeed_2)" if has_speed2 else "0.0"
-			shader_code += "\t\tfinal_uv.x += (v_current_time / 1000.0) * " + ts1_str + ";\n"
-			shader_code += "\t\tfinal_uv.y += (v_current_time / 1000.0) * " + ts2_str + ";\n"
+			shader_code += "\t\tfinal_uv.x += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * " + ts1_str + ";\n"
+			shader_code += "\t\tfinal_uv.y += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * " + ts2_str + ";\n"
 			shader_code += "\t} else {\n"
 		else:
 			shader_code += "\t{\n"
 			
 		shader_code += "\t\tif (f_cols > 1.0 || f_rows > 1.0) {\n"
 		shader_code += "\t\t\tfloat total_frames = f_cols * f_rows;\n"
-		shader_code += "\t\t\tfloat current_frame = mod(floor(v_current_time / f_interval), total_frames);\n"
+		shader_code += "\t\t\tfloat current_frame = mod(floor(max(0.0, v_current_time - LocalStartTime) / f_interval), total_frames);\n"
 		shader_code += "\t\t\tfloat frame_x = mod(current_frame, f_cols);\n"
 		shader_code += "\t\t\tfloat frame_y = floor(current_frame / f_cols);\n"
 		shader_code += "\t\t\tfinal_uv.x = (final_uv.x / f_cols) + (frame_x / f_cols);\n"

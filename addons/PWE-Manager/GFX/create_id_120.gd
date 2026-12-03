@@ -824,7 +824,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	shader_code += "\t\t\t\t\t\tif (" + u_init_rand + ") frame = min(floor(rnd(e_idx, 9.0) * f_rows), f_rows - 1.0) * f_cols + min(floor(rnd(e_idx, 10.0) * f_cols), f_cols - 1.0);\n"
 	shader_code += "\t\t\t\t\t\tif (" + u_par_uv + ") frame = mod(frame + floor(age * 1000.0 / f_interval), total_frames);\n"
 	shader_code += "\t\t\t\t\t} else {\n"
-	shader_code += "\t\t\t\t\t\tframe = mod(floor(v_current_time / f_interval), total_frames);\n"
+	shader_code += "\t\t\t\t\t\tframe = mod(floor(max(0.0, v_current_time - LocalStartTime) / f_interval), total_frames);\n"
 	shader_code += "\t\t\t\t\t}\n"
 	shader_code += "\t\t\t\t\tvec2 final_uv = (vec2(mod(frame, f_cols), floor(frame / f_cols)) + cell_uv) / vec2(f_cols, f_rows);\n"
 	if declared.has("TileMode"):
@@ -832,7 +832,7 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 		var ts2_str = _u(declared, "TexSpeed_2", "0.0")
 		shader_code += "\t\t\t\t\tif (TileMode) {\n"
 		shader_code += "\t\t\t\t\t\tfinal_uv = cell_uv * vec2(f_cols, f_rows);\n"
-		shader_code += "\t\t\t\t\t\tfinal_uv += (v_current_time / 1000.0) * vec2(" + ts1_str + ", " + ts2_str + ");\n"
+		shader_code += "\t\t\t\t\t\tfinal_uv += (max(0.0, v_current_time - LocalStartTime) / 1000.0) * vec2(" + ts1_str + ", " + ts2_str + ");\n"
 		shader_code += "\t\t\t\t\t}\n"
 	if declared.has("UVExchg"): shader_code += "\t\t\t\t\tif (UVExchg) final_uv = final_uv.yx;\n"
 	shader_code += "\t\t\t\t\tv_uv = final_uv;\n"
