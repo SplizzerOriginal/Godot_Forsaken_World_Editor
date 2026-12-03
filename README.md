@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -39,6 +39,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
   `mondphase` = day of the lunar cycle 0 – 29). The half moon is drawn as a rounded crescent, and the dark part shimmers
   faintly in earthshine in front of the sky. Stars no longer shine through the moon.
 - The Sleeping Jungle has its own swamp sky (an unused sky from the game data) with matching misty fog.
+- Lens flare like the original: looking into the sun shows its rings and discs across the screen, and the moon gets a
+  soft glow at night. Terrain and visible buildings block it, and it fades in and out smoothly. The sun flare checkbox
+  in the settings works (on by default, as in the original).
 - In OpenGL, trees and buildings were red at night; their night colours now show correctly in both renderers.
 - Needs a new **EXPORT** (sky images for the standalone game, night colours of buildings).
 
