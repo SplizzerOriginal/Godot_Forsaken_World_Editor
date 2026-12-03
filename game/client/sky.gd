@@ -65,6 +65,7 @@ var _params = {} # zuletzt gesetzt
 var override = {}
 var synth_night = true # Nacht aus den Tagesbildern abdunkeln (nicht in Mondlicht-Gebieten: deren Bilder sind schon Nacht)
 var _blank: Texture2D # fehlendes Bild: durchsichtig (dort bleibt der Hintergrund)
+var flare_state = {} # Sonne und Mond für den Linsenreflex (lens_flare.gd), je update
 
 
 # env: Umgebung der Map; areas: Bereiche der Map (angelica_world.gd fog_areas; der Ersatz der Map ändert ihren Nebel, also
@@ -174,6 +175,8 @@ func update(delta: float, area: Dictionary, dn: float, b: Dictionary, sun_day: C
 	_param("moon_color", Vector4(mc.r, mc.g, mc.b, 1.0 if show_moon else 0.0))
 	_param("moon_phase", phase)
 	_param("stars", smoothstep(STAR_FROM, 1.0, dn) * float(override.get("stars", 1.0)) if (has_moon or outdoor) else 0.0)
+	flare_state = {"show_sun": show_sun, "sun_dir": b.get("sun", Vector3.UP), "sun_color": sc, "sun_scale": 1.0 + dn * 2.0,
+		"show_moon": show_moon, "moon_dir": b.get("moon", Vector3.UP), "moon_color": mc}
 	_param("star_time", fmod(_time, 1000.0))
 
 # Abendglühen nach dem Tag-Nacht-Faktor wie CECSunMoon::Render (vSunShine), abends gedämpft

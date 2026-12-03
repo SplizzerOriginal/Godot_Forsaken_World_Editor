@@ -33,6 +33,7 @@ const DEFAULTS = {
 		"env_vol": 50,
 		"sight": 3, # Sichtweite 0 - 4 wie der Regler des Originals (Sight, Standard 3), darüber weiter (world_screen.gd SIGHT)
 		"shadow": 2, # Echte Schatten der Sonne 0 (aus) - 4 (world_screen.gd SHADOW, Licht-Fahrplan L4)
+		"sunflare": true, # Linsenreflex der Sonne (Chk_Sunflare, client/lens_flare.gd; im Original Standard an)
 	},
 	"server": {
 		"port": 29000,

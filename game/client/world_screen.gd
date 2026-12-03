@@ -107,6 +107,7 @@ const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Sh
 const Fog = preload("fog.gd")
 const DayNight = preload("day_night.gd")
 const SkyScript = preload("sky.gd")
+const LensFlare = preload("lens_flare.gd") # Linsenreflex der Sonne (Video-Fahrplan V8)
 const MirrorView = preload("mirror_view.gd")
 const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
@@ -302,6 +303,7 @@ var _ring_idx = -1 # welche der RING_COUNT
 var _ring_def = 1.0 # Grundgröße der Szene (DedaultScale)
 var soul_fx # soul_fx.gd: Seelen-Kugeln
 var bubbles # bubble_text.gd: schwebende Zahlen, Lebensbalken des Ziels
+var lens_flare # lens_flare.gd: Linsenreflex der Sonne (über dem 3D-Bild, unter den Zahlen)
 var hover_id = 0 # Figur / Monster unter dem Mauszeiger (0 = keins): Name wie ausgewählt (GetRenderNameFlag)
 var _name_hint = {} # IDs, deren Name gerade nur als Hinweis (Auswahl / Maus) steht
 var _target_life = [0, 1] # Leben des Ziels [hp, max_hp] (Kopfbalken)
@@ -497,6 +499,8 @@ func _update_day_night(delta: float) -> void:
 		var f: Array = fog.current()
 		sky.update(delta, fog.area, dn, day_night.sky_bodies(_sun_base), sc[0], sc[1], day_night.moon_phase(),
 			f[2] if f.size() >= 3 else Color(0.5, 0.5, 0.5))
+	if lens_flare != null:
+		lens_flare.update(delta, sky.flare_state if sky != null else {})
 	var night = dn > 0.5
 	var holder = tiles if tiles != null else map_root.get_node_or_null("Objects")
 	if holder != null and "Night" in holder and bool(holder.Night) != night:
@@ -752,6 +756,15 @@ func _load() -> String:
 	overlay.name = "Anzeigen"
 	overlay.layer = MirrorView.OVERLAY_LAYER # über dem gespiegelten 3D-Bild, unter der Oberfläche
 	add_child(overlay)
+	lens_flare = LensFlare.new()
+	lens_flare.name = "Linsenreflex"
+	lens_flare.camera = player.camera
+	lens_flare.building_range = SIGHT[sight_level][0] + SIGHT_BLOCK
+	lens_flare.is_building = func(b): return _building_bodies().has(b)
+	LensFlare.enabled = bool(login.settings.value("sunflare"))
+	if sky != null:
+		lens_flare.setup(sky._imp)
+	overlay.add_child(lens_flare)
 	bubbles = BubbleText.new()
 	bubbles.name = "Zahlen"
 	bubbles.camera = player.camera
@@ -977,6 +990,8 @@ func apply_sight(level: int) -> void:
 		fog.fog_times = s[2]
 		fog.fog_cap = (maxf(s[0], s[1]) + SIGHT_BLOCK) if tiles != null else 0.0 # Nebelende höchstens bis zum Kachel-Radius
 		fog.apply(_environment())
+	if lens_flare != null:
+		lens_flare.building_range = s[0] + SIGHT_BLOCK # Gebäude verdecken die Sonne nur, so weit sie gezeichnet werden
 	if map_root == null:
 		return
 	if tiles != null: # Kacheln: Weiten an den Kachel-Knoten (gilt auch für nachgeladene), Kacheln bis zur größeren Weite
