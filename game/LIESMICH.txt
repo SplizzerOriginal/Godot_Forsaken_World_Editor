@@ -200,7 +200,10 @@ In der Welt
   nach seiner Länge von vorn an (das Ende von Stich der Qual wiederholte sich beim Ausblenden mehrmals). Farben der
   Effekte wie das Original: Modell-Schichten in der Zeichenreihenfolge der übrigen (RenderLayer), durchsichtige mit
   Alpha-Test und dem festen GFX-Licht des Originals, SrcBlend ONE addiert die Farbe ohne Alpha, Alpha-gemischte Schichten
-  ohne Dämpfung - der Bogen von Stich der Qual ist hell statt dunkeltürkis mit schwarzem Saum.
+  ohne Dämpfung - der Bogen von Stich der Qual ist hell statt dunkeltürkis mit schwarzem Saum. Ein Effekt (auch der
+  Teil-Effekt eines Containers) mit Alpha bis 0,05 wird wie im Original gar nicht gezeichnet, auch seine ONE-Schichten
+  nicht; das Ausblenden am Ende erreicht auch die Container. Bildfolgen zählen ab dem Start ihres Teils. Vorher stand der
+  Ring von Ermorden 1,6 s statt 0,2 s, und der Tintenbogen von Kehlenschnitt tauchte vor seinem Ende noch einmal auf.
   Chat: Enter öffnet die Eingabe (Figur bleibt stehen), Enter sendet "Sagen" an alle im Umkreis
   120 m, Esc schließt die Eingabe. Höchstens 120 Zeichen, 5 Nachrichten in 5 s; Wörter der
   Wortliste werden durch * ersetzt.
