@@ -75,7 +75,8 @@ extends SceneTree
 # Fertigkeiten (F2): Taste 2 ohne Ziel -> Meldung, Hieb auf ein Wildschwein (hinlaufen, Aktion, Zauberbalken,
 # Treffer, Mana, Abklingzeit-Uhr, gleich wieder -> "noch nicht bereit", nach 3 s bereit, der Angriff startet mit der Aktion
 # und der Treffer wird an ihn gebunden); Magier-Feuerball an einer gebauten Figur (Aktion nachgebaut, Feuer in der Hand,
-# Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr);
+# Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr); Aktions-GFX blenden am
+# Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7);
 # ohne Ausrüstung bei den Giftjagdhunden sterben (Win_Message4), "Wiederbeleben"
 # bringt die Figur zum Wiederbelebungspunkt.
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
@@ -107,6 +108,7 @@ const CustomItems = preload("../common/custom_items.gd")
 var server_dir = "" # Ordner des laufenden Test-Servers (run_all.gd --server_dir): Tageszeit von Hand
 const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
+const Gfx = preload("res://addons/PWE-Manager/GFX/gfx_data_node.gd")
 const VESTRY = 14429
 const ADAM = 14432
 const JOHNNY = 21041
@@ -1083,8 +1085,10 @@ func _combat(w) -> void:
 				var kv = Vector3(kp[0], kp[1], kp[2]) if kp.size() == 3 else Vector3.INF
 				var at = Vector2(dead_boar.global_position.x - kv.x, dead_boar.global_position.z - kv.z).length() if is_instance_valid(dead_boar) and kp.size() == 3 else INF
 				var away = Vector2(kv.x - w.player.global_position.x, kv.z - w.player.global_position.z).length() if kp.size() == 3 else 0.0
-				_check("Leiche: Rückstoß zum Ziel des Servers (%.1f m von der Figur, nach 0,6 s %.2f m davon entfernt)" % [away, at],
-					kp.size() == 3 and away > 6.0 and at < 0.3)
+				# ohne Beute (Seelen-Energie und Geld gewürfelt, combat.gd) stößt der Server nicht zurück - dann auch keine Kugeln
+				var no_loot = kp.size() != 3 and not deaths.get(bid, {}).has("soul")
+				_check("Leiche: Rückstoß zum Ziel des Servers (%.1f m von der Figur, nach 0,6 s %.2f m davon entfernt)%s" % [away, at,
+					" - keine Beute gewürfelt, kein Rückstoß" if no_loot else ""], (kp.size() == 3 and away > 6.0 and at < 0.3) or no_loot)
 				var faded = [false]
 				var fade_end = Time.get_ticks_msec() + 4000
 				while Time.get_ticks_msec() < fade_end and is_instance_valid(dead_boar):
@@ -2925,14 +2929,18 @@ func _mage_fireball(w) -> void:
 	var fms = int(ba.get_meta("fade_ms", 0)) if ba != null else 0
 	var ba_ref = weakref(ba) # ein Lambda darf das freigegebene GFX nicht festhalten
 	var gfx_ref = weakref(gfx)
+	var done = [false] # einmal abgespielt (play_once): darf mitten im Ausblenden enden wie im Original
+	if gfx != null and gfx.has_signal("gfx_finished"):
+		gfx.gfx_finished.connect(func(): done[0] = true)
 	var faded = await _until_ok(func(): return ba_ref.get_ref() != null and ba_ref.get_ref().has_meta("fading"),
 		anim.get_animation(act).length + 1.0)
 	await create_timer(fms / 2000.0).timeout
 	var mid = float(gfx_ref.get_ref().Alpha) if gfx_ref.get_ref() != null else -1.0
 	await _until(func(): return ba_ref.get_ref() == null, 2.0)
-	_check("Hand-GFX blendet nach der Aktion aus: FadeOut %d ms, Alpha %.2f -> zur Hälfte %.2f, danach weg %s" % [fms, a0, mid,
-		str(ba_ref.get_ref() == null)], faded and fms >= 500 and a0 > 0.0 and mid > a0 * 0.2 and mid < a0 * 0.8
-		and ba_ref.get_ref() == null)
+	_check("Hand-GFX blendet nach der Aktion aus: FadeOut %d ms, Alpha %.2f -> zur Hälfte %.2f (vorher fertig %s), danach weg %s" % [fms, a0,
+		mid, str(done[0]), str(ba_ref.get_ref() == null)], faded and fms >= 500 and a0 > 0.0
+		and ((mid > a0 * 0.2 and mid < a0 * 0.8) or done[0]) and ba_ref.get_ref() == null)
+	await _play_once(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -3026,6 +3034,59 @@ func _key(code: Key, pressed: bool) -> void:
 	ev.physical_keycode = code
 	ev.pressed = pressed
 	Input.parse_input_event(ev)
+
+# Aktions- und Treffer-GFX laufen einmal (gfx_data_node.gd play_once, wie A3DGFXEx im Spiel): Stich der Qual (刺客_闷棍刀光1,
+# alle Elemente RepeatCount 1) startete nach seiner Länge neu - im Ausblenden 3 - 6 Mal derselbe Bogen. Jetzt: kein Neustart
+# (GlobalLoopTime der eigenen Material-Kopien aus), nach dem spätesten Element-Ende fertig (Signal, unsichtbar); das geteilte
+# Material der Szene bleibt unverändert (Dauer-GFX wiederholen sich weiter); Ende mit RepeatCount / RepeatDelay
+func _play_once(w) -> void:
+	var path = "人物/技能/刺客/刺客_闷棍刀光1.gfx"
+	var scene: PackedScene = w.attack_fx._scene(path)
+	if scene == null:
+		_check("V7 GFX %s geladen" % path, false)
+		return
+	var shared = scene.instantiate()
+	var once = scene.instantiate()
+	once.play_once = true
+	var fin = [0]
+	once.gfx_finished.connect(func(): fin[0] += 1)
+	w.add_child(shared)
+	w.add_child(once)
+	shared.set_process(false)
+	once.set_process(false)
+	shared.tick(0.0)
+	once.tick(0.0)
+	var end = float(once.end_ms())
+	var loops = []
+	var shared_loops = []
+	for g in once.find_children("*", "GeometryInstance3D", true, false):
+		var m = (g as GeometryInstance3D).material_override
+		if m is ShaderMaterial and m.get_shader_parameter("Time_Manual") != null:
+			loops.append(float(m.get_shader_parameter("GlobalLoopTime")))
+	for g in shared.find_children("*", "GeometryInstance3D", true, false):
+		var m = (g as GeometryInstance3D).material_override
+		# Unter-GFX eines Containers laufen schon immer ohne eigenen Neustart (gfx_container_200.gd NO_LOOP_MS)
+		if m is ShaderMaterial and m.get_shader_parameter("Time_Manual") != null and not str(shared.get_path_to(g)).contains("Sub_GFX"):
+			shared_loops.append(float(m.get_shader_parameter("GlobalLoopTime")))
+	var no_loop = not loops.is_empty() and loops.all(func(x): return x >= 1.0e8)
+	var shared_ok = not shared_loops.is_empty() and shared_loops.all(func(x): return x < 1.0e8)
+	var speed = maxf(0.01, float(once.actual_speed()))
+	once.tick(end / speed * 0.5)
+	var mid_vis = once.visible and not once.finished
+	once.tick(end / speed * 0.6)
+	var gone = once.finished and not once.visible and fin[0] == 1
+	once.tick(100.0)
+	shared.tick(end / speed * 1.1) # ohne play_once läuft es weiter (Editor, Map-Effekte)
+	var ends = [Gfx.element_end_ms({"StartTime": "100", "RepeatCount": "2", "RepeatDelay": "50", "_keypoints": [{"TimeSpan": "200"}, {"TimeSpan": "100"}]}),
+		Gfx.element_end_ms({"StartTime": "0", "RepeatCount": "-1", "_keypoints": [{"TimeSpan": "200"}]}),
+		Gfx.element_end_ms({"StartTime": "0", "RepeatCount": "1", "_keypoints": [{"TimeSpan": "200"}, {"TimeSpan": "-1"}]})]
+	_check("V7 einmal abspielen: Ende %.0f ms, eigene Materialien ohne Neustart %s (%d), geteilte unverändert %s, zur Hälfte sichtbar %s, danach fertig %s (Signal %d), ohne play_once weiter %s; Element-Enden %s" % [
+		end, str(no_loop), loops.size(), str(shared_ok), str(mid_vis), str(gone), fin[0], str(not shared.finished and shared.visible), str(ends)],
+		end > 1000.0 and end < INF and no_loop and shared_ok and mid_vis and gone and fin[0] == 1 and not shared.finished and shared.visible
+		and ends[0] == 100.0 + 2 * 300.0 + 50.0 and ends[1] == INF and ends[2] == INF)
+	shared.queue_free()
+	once.queue_free()
+	await _frames(2)
 
 func _frames(n: int) -> void:
 	for i in n:
