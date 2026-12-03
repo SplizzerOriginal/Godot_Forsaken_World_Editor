@@ -69,6 +69,10 @@ an editor plugin that reads the original game data, plus a playable client/serve
   fixed effect light, "super light" layers (one/one blending) add their full colour regardless of alpha, and alpha-blended
   layers lost an old 30 % damping that the original never had. The *Stich der Qual* arc is now a bright band instead of a
   dark teal one with a black seam; *Ermorden* still looks thinner and whiter than in the original.
+- Effects end like in the original: an effect (or the sub-effect of a container) whose transparency reaches 95 % is no
+  longer drawn at all, including its "super light" layers, and fading out at the end of an action now also reaches
+  container effects. Animated texture sequences count from the start of their own part. Before, the ring of *Ermorden*
+  stayed on screen for 1.6 s instead of 0.2 s, and the ink arc of *Kehlenschnitt* flashed up again just before it ended.
 - The exported client now contains the target rings (they were missing from the export).
 - Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
 
