@@ -111,6 +111,7 @@ const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const Gfx = preload("res://addons/PWE-Manager/GFX/gfx_data_node.gd")
 const LensFlare = preload("res://game/client/lens_flare.gd")
+const SneakFade = preload("res://game/client/sneak_fade.gd")
 const VESTRY = 14429
 const ADAM = 14432
 const JOHNNY = 21041
@@ -2343,18 +2344,28 @@ func _head_info(w, mob) -> void:
 	# Mauszeiger über dem Monster: Name als Hinweis, kein Balken (Kamera hinter der Figur auf das Monster, schräg vorbei an ihr)
 	var p = w.player
 	var keep = [p.cam_yaw.rotation.y, p.cam_pitch.rotation.x, p.arm.spring_length]
-	var dd = mob.global_position - p.global_position
-	p.cam_yaw.rotation.y = atan2(dd.x, dd.z) + PI - 0.6
-	p.cam_pitch.rotation.x = -0.4
-	p.arm.spring_length = 5.0
-	await _frames(3)
-	var cam: Camera3D = w.player.camera
-	var mid_pt = mob.global_position + Vector3(0, mob.height * 0.5, 0)
-	var sp = cam.unproject_position(mid_pt)
-	w.player.hover_screen = Vector2(root.get_visible_rect().size.x - sp.x, sp.y) # gespiegeltes Bild
-	await _frames(3)
-	var hovered = w.hover_id
-	var hover_ok = hovered == mob.id and mob.label.visible and w.bubbles.bar.is_empty()
+	var hovered = 0
+	var hover_ok = false
+	var hover_info = ""
+	# schräg vorbei an der Figur; steht ein anderes Monster davor (sie laufen umher), aus einem anderen Winkel
+	for off in [-0.6, 0.6, -1.0]:
+		var dd = mob.global_position - p.global_position
+		p.cam_yaw.rotation.y = atan2(dd.x, dd.z) + PI + off
+		p.cam_pitch.rotation.x = -0.4
+		p.arm.spring_length = 5.0
+		await _frames(3)
+		var cam: Camera3D = w.player.camera
+		var mid_pt = mob.global_position + Vector3(0, mob.height * 0.5, 0)
+		var sp = cam.unproject_position(mid_pt)
+		w.player.hover_screen = Vector2(root.get_visible_rect().size.x - sp.x, sp.y) # gespiegeltes Bild
+		await _frames(3)
+		hovered = w.hover_id
+		hover_ok = hovered == mob.id and mob.label.visible and w.bubbles.bar.is_empty()
+		hover_info = "Monster %d, getroffen %d, Name %s, Balken %s" % [mob.id, hovered, str(mob.label.visible), str(not w.bubbles.bar.is_empty())]
+		if hovered == mob.id:
+			break
+		w.player.hover_screen = Vector2(-1, -1)
+		await _frames(2)
 	w.player.hover_screen = Vector2(-1, -1)
 	await _frames(2)
 	var hover_gone = not mob.label.visible
@@ -2370,8 +2381,8 @@ func _head_info(w, mob) -> void:
 		and float(bar["frac"]) > 0.0 and float(bar["frac"]) <= 1.0
 	w.select_target(0)
 	await _frames(3)
-	_check("V6 Monster-Name: ohne Auswahl verborgen %s, unter dem Mauszeiger %s (Ziel %d), danach weg %s, ausgewählt %s mit Balken %s (%s), abgewählt verborgen %s" % [
-		str(hidden), str(hover_ok), hovered, str(hover_gone), str(shown), str(bar_ok), str(bar.get("frac", "-")),
+	_check("V6 Monster-Name: ohne Auswahl verborgen %s, unter dem Mauszeiger %s (%s), danach weg %s, ausgewählt %s mit Balken %s (%s), abgewählt verborgen %s" % [
+		str(hidden), str(hover_ok), hover_info, str(hover_gone), str(shown), str(bar_ok), str(bar.get("frac", "-")),
 		str(not mob.label.visible)], hidden and hover_ok and hover_gone and shown and bar_ok and not mob.label.visible
 		and w.bubbles.bar.is_empty())
 
@@ -2504,6 +2515,58 @@ func _passive_switch(w) -> void:
 		r["code"] == Proto.Code.OK and framed and buffs_on.has(88) and not h.switched.has(2093) and cool != null and not cool._on)
 	h.shortcut_requested.emit(0, 9, 0)
 	await _shot("23_switch")
+	await _sneak(w)
+	await _shape(w)
+
+# Verwandlung (Video-Fahrplan V9): Werwolf-Verwandlung (4215, Effekt 2881 changeShape 44132) -> look shape; die Figur bekommt
+# das Modell der Gestalt (CHANGE_SHAPE_ESSENCE: 狼人男变身.ecm) mit ihren kombinierten Aktionen (add_actions) und spielt sie,
+# die eigene Gestalt bleibt versteckt; nach 15 s wieder die eigene mit demselben Modell
+func _shape(w) -> void:
+	var r = await w.session.debug_skill(4215, 1)
+	await _until(func(): return w.skill_info.has("4215"), 3.0)
+	_seen(w.hud, [4215])
+	await _until(func(): return w.casting.is_empty(), 5.0)
+	var human = w.player.model
+	w.use_skill(4215)
+	await _until(func(): return int(w.player.shape_id) != 0, 8.0)
+	await create_timer(2.5).timeout # länger als ein Durchlauf: die Bewegungen der Gestalt wiederholen sich
+	var shape = int(w.player.shape_id)
+	var wolf = w.player.model
+	var ecm = str(wolf.get_meta("ecm_path", "")) if wolf != null else ""
+	var act = str(w.player.anim.current_animation) if w.player.anim != null else ""
+	var hidden = is_instance_valid(human) and not human.visible
+	await _until(func(): return int(w.player.shape_id) == 0, 20.0)
+	await _frames(3)
+	var back = w.player.model == human and human.visible and not is_instance_valid(wolf)
+	_check("V9 Werwolf-Verwandlung (4215): Gestalt %d, Modell %s, Aktion %s, eigene versteckt %s; nach 15 s zurück mit demselben Modell %s" % [
+		shape, ecm.get_file(), act, str(hidden), str(back)],
+		r["code"] == Proto.Code.OK and shape == 44132 and ecm.ends_with("狼人男变身.ecm") and act != "" and hidden and back)
+
+# Tarnung (Video-Fahrplan V9): Pirschender Schatten (182) setzt look sneak; die eigene Figur blendet in 2 s auf halb
+# durchsichtig (Tarn-Varianten der Figur-Shader, sneak_alpha 0,5 - auch unter GL), erneut eingesetzt wieder deckend
+# mit den alten Materialien
+func _sneak(w) -> void:
+	var r = await w.session.debug_skill(182, 1)
+	await _until(func(): return w.skill_info.has("182"), 3.0)
+	_seen(w.hud, [182]) # nicht unter "Neue Fertigkeiten" (Prüfung nach dem Wiedereintritt)
+	await _until(func(): return not w.player.fighting and w.casting.is_empty(), 10.0)
+	w.use_skill(182)
+	await _until(func(): return w.player.sneak.on, 6.0)
+	await create_timer(2.4).timeout
+	var model = w.player.model
+	var mats: Array = model.get_meta(SneakFade.META, []) if model != null else []
+	var alphas = {}
+	for e in mats:
+		alphas[snappedf(float((e[3] as ShaderMaterial).get_shader_parameter("sneak_alpha")), 0.01)] = true
+	var cur = w.player.sneak.cur
+	await _until(func(): return w.casting.is_empty(), 3.0)
+	w.use_skill(182) # Schalter aus
+	await _until(func(): return not w.player.sneak.on, 6.0)
+	await create_timer(2.4).timeout
+	var back = model != null and not model.has_meta(SneakFade.META) and w.player.sneak.cur == 0.0
+	_check("V9 Tarnung (182): an %s, Durchsichtigkeit %.2f, %d Figur-Materialien getauscht (sneak_alpha %s); aus: deckend mit alten Materialien %s (an %s, Rest %s)" % [
+		str(r["code"] == Proto.Code.OK), cur, mats.size(), str(alphas.keys()), str(back), str(w.player.sneak.on), str(w.player.sneak.cur)],
+		r["code"] == Proto.Code.OK and absf(cur - 0.5) < 0.01 and mats.size() >= 3 and alphas.keys() == [0.5] and back)
 
 # Gebet (Z2) im Laufen: kein Zauberbalken, keine Aktion, die Figur läuft weiter; Mana +25 %, Effekt 1113 mit dem GFX
 # light 16 (免疫控制技.gfx: der blaue Kreis an den Füßen)

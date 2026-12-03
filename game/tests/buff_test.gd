@@ -97,7 +97,36 @@ func _initialize() -> void:
 	_race_skills()
 	_base_values()
 	_shields(mage)
+	_look()
 	_end()
+
+# Video-Fahrplan V9: Tarnung (74 Pirschender Schatten: invisible) und Verwandlung (2881 Werwolf: changeShape 44132,
+# Zauberzeit 15 % kürzer) -> look_of, Meldung buffs mit look; ein Angriff / eine Fertigkeit beendet die Tarnung
+func _look() -> void:
+	var p = {"id": 43, "name": "Schatten", "map": "s9", "pos": Vector3.ZERO, "hp": 1000, "max_hp": 1000, "mp": 100, "max_mp": 100,
+		"level": 30, "class": 3, "race": 6}
+	world.players[43] = p
+	var from = net.pushed.size()
+	var ok = buffs.apply(p, "s9", 74, [60000.0, 0.0, 1.0, 0.0, 30.0], 30000, 100, p)
+	_advance(100)
+	var sneak = Buffs.look_of(p)
+	var msgs = _pushes("buffs", from).filter(func(m): return int(m["id"]) == 43)
+	var msg_look = msgs[-1].get("look", {}) if not msgs.is_empty() else {}
+	var broke = buffs.break_sneak(p)
+	var after = Buffs.look_of(p)
+	var msgs2 = _pushes("buffs", from).filter(func(m): return int(m["id"]) == 43)
+	var ok2 = buffs.apply(p, "s9", 2881, [0.15, 44132.0], 15000, 100, p)
+	_advance(100)
+	var shape = Buffs.look_of(p)
+	var f = Buffs.skill_time_factor(p)
+	_advance(15000)
+	var gone = Buffs.look_of(p)
+	_check("V9 Tarnung (74): angelegt %s, look %s, Meldung buffs mit look %s; Angriff beendet sie %s -> %s, letzte Meldung %s" % [
+		str(ok), str(sneak), str(msg_look), str(broke), str(after), str(msgs2[-1].get("look", {}) if not msgs2.is_empty() else {})],
+		ok and sneak["sneak"] and msg_look.get("sneak", false) and broke and not after["sneak"] and not msgs2.is_empty()
+		and not bool(msgs2[-1].get("look", {}).get("sneak", true)))
+	_check("V9 Werwolf-Verwandlung (2881): angelegt %s, look %s, Zauberzeit-Faktor %.2f; nach 15 s %s" % [str(ok2), str(shape), f, str(gone)],
+		ok2 and int(shape["shape"]) == 44132 and absf(f - 0.85) < 0.001 and int(gone["shape"]) == 0)
 
 # B24: Schilde fangen Schaden auf - Finsterer Schutz (109, magicShield 50 %, Vorrat 20 % des max. Manas laut Client-Text),
 # Seelenschild (1303, hpShield 75 %); leer -> Effekt weg; Schaden über Zeit (Brennen) wird ebenso kleiner (hit absorb)
