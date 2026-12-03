@@ -61,6 +61,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
   files) now lie flat; they used to stand upright with their lower half sunk into the ground.
 - Skill effects fade out at the end of their action like in the original (usually over one second) instead of
   disappearing at once, e.g. the arc of *Stich der Qual*.
+- Skill and hit effects play only once like in the original: each part runs as often as its effect file says, then the
+  effect is gone. Before, an effect that lived longer than its own length started over, so the end of *Stich der Qual*
+  repeated several times while fading out; now the arc dissolves into its misty trail like in the original videos.
 - The exported client now contains the target rings (they were missing from the export).
 - Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
 
