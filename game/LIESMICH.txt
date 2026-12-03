@@ -197,7 +197,10 @@ In der Welt
   "EXP" türkis über dem Kopf; Treffer zwischen anderen zeigen keine Zahl. Aktions-Effekte blenden am Ende ihrer Aktion über
   FadeOut (meist 1 s) aus, statt schlagartig zu verschwinden. Aktions- und Treffer-Effekte laufen wie im Original nur
   einmal: jedes Teil so oft, wie die Effekt-Datei sagt (RepeatCount), danach ist der Effekt weg - vorher fing ein Effekt
-  nach seiner Länge von vorn an (das Ende von Stich der Qual wiederholte sich beim Ausblenden mehrmals).
+  nach seiner Länge von vorn an (das Ende von Stich der Qual wiederholte sich beim Ausblenden mehrmals). Farben der
+  Effekte wie das Original: Modell-Schichten in der Zeichenreihenfolge der übrigen (RenderLayer), durchsichtige mit
+  Alpha-Test und dem festen GFX-Licht des Originals, SrcBlend ONE addiert die Farbe ohne Alpha, Alpha-gemischte Schichten
+  ohne Dämpfung - der Bogen von Stich der Qual ist hell statt dunkeltürkis mit schwarzem Saum.
   Chat: Enter öffnet die Eingabe (Figur bleibt stehen), Enter sendet "Sagen" an alle im Umkreis
   120 m, Esc schließt die Eingabe. Höchstens 120 Zeichen, 5 Nachrichten in 5 s; Wörter der
   Wortliste werden durch * ersetzt.
