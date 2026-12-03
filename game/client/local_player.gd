@@ -36,6 +36,7 @@ extends CharacterBody3D
 
 const Proto = preload("../common/protocol.gd")
 const MirrorView = preload("mirror_view.gd")
+const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9): halb durchsichtig, Assassinen schleichen
 const PICK_LAYER = 4 # Ebene 3: Auswahl-Kapseln (world_npc.gd, remote_player.gd)
 const GRAVITY = 20.0
 const JUMP_SPEED = 7.0
@@ -67,6 +68,10 @@ signal route_stuck
 signal manual_move
 
 var model: Node3D # Figur aus angelica_player.gd
+var sneak = SneakFade.new() # getarnt (Meldung look des Servers, world_screen.gd)
+var shape_id = 0 # Verwandlung: Vorlage CHANGE_SHAPE_ESSENCE, 0 = eigene Gestalt
+var _human: Node3D = null # eigene Gestalt während einer Verwandlung (versteckt)
+var thief = false # Assassine: schleicht getarnt
 var anim: AnimationPlayer
 var camera: Camera3D
 var cam_yaw: Node3D
@@ -239,8 +244,15 @@ func face(p: Vector3) -> void:
 	if model != null and Vector2(d.x, d.z).length() > 0.05:
 		model.rotation.y = atan2(d.x, d.z)
 
-# Neues Modell (andere Ausrüstung): Richtung und laufende Animation bleiben
+# Neues Modell (andere Ausrüstung): Richtung und laufende Animation bleiben; verwandelt nur die versteckte eigene Gestalt
 func replace_model(p_model: Node3D) -> void:
+	if _human != null:
+		_human.queue_free()
+		_human = p_model
+		add_child(_human)
+		_human.visible = false
+		load(PLAYER_MODEL).place_weapons(_human, fighting)
+		return
 	var dir = direction()
 	var act = anim.current_animation if anim != null else ""
 	if model != null:
@@ -250,8 +262,48 @@ func replace_model(p_model: Node3D) -> void:
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
 	load(PLAYER_MODEL).place_weapons(model, fighting)
+	if sneak.cur > 0.0:
+		SneakFade.apply(model, sneak.cur)
 	if anim != null and act != "" and anim.has_animation(act):
 		anim.play(act)
+
+# Verwandlung (look shape, Video-Fahrplan V9; CECPlayer::TransformShape / SetChangedModelLoadResult): das Modell der Gestalt
+# (CHANGE_SHAPE_ESSENCE file_model, z.B. der Werwolf) ersetzt die eigene, die versteckt bleibt; model / anim zeigen solange
+# auf die Gestalt (Fertigkeiten, Effekt-Haken und Ereignisse kommen aus ihrer .ecm - Werwolf: spielerartige Aktionen mit
+# Waffen-Endung, "_通用" fällt auf "_<Waffenart>" / "_空手" zurück). scene null = zurück zur eigenen Gestalt.
+func set_shape(id: int, scene: PackedScene, prepare: Callable = Callable()) -> void:
+	shape_id = id if scene != null else 0
+	var dir = direction()
+	if scene == null:
+		if _human == null:
+			return
+		if model != null:
+			model.queue_free()
+		model = _human
+		_human = null
+		model.visible = true
+	else:
+		if _human == null:
+			_human = model
+			_human.visible = false
+		elif model != null:
+			model.queue_free()
+		model = scene.instantiate() as Node3D
+		add_child(model)
+		if prepare.is_valid():
+			prepare.call(model) # Aktionen der Gestalt bauen (world_screen.gd)
+	model.rotation.y = dir
+	anim = model.get_node_or_null("AnimationPlayer")
+	load(PLAYER_MODEL).place_weapons(model, fighting)
+	SneakFade.apply(model, sneak.cur)
+	_once = ""
+	if not dead:
+		_animate()
+
+# Tarnung an / aus (Meldung look): in 2 s halb durchsichtig; Assassinen schleichen
+func set_sneak(on: bool) -> void:
+	if sneak.set_sneak(on, SneakFade.OWN) and not dead and _once == "":
+		_animate()
 
 # Weg der Wegfindung ablaufen (stop_dist m vor dem Ende anhalten)
 func follow_path(points: PackedVector3Array, stop_dist: float = 0.0) -> void:
@@ -333,6 +385,8 @@ func dash(to: Vector3, secs: float) -> void:
 		model.rotation.y = atan2(d.x, d.z)
 
 func _physics_process(delta: float) -> void:
+	if sneak.step(delta):
+		SneakFade.apply(model, sneak.cur)
 	if not _dash.is_empty():
 		_dash["t"] = float(_dash["t"]) + delta
 		var f = clampf(float(_dash["t"]) / float(_dash["time"]), 0.0, 1.0)
@@ -460,9 +514,23 @@ func _play(key: String) -> void:
 
 # Aktion zu einem Zustand, im Kampf die der Waffenart (falls die Figur sie hat)
 func _anim_name(key: String) -> String:
+	if sneak.on and thief:
+		var s = SneakFade.sneak_anim(anim, key, suffix)
+		if s != "":
+			return s
 	if fighting and FIGHT_ANIM.has(key) and anim != null and anim.has_animation(FIGHT_ANIM[key] % suffix):
 		return FIGHT_ANIM[key] % suffix
-	return ANIM[key]
+	return with_suffix(anim, ANIM[key], suffix)
+
+# "<Aktion>_通用" fehlt (Verwandlung, z.B. der Werwolf hat 站立_空手 / 站立_匕首): die der Waffenart, sonst ohne Waffe
+static func with_suffix(ap: AnimationPlayer, a: String, sfx: String) -> String:
+	if ap == null or ap.has_animation(a) or not a.ends_with("_通用"):
+		return a
+	var base = a.trim_suffix("_通用")
+	for v in [base + "_" + sfx, base + "_空手"]:
+		if ap.has_animation(v):
+			return v
+	return a
 
 func _axis(a: Key, b: Key) -> float:
 	return 1.0 if Input.is_physical_key_pressed(a) or Input.is_physical_key_pressed(b) else 0.0

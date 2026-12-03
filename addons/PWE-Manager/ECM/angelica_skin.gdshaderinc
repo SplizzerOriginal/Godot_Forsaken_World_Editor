@@ -22,7 +22,19 @@ void fragment() {
 	v_ff_diffuse = albedo.rgb;
 	v_ff_base = ff_base(albedo.rgb, emission);
 	EMISSION = ff_emission(ts, v_ff_base);
+#if defined(SNEAK_ALPHA)
+	// getarnt (game/client/sneak_fade.gd): durchsichtig mit Tiefen-Vorpass; die Schere wird zum discard
 #if defined(SKIN_SCISSOR)
+	if (t.a < alpha_ref) {
+		discard;
+	}
+	ALPHA = sneak_alpha;
+#elif defined(SKIN_ALPHA)
+	ALPHA = albedo.a * t.a * sneak_alpha;
+#else
+	ALPHA = sneak_alpha;
+#endif
+#elif defined(SKIN_SCISSOR)
 	ALPHA = t.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_ref;
 #elif defined(SKIN_ALPHA)

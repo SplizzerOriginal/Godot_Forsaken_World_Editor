@@ -27,4 +27,7 @@ void fragment() {
 	v_ff_diffuse = albedo.rgb;
 	v_ff_base = ff_base(albedo.rgb, emission);
 	EMISSION = ff_emission(ts, v_ff_base);
+#if defined(SNEAK_ALPHA)
+	ALPHA = sneak_alpha; // getarnt (game/client/sneak_fade.gd)
+#endif
 }

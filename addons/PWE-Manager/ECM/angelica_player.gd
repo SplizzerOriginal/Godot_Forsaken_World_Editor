@@ -251,6 +251,19 @@ func add_actions(figure: Node3D, actions: Array) -> int:
 	_merge_action_meta(figure, ecm, missing)
 	return n
 
+# Fremdes Modell (z.B. die Gestalt einer Verwandlung, zur Laufzeit aus ihrer .ecm gebaut: nur Grund-Spuren) für add_actions
+# vorbereiten - Metadaten ecm_path / smd_path wie eine gebaute Figur; false ohne Modell
+func adopt(figure: Node3D, ecm_path: String) -> bool:
+	var ecm = _ecm_of(ecm_path)
+	if ecm.has("error") or figure == null:
+		return false
+	var smd_path = importer._find_model(ecm["skin_model"], ecm_path, importer._model_roots(ecm_path))
+	if smd_path == "":
+		return false
+	figure.set_meta("ecm_path", ecm_path)
+	figure.set_meta("smd_path", smd_path)
+	return true
+
 # attack_points / action_events der neuen Aktionen an die Figur
 func _merge_action_meta(figure: Node3D, ecm: Dictionary, missing: Array) -> void:
 	var points: Dictionary = figure.get_meta("attack_points", {})

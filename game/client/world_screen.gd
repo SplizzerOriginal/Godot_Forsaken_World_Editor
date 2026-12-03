@@ -108,6 +108,7 @@ const Fog = preload("fog.gd")
 const DayNight = preload("day_night.gd")
 const SkyScript = preload("sky.gd")
 const LensFlare = preload("lens_flare.gd") # Linsenreflex der Sonne (Video-Fahrplan V8)
+const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9)
 const MirrorView = preload("mirror_view.gd")
 const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
@@ -177,6 +178,9 @@ const DICE_HINT_TIME = 10.0
 # (Play2DAutoSound RES_SFX_LEVELUP); Quest-Sammelpunkte glitzern wie CECMatter::TickInView (RES_GFX_TASK_MINE), solange die
 # Quest ihres task_in läuft und noch nicht abschließbar ist
 const LEVELUP_GFX = "程序联入/角色升级.gfx"
+const SHAPE_GFX = "程序联入/通用变身特效.gfx" # Verwandlung (RES_GFX_SHAPE_TRANSFORM) am Rücken, beim Verwandeln und zurück
+const SHAPE_HOOK = "HH_Spine"
+const SHAPE_GFX_MAX = 3.0 # s höchstens
 const LEVELUP_SFX = "程序联入/升级音效.wav"
 const LEVELUP_MAX = 8.0 # s, höchstens so lange (das GFX wiederholt sich sonst)
 const TASK_MINE_GFX = "程序联入/任务矿光效.gfx"
@@ -378,7 +382,7 @@ func start(p_login, p_info: Dictionary) -> void:
 		return
 	my_id = int(r["data"].get("id", 0))
 	_set_clock(r["data"])
-	_set_buffs(my_id, r["data"].get("buffs", []))
+	_set_buffs(my_id, r["data"].get("buffs", []), r["data"].get("look", {}))
 	if hud != null:
 		hud.set_inventory(r["data"].get("inventory", {}))
 		if r["data"].has("stats"):
@@ -743,6 +747,7 @@ func _load() -> String:
 	add_child(player)
 	player.setup(factory.detach(), height)
 	player.suffix = _suffix(own_equip)
+	player.thief = int(c["class"]) == SneakFade.THIEF_CLASS
 	apply_sight(int(login.settings.value("sight")))
 	apply_shadow(int(login.settings.value("shadow")))
 	attack_fx = AttackFx.new()
@@ -1275,7 +1280,7 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 		"heal":
 			_on_heal(data)
 		"buffs":
-			_set_buffs(int(data.get("id", 0)), data.get("list", []))
+			_set_buffs(int(data.get("id", 0)), data.get("list", []), data.get("look", {}))
 		"kill":
 			if hud != null and int(data.get("exp", 0)) > 0:
 				hud.add_info(hud.texts()["gain_exp"] % int(data["exp"]))
@@ -3354,7 +3359,9 @@ func _on_heal(d: Dictionary) -> void:
 		_update_target_life(d)
 
 # Statuseffekte einer Figur / eines Monsters (Meldung buffs, Ziel-Info): Restzeit -> Ende auf der eigenen Uhr
-func _set_buffs(id: int, list: Array) -> void:
+func _set_buffs(id: int, list: Array, look: Dictionary = {}) -> void:
+	if not look.is_empty():
+		_apply_look(id, look)
 	var now = Time.get_ticks_msec()
 	var out = []
 	for e in list:
@@ -3373,6 +3380,87 @@ func _set_buffs(id: int, list: Array) -> void:
 		if id == target_id and hud.target_id == id:
 			hud.set_target_buffs(out)
 	_update_buff_gfx(id)
+
+# Aussehen einer Figur (Video-Fahrplan V9, Meldung look des Servers): Tarnung (sneak) und Verwandlung (shape)
+func _apply_look(id: int, look: Dictionary) -> void:
+	var node = _node_of(id)
+	var shape = int(look.get("shape", 0))
+	if node != null and node.has_method("set_shape") and shape != int(node.get("shape_id")):
+		var scene = _shape_scene(shape) if shape != 0 else null
+		if shape == 0 or scene != null:
+			var sfx = str(node.get("suffix"))
+			node.set_shape(shape, scene, func(m): _shape_actions(m, shape, sfx))
+			_shape_fx(node)
+	if node != null and node.has_method("set_sneak"):
+		var on = bool(look.get("sneak", false))
+		var thief = node.thief if node == player else int(node.get("cls")) == SneakFade.THIEF_CLASS
+		if on and thief and factory != null and node.get("model") != null:
+			var sfx = str(node.get("suffix"))
+			factory.add_actions(node.model, ["潜行_" + sfx, "潜行_空手", "战斗站立_" + sfx]) # Schleichen: nur die fehlenden
+			_loop_moves(node.model)
+		node.set_sneak(on)
+
+# Modell einer Gestalt (CHANGE_SHAPE_ESSENCE file_model, z.B. models\npcs\变身\狼人男变身\狼人男变身.ecm), gebaut wie die
+# NPC-Modelle und gemerkt; null ohne Modell
+func _shape_scene(shape: int) -> PackedScene:
+	var key = "shape:%d" % shape
+	if _built.has(key):
+		return _built[key]
+	var scene: PackedScene = null
+	var el = npc_data.elements if npc_data != null else null
+	var r: Dictionary = el.get_record(shape) if el != null else {}
+	if str(r.get("_type", "")) == "CHANGE_SHAPE_ESSENCE":
+		var ecm = npc_data.importer().find_game_file(el.path_of(int(r.get("file_model", 0))))
+		if ecm != "":
+			scene = _build_model(ecm)
+	if scene == null:
+		warnings.append("Verwandlung %d: kein Modell" % shape)
+	_built[key] = scene
+	return scene
+
+# Die gebaute Gestalt hat nur die Grund-Spuren ihrer .stck: ihre kombinierten Aktionen (spielerartig, z.B. 站立_匕首) baut
+# angelica_player.gd add_actions wie bei den Figuren - Stehen, Laufen, Springen, Kampf, Schleichen; die der Fertigkeiten
+# kommen beim Einsetzen dazu (_add_skill_actions / skill_start)
+const SHAPE_ACTIONS = ["站立", "行走", "奔跑", "跳跃起", "跳跃循环", "跳跃落地", "战斗站立", "战斗奔跑", "普通攻击1", "普通攻击2",
+	"普通攻击3", "潜行", "受伤"]
+func _shape_actions(m: Node3D, shape: int, sfx: String) -> void:
+	var ecm = ""
+	var el = npc_data.elements if npc_data != null else null
+	var r: Dictionary = el.get_record(shape) if el != null else {}
+	if not r.is_empty():
+		ecm = npc_data.importer().find_game_file(el.path_of(int(r.get("file_model", 0))))
+	if factory == null or ecm == "" or not factory.adopt(m, ecm):
+		return
+	var want = []
+	for base in SHAPE_ACTIONS:
+		for s in [sfx, "空手"]:
+			if not (base + "_" + s) in want:
+				want.append(base + "_" + s)
+	factory.add_actions(m, want)
+	_loop_moves(m)
+
+# Nachgeladene Aktionen (add_actions) laufen einmal (für Fertigkeiten gedacht); Bewegungen der Gestalt und das Schleichen
+# wiederholen sich wie die der Figur
+const LOOP_MOVES = ["站立", "行走", "奔跑", "战斗站立", "战斗奔跑", "潜行", "跳跃循环", "战斗跳跃循环", "游泳站立", "游泳前进"]
+static func _loop_moves(m: Node) -> void:
+	var ap = m.get_node_or_null("AnimationPlayer") as AnimationPlayer if m != null else null
+	if ap == null:
+		return
+	for a in ap.get_animation_list():
+		if str(a).get_slice("_", 0) in LOOP_MOVES:
+			ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+
+# Verwandlungs-Effekt am Rücken der (neuen) Gestalt, einmal abgespielt
+func _shape_fx(node: Node3D) -> void:
+	if attack_fx == null or attack_fx.importer == null or node.get("model") == null:
+		return
+	var n = attack_fx.attach(node, node.model, SHAPE_GFX, SHAPE_HOOK)
+	if n != null:
+		var g = n if n.has_method("player_length_ms") else n.find_child("*", false, false)
+		var life = SHAPE_GFX_MAX
+		if g != null and g.has_method("player_length_ms"):
+			life = clampf(g.player_length_ms() / 1000.0, 0.5, SHAPE_GFX_MAX)
+		get_tree().create_timer(life).timeout.connect(func(): if is_instance_valid(n): n.queue_free()) # Modell evtl. schon frei
 
 # Figur / Monster aus der Sicht (oder tot): Effekte und ihre GFX weg
 func _forget_buffs(id: int) -> void:

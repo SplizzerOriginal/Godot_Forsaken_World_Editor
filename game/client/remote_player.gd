@@ -12,6 +12,8 @@ extends Node3D
 const Proto = preload("../common/protocol.gd")
 const WorldNpc = preload("world_npc.gd")
 const MirrorView = preload("mirror_view.gd")
+const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9): unsichtbar für andere
+const LocalPlayer = preload("local_player.gd") # with_suffix (Aktionen der Verwandlung)
 const FOLLOW = 12.0 # je größer, desto schneller holt die Figur die gemeldete Position ein
 const SNAP = 15.0 # weiter weg: springen statt gleiten
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl
@@ -42,12 +44,19 @@ var height = 1.8
 var fighting = false
 var _fight_until = 0 # ms
 var _once = ""
+var sneak = SneakFade.new()
+var shape_id = 0 # Verwandlung (wie local_player.gd set_shape)
+var _human: Node3D = null
+var _born = 0 # ms: in Sicht gekommen (Tarnung dann ohne Übergang)
+const LOOK_NEW_MS = 1500 # so kurz nach dem Erscheinen gilt eine Tarnung sofort
+var _pick: Area3D
 
 
 func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vector3, dir: float) -> void:
 	id = p_id
 	char_name = p_name
 	height = p_height
+	_born = Time.get_ticks_msec()
 	name = "Spieler_%d" % id
 	if p_model != null:
 		model = p_model
@@ -82,6 +91,7 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 	cs.position.y = shape.height / 2.0
 	pick.add_child(cs)
 	add_child(pick)
+	_pick = pick
 	position = pos
 	target_pos = pos
 	set_dir(dir)
@@ -89,6 +99,14 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 	_animate()
 
 func replace_model(p_model: Node3D) -> void:
+	if _human != null: # verwandelt: nur die versteckte eigene Gestalt tauschen
+		_human.queue_free()
+		_human = p_model
+		if _human != null:
+			add_child(_human)
+			_human.visible = false
+			load(PLAYER_MODEL).place_weapons(_human, fighting)
+		return
 	var dir = model.rotation.y if model != null else target_dir
 	if model != null:
 		model.queue_free()
@@ -104,7 +122,58 @@ func replace_model(p_model: Node3D) -> void:
 		if "free_run" in h:
 			h.free_run = true
 	load(PLAYER_MODEL).place_weapons(model, fighting)
+	if sneak.cur > 0.0:
+		SneakFade.apply(model, sneak.cur)
 	_animate()
+
+# Verwandlung einer anderen Figur (look shape, Video-Fahrplan V9; CECPlayer::TransformShape / SetChangedModelLoadResult): das Modell der Gestalt
+# (CHANGE_SHAPE_ESSENCE file_model, z.B. der Werwolf) ersetzt die eigene, die versteckt bleibt; model / anim zeigen solange
+# auf die Gestalt (Fertigkeiten, Effekt-Haken und Ereignisse kommen aus ihrer .ecm - Werwolf: spielerartige Aktionen mit
+# Waffen-Endung, "_通用" fällt auf "_<Waffenart>" / "_空手" zurück). scene null = zurück zur eigenen Gestalt.
+func set_shape(id: int, scene: PackedScene, prepare: Callable = Callable()) -> void:
+	shape_id = id if scene != null else 0
+	var dir = model.rotation.y if model != null else target_dir
+	if scene == null:
+		if _human == null:
+			return
+		if model != null:
+			model.queue_free()
+		model = _human
+		_human = null
+		model.visible = true
+	else:
+		if _human == null:
+			_human = model
+			if _human != null:
+				_human.visible = false
+		elif model != null:
+			model.queue_free()
+		model = scene.instantiate() as Node3D
+		add_child(model)
+		if prepare.is_valid():
+			prepare.call(model) # Aktionen der Gestalt bauen (world_screen.gd)
+	model.rotation.y = dir
+	anim = model.get_node_or_null("AnimationPlayer")
+	load(PLAYER_MODEL).place_weapons(model, fighting)
+	if sneak.cur > 0.0:
+		_show_sneak()
+	_once = ""
+	_animate()
+
+# Tarnung an / aus (Meldung look): für andere in 2 s unsichtbar, ohne Namen und nicht wählbar; beim Erscheinen in Sicht sofort
+func set_sneak(on: bool) -> void:
+	var ms = SneakFade.FADE_MS if Time.get_ticks_msec() - _born > LOOK_NEW_MS else 0.0
+	if sneak.set_sneak(on, SneakFade.OTHER, ms):
+		if ms <= 0.0:
+			_show_sneak()
+		_animate()
+
+func _show_sneak() -> void:
+	SneakFade.apply(model, sneak.cur)
+	if label != null:
+		label.visible = not sneak.hidden()
+	if _pick != null:
+		_pick.collision_layer = 0 if sneak.hidden() else PICK_LAYER
 
 # Angriff / Treffer: FIGHT_TIME s im Kampf
 func mark_fight() -> void:
@@ -182,6 +251,8 @@ func update_state(pos: Vector3, dir: float, p_state: int) -> void:
 		_animate()
 
 func _process(delta: float) -> void:
+	if sneak.step(delta):
+		_show_sneak()
 	if fighting and Time.get_ticks_msec() > _fight_until and not dead:
 		set_fighting(false)
 	if _once != "" and anim != null and not anim.is_playing():
@@ -200,7 +271,11 @@ func _animate() -> void:
 		return
 	_once = ""
 	var a = ANIM.get(state, ANIM[Proto.MOVE_STAND])
-	if fighting and FIGHT_ANIM.has(state) and anim != null and anim.has_animation(FIGHT_ANIM[state] % suffix):
+	var sa = SneakFade.sneak_anim(anim, {Proto.MOVE_STAND: "stand", Proto.MOVE_RUN: "run"}.get(state, ""), suffix) if sneak.on and cls == SneakFade.THIEF_CLASS else ""
+	if sa != "":
+		a = sa
+	elif fighting and FIGHT_ANIM.has(state) and anim != null and anim.has_animation(FIGHT_ANIM[state] % suffix):
 		a = FIGHT_ANIM[state] % suffix
+	a = LocalPlayer.with_suffix(anim, a, suffix)
 	if anim != null and anim.has_animation(a) and anim.current_animation != a:
 		anim.play(a, 0.15)
