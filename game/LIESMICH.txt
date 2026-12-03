@@ -509,6 +509,10 @@ In der Welt
   festlegen ("Mond: manuell", Server-Einstellung mondphase = Tag des Zyklus 0 - 29). Der Halbmond ist eine runde
   Sichel, der dunkle Teil schimmert im Erdlicht vor dem Himmel durch. Der Schlafende Dschungel
   hat einen eigenen Sumpf-Himmel mit passendem Dunst.
+  Linsenreflex (Video-Fahrplan V8): wer in die Sonne blickt, sieht wie im Original Ringe und Kreise über dem Bild
+  (flares.bmp, 15 Flecken auf der Linie Sonne - Bildmitte), nachts einen Schein um den Mond. Gelände und gezeichnete
+  Gebäude verdecken ihn, er blendet dabei in 0,2 s weich aus und ein. Kästchen Chk_Sunflare im Einstellungsfenster
+  (Einstellung sunflare), wie im Original Standard an.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
