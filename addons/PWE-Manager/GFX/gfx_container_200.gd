@@ -11,7 +11,8 @@ extends Node3D
 #             mal PlaySpeed des Containers * PlaySpeed der Unter-GFX (m_fActualSpeed);
 #             LoopFlag startet sie bei jeder Wiederholung neu, ein neuer GFX-Durchlauf immer.
 #             Die Unter-GFX läuft einmal durch (ihr GlobalLoopTime wird abgeschaltet).
-#   - Alpha = kp-Alpha (Uniform GFX_Alpha der Element-Shader, auf eigenen Material-Kopien)
+#   - Alpha = kp-Alpha * Alpha der GFX darüber (Uniform GFX_Alpha der Element-Shader, auf eigenen Material-Kopien);
+#             bei <= 0,05 zeichnet die Unter-GFX nichts (A3DGFXEx::Render, gfx_parser.gd HIDE_ALPHA)
 # Dummy-Container (IsDummy) zeigt Angelica nur an den Partikeln eines anderen Elements
 # (DummyEle): er selbst bleibt unsichtbar, Kopien seiner Unter-GFX führt gfx_dummy_particles.gd.
 # ====================================================
@@ -63,7 +64,8 @@ var Time_Rate = 1.0 # Tempo der eigenen Uhr ohne Time_Manual (Freilauf des Kopfs
 var _materials: Array = [] # ShaderMaterials der Unter-GFX
 var _drivers: Array = [] # Treiber-Nodes der Unter-GFX (Time_Manual / Time_Ms)
 var _geometries: Array = []
-var _last_alpha = -1.0
+var _last_alpha = -1.0 # kp-Alpha (Modelle darunter rechnen damit, gfx_parser.gd outer_alpha)
+var _applied_alpha = -1.0 # gesetztes GFX_Alpha der Unter-GFX (kp-Alpha * Alpha darüber)
 # Takt nach Abstand (nur mit eigener Uhr im Spiel, _process)
 const LOD_CHECK = 0.5 # s zwischen zwei Prüfungen
 const LOD_NEAR = 10.0 # m: so nah immer wie im Bild
@@ -127,6 +129,7 @@ func prepare_sub_gfx(duplicate_materials: bool) -> void:
 	_drivers.clear()
 	_geometries.clear()
 	_last_alpha = -1.0
+	_applied_alpha = -1.0
 	var sub = get_node_or_null(SUB_GFX_NODE_NAME)
 	if sub != null:
 		sub.transform = Transform3D.IDENTITY
@@ -225,9 +228,8 @@ func apply_time(active_time: float) -> void:
 	var sub = get_node_or_null(SUB_GFX_NODE_NAME)
 	if sub != null and sub.has_method("apply_no_change_dir"):
 		sub.apply_no_change_dir()
-	_apply_alpha((state["color"] as Color).a)
 	_push_time(sub_gfx_ms(active_time) * Play_Speed * Sub_Gfx_Speed)
-	visible = true
+	visible = _apply_alpha((state["color"] as Color).a)
 
 # Element-Zeit in ms (identisch zur Zeit-Synchronisation der ID_100-Shader)
 func element_time(active_time: float) -> float:
@@ -263,10 +265,15 @@ func _push_time(ms: float) -> void:
 	for driver in _drivers:
 		driver.Time_Ms = ms
 
-# SetAlpha(kp-Alpha): ganze Unter-GFX (Forward+ / Mobile)
-func _apply_alpha(a: float) -> void:
-	if absf(a - _last_alpha) < 0.001:
-		return
-	_last_alpha = a
-	for g in _geometries:
-		preload("gfx_parser.gd").set_gfx_alpha(g, a)
+# SetAlpha(kp-Alpha * GetActualAlpha() der GFX darüber): ganze Unter-GFX (Forward+ / Mobile). false: zu durchsichtig, nicht zeichnen
+func _apply_alpha(kp_alpha: float) -> bool:
+	_last_alpha = kp_alpha
+	var Parser = preload("gfx_parser.gd")
+	var a = kp_alpha * Parser.outer_alpha(get_parent())
+	if a <= Parser.HIDE_ALPHA:
+		return false
+	if absf(a - _applied_alpha) >= 0.001:
+		_applied_alpha = a
+		for g in _geometries:
+			Parser.set_gfx_alpha(g, a)
+	return true

@@ -144,7 +144,7 @@ static func add_gfx_alpha(code: String) -> String:
 	var end = code.find("\n}", at)
 	if end < 0:
 		return code
-	code = code.substr(0, end + 1) + "\tALPHA *= GFX_Alpha;\n\tif (" + SRC_ONE + ") ALPHA = 1.0;\n" + code.substr(end + 1)
+	code = code.substr(0, end + 1) + "\tALPHA *= GFX_Alpha;\n\tif (" + SRC_ONE + ") ALPHA = GFX_Alpha > 0.0 ? 1.0 : 0.0;\n" + code.substr(end + 1)
 	return fog_black(srgb_blend(code.substr(0, at) + "// GFX-Alpha (Header / Container), je GFX gesetzt\nuniform float GFX_Alpha = 1.0;\n"
 		+ "// SrcBlend ONE (gfx_parser.gd apply_src_blend): Farbe ohne Alpha addieren\nuniform bool " + SRC_ONE + " = false;\n\n" + code.substr(at)))
 
@@ -155,9 +155,33 @@ static func add_gfx_alpha(code: String) -> String:
 # nach Schwarz). Godots blend_add mischt mit SRC_ALPHA - mit Alpha 1 ist es ONE / ONE. Vorher fehlten so z.B. die hellblauen
 # Leuchtflächen am Bogen von Stich der Qual (Keypoint-Alpha 0,04 bei voller Farbe). ONE / INVSRCCOLOR (Aufhellen) wird
 # dabei wie ONE / ONE gezeichnet (Godot kennt kein solches Mischen; der Unterschied zeigt sich nur auf hellem Grund).
+# GFX_Alpha 0 heißt "GFX nicht zeichnen" (HIDE_ALPHA): dann verschwinden auch die ONE-Schichten.
 const SRC_ONE = "Src_One"
+# A3DGFXEx::Render zeichnet eine GFX (auch die Unter-GFX eines Containers) gar nicht, solange ihr Alpha <= 0,05 ist. Die
+# ONE-Schichten, die das Alpha sonst nicht sehen, bleiben also hell, bis z.B. der Container-Keypoint auf 0 blendet, und
+# verschwinden dann auf einmal (Video-Fahrplan V7: der Ring von Ermorden stand vorher 1,6 s statt 0,2 s).
+const HIDE_ALPHA = 0.05
 # Alpha-gemischte Elemente (blend_mix) zeichnen ihr Alpha unverändert wie das Original; der frühere Faktor 0,7 aller Generatoren
 # ("damit Mix-Sprites nicht zu massiv wirken") ist weg - er machte z.B. die weiße Grundfläche des Bogens von Stich der Qual blass.
+
+# Alpha der GFX über einem Node (m_pGfx->GetActualAlpha()): Keypoint-Alpha jedes Containers (A3DGFXContainer::TickAnimation
+# SetAlpha(kp-Alpha * Alpha der GFX darüber)) mal Alpha des obersten Kopfs (DefaultAlpha * Alpha, Ausblenden am Ende der Aktion;
+# dessen _last_alpha ist die Durchsichtigkeit, 1 = versteckt)
+static func outer_alpha(from: Node) -> float:
+	var a = 1.0
+	var n = from
+	while n != null:
+		if n.has_method("prepare_sub_gfx"): # Container: Alpha seines Keypoints
+			var v = n.get("_last_alpha")
+			if v != null and float(v) >= 0.0:
+				a *= float(v)
+		elif n.has_method("actual_alpha") and not n.is_passive(): # oberster Kopf
+			var v = n.get("_last_alpha")
+			if v != null and float(v) >= 0.0:
+				a *= 1.0 - float(v)
+			break
+		n = n.get_parent()
+	return a
 
 static func src_one(parsed_data: Dictionary) -> bool:
 	return str(parsed_data.get("SrcBlend", "5")).strip_edges() == "2"

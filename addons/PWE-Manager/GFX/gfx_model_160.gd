@@ -353,8 +353,12 @@ func apply_time(active_time: float) -> void:
 		if move != Vector3.ZERO:
 			basis = _dir_up_basis(move, basis.y)
 
+	var outer = _outer_alpha()
+	if outer <= GfxParser.HIDE_ALPHA: # A3DGFXEx::Render: die GFX darüber zeichnet nichts (auch keine ONE-Schicht)
+		visible = false
+		return
 	transform = Transform3D(basis.scaled(Vector3(s, s, s)), state["pos"])
-	_apply_color((state["color"] as Color) * Color(1.0, 1.0, 1.0, _outer_alpha()))
+	_apply_color((state["color"] as Color) * Color(1.0, 1.0, 1.0, outer))
 	if _player != null and _anim_name != &"":
 		_apply_action(_action_ms(active_time))
 	visible = true
@@ -393,20 +397,7 @@ func _apply_color(c: Color) -> void:
 # obersten Kopfs (DefaultAlpha * Alpha, Ausblenden am Ende der Aktion) - die Modell-Netze hängen intern und erreicht das
 # GFX_Alpha der Köpfe nicht
 func _outer_alpha() -> float:
-	var a = 1.0
-	var n = get_parent()
-	while n != null:
-		if n.has_method("prepare_sub_gfx"): # Container: Alpha seines Keypoints
-			var v = n.get("_last_alpha")
-			if v != null and float(v) >= 0.0:
-				a *= float(v)
-		elif n.has_method("actual_alpha") and not n.is_passive(): # oberster Kopf: _last_alpha = Durchsichtigkeit
-			var v = n.get("_last_alpha")
-			if v != null and float(v) >= 0.0:
-				a *= 1.0 - float(v)
-			break
-		n = n.get_parent()
-	return a
+	return GfxParser.outer_alpha(get_parent())
 
 # SrcBlend ONE des Elements (Daten am Eltern-Node, wie _render_priority)
 var _src_one_cache = -1
