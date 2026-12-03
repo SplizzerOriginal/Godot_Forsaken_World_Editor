@@ -64,6 +64,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Skill and hit effects play only once like in the original: each part runs as often as its effect file says, then the
   effect is gone. Before, an effect that lived longer than its own length started over, so the end of *Stich der Qual*
   repeated several times while fading out; now the arc dissolves into its misty trail like in the original videos.
+- Effect colours closer to the original: model layers of effects are drawn in the original layer order (the white glow of
+  the *Stich der Qual* arc lay under its teal and black layers), transparent ones get alpha testing and the original's
+  fixed effect light, "super light" layers (one/one blending) add their full colour regardless of alpha, and alpha-blended
+  layers lost an old 30 % damping that the original never had. The *Stich der Qual* arc is now a bright band instead of a
+  dark teal one with a black seam; *Ermorden* still looks thinner and whiter than in the original.
 - The exported client now contains the target rings (they were missing from the export).
 - Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
 
