@@ -76,7 +76,7 @@ extends SceneTree
 # Treffer, Mana, Abklingzeit-Uhr, gleich wieder -> "noch nicht bereit", nach 3 s bereit, der Angriff startet mit der Aktion
 # und der Treffer wird an ihn gebunden); Magier-Feuerball an einer gebauten Figur (Aktion nachgebaut, Feuer in der Hand,
 # Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr); Aktions-GFX blenden am
-# Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7);
+# Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7), Farben der Schichten wie das Original;
 # ohne Ausrüstung bei den Giftjagdhunden sterben (Win_Message4), "Wiederbeleben"
 # bringt die Figur zum Wiederbelebungspunkt.
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
@@ -2941,6 +2941,7 @@ func _mage_fireball(w) -> void:
 		mid, str(done[0]), str(ba_ref.get_ref() == null)], faded and fms >= 500 and a0 > 0.0
 		and ((mid > a0 * 0.2 and mid < a0 * 0.8) or done[0]) and ba_ref.get_ref() == null)
 	await _play_once(w)
+	await _gfx_colors(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -3086,6 +3087,53 @@ func _play_once(w) -> void:
 		and ends[0] == 100.0 + 2 * 300.0 + 50.0 and ends[1] == INF and ends[2] == INF)
 	shared.queue_free()
 	once.queue_free()
+	await _frames(2)
+
+# Farben wie das Original (Video-Fahrplan V7, Bogen von Stich der Qual): Modell-Elemente (160) zeichnen in der Reihenfolge
+# der übrigen Elemente (RenderLayer, vorher alle auf 0 - die weißen FRONT4-Schichten lagen unter den türkisen), durchsichtige
+# mit eigenem Shader (Alpha-Test AlphaCmp 84 auch beim Mischen, GFX-Licht des Originals); SrcBlend ONE addiert die Farbe ohne
+# Alpha (Src_One); Alpha-gemischte Elemente ohne den früheren Faktor 0,7
+func _gfx_colors(w) -> void:
+	var GP = load("res://addons/PWE-Manager/GFX/gfx_parser.gd")
+	var scene: PackedScene = w.attack_fx._scene("人物/技能/刺客/刺客_闷棍刀光1.gfx")
+	if scene == null:
+		_check("V7 Farben: GFX geladen", false)
+		return
+	var g = scene.instantiate()
+	w.add_child(g)
+	await _frames(2)
+	var models = 0
+	var bad = []
+	for drv in g.find_children("Model_GFX", "", true, false):
+		var el = drv.get_parent()
+		var d: Dictionary = el.get("parsed_data")
+		var want_prio = GP.element_priority(el, d)
+		var alpha_cmp = str(d.get("AlphaCmp", "0")) == "1"
+		for m in drv.get("_materials"):
+			var mat = m["mat"]
+			models += 1
+			if not (mat is ShaderMaterial and mat.has_meta(&"gfx_model_shader")):
+				bad.append("%s kein eigener Shader" % el.name)
+				continue
+			if mat.render_priority != want_prio:
+				bad.append("%s Reihenfolge %d statt %d" % [el.name, mat.render_priority, want_prio])
+			var ref = float(mat.get_shader_parameter("alpha_ref"))
+			if alpha_cmp != (ref > 0.3):
+				bad.append("%s Alpha-Test %.2f" % [el.name, ref])
+			if GP.src_one(d) != (mat.get_shader_parameter("Src_One") == true):
+				bad.append("%s Src_One" % el.name)
+	var mix_damp = 0
+	var src_one_els = 0
+	for gi in g.find_children("*", "GeometryInstance3D", true, false):
+		var mat = (gi as GeometryInstance3D).material_override
+		if mat is ShaderMaterial and mat.shader != null:
+			if "tex_color.a *= 0.70" in mat.shader.code:
+				mix_damp += 1
+			if mat.get_shader_parameter("Src_One") == true:
+				src_one_els += 1
+	_check("V7 Farben: %d Modell-Materialien mit eigenem Shader, Reihenfolge, Alpha-Test und Src_One wie die Daten%s; Element-Shader mit Faktor 0,7: %d; SrcBlend ONE: %d" % [
+		models, (" - " + ", ".join(bad)) if not bad.is_empty() else "", mix_damp, src_one_els], models >= 6 and bad.is_empty() and mix_damp == 0 and src_one_els > 0)
+	g.queue_free()
 	await _frames(2)
 
 func _frames(n: int) -> void:
