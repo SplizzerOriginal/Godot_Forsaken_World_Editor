@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, stealth and werewolf form, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -78,6 +78,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
   stayed on screen for 1.6 s instead of 0.2 s, and the ink arc of *Kehlenschnitt* flashed up again just before it ended.
 - The exported client now contains the target rings (they were missing from the export).
 - Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
+
+**Stealth and transformation**
+- *Pirschender Schatten* (Stalking Shadow) now hides you like in the original: your own character fades to half
+  transparent over two seconds (in Vulkan and OpenGL), other players see nothing at all, assassins sneak with their own
+  movement, and monsters no longer notice you. Attacking or using a skill ends the stealth.
+- The Lykan *Werwolf-Verwandlung* turns your character into the werewolf from the game data for 15 seconds, with the
+  original transformation effect, its own movements and skill effects, 15 % shorter cast times and slows removed.
 
 **Combat display**
 - Floating numbers use the original images from the game data: white italic digits for your normal attacks, yellow for
