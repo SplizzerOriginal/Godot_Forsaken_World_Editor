@@ -99,6 +99,7 @@ const Settings = preload("../common/settings.gd")
 const Audio = preload("audio.gd")
 const Renderer = preload("renderer.gd")
 const ResourceMonitor = preload("resource_monitor.gd")
+const LensFlare = preload("lens_flare.gd")
 const Proto = preload("../common/protocol.gd")
 const LocalPlayer = preload("local_player.gd")
 const LUA = "res://addons/PWE-Manager/Data/angelica_lua.gd"
@@ -115,7 +116,7 @@ const SETTINGS = "setting_system" # Win_SettingSystem (Datei <Skin>setting_syste
 # noch nicht umgesetzte Grafik-Einstellungen im Fenster (ausgegraut)
 const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
 	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
-	"Chk_Sunflare", "Chk_FullGlow", "Chk_Mipmap", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
+	"Chk_FullGlow", "Chk_Mipmap", "Chk_Shake", "Rdo_AdvancedWaterOpen", "Rdo_AdvancedWaterClose",
 	"Rdo_1", "Rdo_2"]
 const SETTINGS_SLIDERS = {"Slider_Music": "music_vol", "Slider_Ambience": "sound_vol", "Slider_Environment": "env_vol",
 	"Slider_Range": "sight", "Slider_Shadow": "shadow"} # Sichtweite 0 - 4 (TotalLevels 4; P5-B), Schatten 0 - 4 (Licht-Fahrplan L4)
@@ -1271,6 +1272,9 @@ func _setup_settings() -> void:
 	for n in SETTINGS_SLIDERS:
 		# Lautstärken 0 - 99, Sichtweite und Schatten je Stufe
 		d.set_total(n, Settings.SIGHT_LEVELS if n == "Slider_Range" else (Settings.SHADOW_LEVELS if n == "Slider_Shadow" else 100))
+	var flare = d.item("Chk_Sunflare") # Linsenreflex (Einstellung sunflare, lens_flare.gd)
+	if flare is BaseButton:
+		flare.toggled.connect(func(_on): _on_settings_command("Chk_Sunflare"))
 	# Grafik-Schnittstelle: das Original kennt nur DirectX - Beschriftung und Auswahlfeld wie "Auflösung:" / Combo_Full
 	var lab = d.item("Control_412802433")
 	var combo = d.item("Combo_Full")
@@ -1336,7 +1340,7 @@ func open_settings() -> void:
 		return
 	var s = _settings()
 	_settings_saved = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync"]:
+	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync", "sunflare"]:
 		_settings_saved[k] = s.value(k)
 	_settings_show(_settings_saved)
 	var b = d.item("Btn_System")
@@ -1352,6 +1356,7 @@ func close_settings(revert: bool) -> void:
 		shadow_changed.emit(int(_settings_saved.get("shadow", Settings.DEFAULTS["client"]["shadow"])))
 		ResourceMonitor.show_monitor(bool(_settings_saved.get("resmon", false)))
 		Renderer.apply_vsync(bool(_settings_saved.get("vsync", true)))
+		LensFlare.enabled = bool(_settings_saved.get("sunflare", true))
 	if dialogs.has(SETTINGS):
 		aui.hide_dialog(dialogs[SETTINGS])
 
@@ -1366,6 +1371,7 @@ func _settings_show(v: Dictionary) -> void:
 		c.select(maxi(0, RENDERERS.find(str(v["renderer"]))))
 	d.check_item("Chk_ResMon", bool(v.get("resmon", false)))
 	d.check_item("Chk_VerticalSync", bool(v.get("vsync", true)))
+	d.check_item("Chk_Sunflare", bool(v.get("sunflare", true)))
 	_settings_enable()
 
 # Häkchen geben ihre Regler frei (CDlgSettingSystem::OnTick)
@@ -1384,6 +1390,7 @@ func settings_values() -> Dictionary:
 	v["renderer"] = RENDERERS[clampi(c.selected, 0, RENDERERS.size() - 1)] if c is OptionButton else str(_settings_saved.get("renderer", "vulkan"))
 	v["resmon"] = d.is_checked("Chk_ResMon") if d.item("Chk_ResMon") != null else bool(_settings_saved.get("resmon", false))
 	v["vsync"] = d.is_checked("Chk_VerticalSync") if d.item("Chk_VerticalSync") != null else bool(_settings_saved.get("vsync", true))
+	v["sunflare"] = d.is_checked("Chk_Sunflare") if d.item("Chk_Sunflare") != null else bool(_settings_saved.get("sunflare", true))
 	return v
 
 static func _apply_audio(v: Dictionary) -> void:
@@ -1402,6 +1409,8 @@ func _on_settings_command(cmd: String) -> void:
 			ResourceMonitor.show_monitor(settings_values()["resmon"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"Chk_VerticalSync":
 			Renderer.apply_vsync(settings_values()["vsync"]) # wirkt sofort, gespeichert erst mit Übernehmen
+		"Chk_Sunflare":
+			LensFlare.enabled = settings_values()["sunflare"] # wirkt sofort, gespeichert erst mit Übernehmen
 		"default", "Btn_Default":
 			var v = {}
 			for k in _settings_saved:
@@ -1412,6 +1421,7 @@ func _on_settings_command(cmd: String) -> void:
 				shadow_changed.emit(int(v["shadow"]))
 			ResourceMonitor.show_monitor(bool(v.get("resmon", false)))
 			Renderer.apply_vsync(bool(v.get("vsync", true)))
+			LensFlare.enabled = bool(v.get("sunflare", true))
 		"apply", "Btn_Apply":
 			save_settings(false)
 		"confirm", "Btn_Decide":
@@ -1440,6 +1450,7 @@ func save_settings(close: bool) -> void:
 	_apply_audio(v)
 	ResourceMonitor.show_monitor(bool(v["resmon"]))
 	Renderer.apply_vsync(bool(v["vsync"]))
+	LensFlare.enabled = bool(v["sunflare"])
 	_settings_saved = v
 	if close:
 		close_settings(false)
