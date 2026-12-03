@@ -76,7 +76,8 @@ extends SceneTree
 # Treffer, Mana, Abklingzeit-Uhr, gleich wieder -> "noch nicht bereit", nach 3 s bereit, der Angriff startet mit der Aktion
 # und der Treffer wird an ihn gebunden); Magier-Feuerball an einer gebauten Figur (Aktion nachgebaut, Feuer in der Hand,
 # Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr); Aktions-GFX blenden am
-# Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7), Farben der Schichten wie das Original;
+# Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7), Farben der Schichten wie das Original,
+# ganz durchsichtige (Unter-)GFX unsichtbar (Ring von Ermorden), Bildfolgen ab StartTime (Kehlenschnitt);
 # ohne Ausrüstung bei den Giftjagdhunden sterben (Win_Message4), "Wiederbeleben"
 # bringt die Figur zum Wiederbelebungspunkt.
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
@@ -2942,6 +2943,7 @@ func _mage_fireball(w) -> void:
 		and ((mid > a0 * 0.2 and mid < a0 * 0.8) or done[0]) and ba_ref.get_ref() == null)
 	await _play_once(w)
 	await _gfx_colors(w)
+	await _gfx_hide(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -3134,6 +3136,81 @@ func _gfx_colors(w) -> void:
 	_check("V7 Farben: %d Modell-Materialien mit eigenem Shader, Reihenfolge, Alpha-Test und Src_One wie die Daten%s; Element-Shader mit Faktor 0,7: %d; SrcBlend ONE: %d" % [
 		models, (" - " + ", ".join(bad)) if not bad.is_empty() else "", mix_damp, src_one_els], models >= 6 and bad.is_empty() and mix_damp == 0 and src_one_els > 0)
 	g.queue_free()
+	await _frames(2)
+
+# Ende wie das Original (Video-Fahrplan V7, Ermorden / Kehlenschnitt): A3DGFXEx::Render zeichnet eine (Unter-)GFX mit Alpha
+# <= 0,05 gar nicht - der Ring (SrcBlend ONE, sieht sein Alpha nicht) verschwindet mit dem Container-Keypoint nach 175 ms statt
+# bis zum Ende der GFX zu stehen; das Ausblenden des Kopfs erreicht die Container (Alpha = Keypoint * Alpha darüber). Bildfolgen
+# zählen ab StartTime (sonst sprang der Tintenbogen von Kehlenschnitt vor seinem Ende auf das erste Bild zurück).
+func _gfx_hide(w) -> void:
+	var scene: PackedScene = w.attack_fx._scene("人物/技能/刺客/刺击修改_闪光子效果缩放.gfx")
+	var kehle: PackedScene = w.attack_fx._scene("人物/技能/刺客/刺客技能缴喉.gfx")
+	if scene == null or kehle == null:
+		_check("V7 Ende: GFX geladen", false)
+		return
+	var g = scene.instantiate()
+	g.play_once = true
+	w.add_child(g)
+	g.set_process(false)
+	g.tick(0.0)
+	var conts = g.find_children("*", "Node3D", true, false).filter(func(n): return n.has_method("prepare_sub_gfx"))
+	for c in conts:
+		c.set_process(false)
+	var vis = func(ms: float) -> Array:
+		g.tick(ms - float(g.gfx_time()))
+		var r = []
+		for c in conts:
+			c.apply_time(c._clock_ms())
+			r.append(c.visible)
+		return r
+	var v100 = vis.call(100.0)
+	var v180 = vis.call(180.0)
+	var v400 = vis.call(400.0)
+	# Ring Lyd01: SrcBlend ONE, verschwindet trotzdem mit GFX_Alpha 0
+	var ring_ok = false
+	for gi in g.find_children("*", "GeometryInstance3D", true, false):
+		var mat = (gi as GeometryInstance3D).material_override
+		if mat is ShaderMaterial and mat.shader != null and mat.get_shader_parameter("Src_One") == true:
+			ring_ok = "GFX_Alpha > 0.0 ? 1.0 : 0.0" in mat.shader.code
+	g.queue_free()
+	# Ausblenden des Kopfs: der Container gibt Keypoint-Alpha * Kopf-Alpha weiter, unter 0,05 nichts
+	var h = scene.instantiate()
+	h.play_once = true
+	w.add_child(h)
+	h.set_process(false)
+	h.tick(0.0)
+	var c0 = h.find_children("*", "Node3D", true, false).filter(func(n): return n.has_method("prepare_sub_gfx"))[0]
+	c0.set_process(false)
+	h.tick(100.0)
+	h.Alpha = 0.5
+	h.tick(0.0)
+	c0.apply_time(c0._clock_ms())
+	var half = float(c0.get("_applied_alpha"))
+	h.Alpha = 0.04
+	h.tick(0.0)
+	c0.apply_time(c0._clock_ms())
+	var hidden = not c0.visible
+	h.queue_free()
+	# Bildfolgen spät startender Elemente ab StartTime
+	var k = kehle.instantiate()
+	w.add_child(k)
+	var late = 0
+	var late_ok = 0
+	for el in k.get_children():
+		var d = el.get("parsed_data")
+		if typeof(d) != TYPE_DICTIONARY or float(d.get("StartTime", "0")) <= 0.0 or int(d.get("TexRow", "1")) * int(d.get("TexCol", "1")) <= 1:
+			continue
+		late += 1
+		for gi in el.find_children("*", "GeometryInstance3D", true, false):
+			var mat = (gi as GeometryInstance3D).material_override
+			if mat is ShaderMaterial and mat.shader != null and "max(0.0, v_current_time - LocalStartTime) / f_interval" in mat.shader.code:
+				late_ok += 1
+				break
+	k.queue_free()
+	_check("V7 Ende: Container sichtbar bei 100 ms %s, 180 ms %s, 400 ms %s; ONE-Ring mit Alpha 0 weg %s; Kopf-Alpha 0,5 im Container %.2f, 0,04 versteckt %s; Bildfolgen ab StartTime %d / %d" % [
+		str(v100), str(v180), str(v400), str(ring_ok), half, str(hidden), late_ok, late],
+		conts.size() == 2 and v100 == [true, true] and v180 == [false, true] and v400 == [false, false] and ring_ok
+		and absf(half - 0.5) < 0.02 and hidden and late >= 4 and late_ok == late)
 	await _frames(2)
 
 func _frames(n: int) -> void:
