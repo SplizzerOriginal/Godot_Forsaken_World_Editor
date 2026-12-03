@@ -40,7 +40,7 @@ Aufbau
                           Abklingzeit, Abbruch (Plugin Server/skill_templates.json)
   server/skill_expr.gd    Formeln der Fertigkeiten (C-Ausdrücke des Editors) übersetzen und rechnen
   server/buffs.gd         Statuseffekte: anlegen (Erfolg, Überdeckungsregeln, Stapel), Takt, Ablauf, Wirkungen
-                          auf Werte / über Zeit / sofort (Plugin Server/state_templates.json)
+                          auf Werte / über Zeit / sofort, Aussehen (Tarnung, Verwandlung; Plugin Server/state_templates.json)
   server/combat.gd        Kampf: Normalangriff, Schaden wie wskill, Monster-KI (Aggro, Verfolgen, zurück),
                           Tod / Wiederbeleben, EXP, Regeneration
   server/quests.gd        Quests: vergeben (auch automatisch), annehmen / abschließen am NPC,
@@ -96,8 +96,8 @@ Aufbau
                           importierte s9 (mit dem Map-Import ab Schritt 7, sonst fehlen die Modelle)
   tests/skill_data_test.gd  Test der Fertigkeiten-Daten (9 Prüfungen: Formeln, Effekte, Startfertigkeiten
                           gegen die Spieltexte), ohne Server
-  tests/buff_test.gd      Test der Statuseffekte mit eigener Uhr (41 Prüfungen: Brennen, Regeln, Stapel, Werte, Kontrolle,
-                          Heilung, Ablauf, Tod, Rassen-Fertigkeiten, Schilde), ohne Server
+  tests/buff_test.gd      Test der Statuseffekte mit eigener Uhr (43 Prüfungen: Brennen, Regeln, Stapel, Werte, Kontrolle,
+                          Heilung, Ablauf, Tod, Rassen-Fertigkeiten, Schilde, Tarnung, Verwandlung), ohne Server
   tests/quest_test.gd     Test der Quest-Regeln mit den echten Quest-Daten (39 Prüfungen: Rassen-Segen, Mit-Quest,
                           Effekt-Bedingungen, Methode 11, ausgehändigte Gegenstände; Werwolf- und Kindred-Kette;
                           Seelenmünzen und EXP mit Stufenfaktor, Essenz-Geschenke, Tausch, Würfel-Quests), ohne Server
@@ -513,6 +513,12 @@ In der Welt
   (flares.bmp, 15 Flecken auf der Linie Sonne - Bildmitte), nachts einen Schein um den Mond. Gelände und gezeichnete
   Gebäude verdecken ihn, er blendet dabei in 0,2 s weich aus und ein. Kästchen Chk_Sunflare im Einstellungsfenster
   (Einstellung sunflare), wie im Original Standard an.
+  Tarnung und Verwandlung (Video-Fahrplan V9): Pirschender Schatten macht die eigene Figur in 2 s halb durchsichtig (auch
+  unter GL), für andere ganz unsichtbar (ohne Namen, nicht wählbar); Assassinen schleichen dabei (潜行_<Waffe>, im Stand
+  Kampfhaltung). Monster bemerken getarnte Figuren nicht, ein eigener Angriff oder eine Fertigkeit beendet die Tarnung.
+  Die Werwolf-Verwandlung der Lykaner tauscht die Figur 15 s gegen den Werwolf der Spieldaten (Verwandlungs-Vorlage
+  44132 / 44133, spielt seine eigenen Aktionen und Fertigkeits-Effekte) mit dem Verwandlungs-Effekt beim Wechsel; Zauberzeiten
+  sind solange 15 % kürzer, Verlangsamungen werden gebannt.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
