@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, stealth and werewolf form, Potion of Completion, skill effects in place, dissolving effects, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, stealth with its veil and werewolf form, Potion of Completion, skill effects in place, dissolving, flowing and shining effects, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -79,13 +79,29 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Effects dissolve like in the original: effect parts with a dissolve shader (about 2,700 in the game data) are eaten
   away by a noise pattern over time instead of staying whole until they fade. The Lykan's *Kehlenschnitt* (Throat Slit)
   no longer leaves two dark blue streaks standing behind its arc.
+- The other effect shaders of the original work too: *flowing* parts (about 300, e.g. weapon glows and assassin hit
+  effects) run a second pattern through their texture, and effect models get their *shine* layers (about 280: wings,
+  fashion, pets, the ghost image of a Lykan assassin skill) from a sphere map of the surface, the way the original's model
+  shaders do it. These models also write depth like the original.
 - The exported client now contains the target rings (they were missing from the export).
-- Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
+- Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings,
+  effect shaders).
+
+<img width="590" alt="Lykan Kehlenschnitt before and after: no more dark blue streaks behind the arc" src="screenshots/kehlenschnitt-dissolve.jpg" />
+<img width="470" alt="Effect models with shine, fur and flow shaders before and after" src="screenshots/effect-shaders.jpg" />
 
 **Stealth and transformation**
 - *Pirschender Schatten* (Stalking Shadow) now hides you like in the original: your own character fades to half
-  transparent over two seconds (in Vulkan and OpenGL), other players see nothing at all, assassins sneak with their own
-  movement, and monsters no longer notice you. Attacking or using a skill ends the stealth.
+  transparent over two seconds (in Vulkan and OpenGL), other players see nothing at all, and assassins sneak with their own
+  movement and combat stance. As the original's tooltip says, stealth only works against players: monsters still see you.
+- While stealthed, a blue veil of mist lies at your feet and you move 30 % slower (the original's hidden "stealth slow"
+  state with its effect). Attacking or using a skill ends the stealth, and so does being hit; the damage bonus for your
+  next attack and the veil end with your first hit instead of lasting 30 seconds. The extra critical chance comes from a
+  talent, as in the original (talents are not implemented yet).
+- The half-transparent character no longer flickers: all its parts now write their depth before their colour, so their
+  drawing order no longer matters.
+
+<img width="640" alt="Stalking Shadow: casting, blue veil at the feet, half-transparent character" src="screenshots/stealth-veil.jpg" />
 - The Lykan *Werwolf-Verwandlung* turns your character into the werewolf from the game data for 15 seconds, with the
   original transformation effect, its own movements and skill effects, 15 % shorter cast times and slows removed.
 
@@ -375,7 +391,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 
 **Next fixes**
 - Floating NPC and gathering points on the ground in s31.
-- Werewolf: Moon Mist and transformation.
+- Werewolf: Moon Mist.
 - Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original.
 - Buffs and blessings should not run out while offline.
 - Original mouse cursors; the cursor hides and stays in place while turning the camera.
@@ -392,10 +408,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Performance: server export for Linux, keep more of the frequently used data in memory.
 
 **Skills**
-- Monster skills, more skill effects (shields, cleanses, speed …), talents.
+- Monster skills, more skill effects (shields, cleanses, speed …), talents (e.g. the extra critical chance of stealth).
 
 **Later**
-- Day/night cycle by server time (server clock on the minimap tooltip).
 - Terrain generator with paintable roads in the original look; connected maps with dynamic chunk loading.
 - Skill editor: class → race → skill / buff / debuff / blessing, adjust values and texts.
 - Monster inspection item: shows drops and drop chances (quest items included) from up to 50 m.
