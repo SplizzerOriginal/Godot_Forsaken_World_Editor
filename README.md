@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, stealth and werewolf form, Potion of Completion, skill effects in place, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
+<summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, stealth and werewolf form, Potion of Completion, skill effects in place, dissolving effects, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
 
 **Light**
 - The sun and moon move with the time of day: sunrise at 3:30, highest at noon, sunset at 21:00 game time, then the moon
@@ -76,6 +76,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
   longer drawn at all, including its "super light" layers, and fading out at the end of an action now also reaches
   container effects. Animated texture sequences count from the start of their own part. Before, the ring of *Ermorden*
   stayed on screen for 1.6 s instead of 0.2 s, and the ink arc of *Kehlenschnitt* flashed up again just before it ended.
+- Effects dissolve like in the original: effect parts with a dissolve shader (about 2,700 in the game data) are eaten
+  away by a noise pattern over time instead of staying whole until they fade. The Lykan's *Kehlenschnitt* (Throat Slit)
+  no longer leaves two dark blue streaks standing behind its arc.
 - The exported client now contains the target rings (they were missing from the export).
 - Needs a new **EXPORT** for the standalone game (effects stored with the monster models, ground effects, target rings).
 
