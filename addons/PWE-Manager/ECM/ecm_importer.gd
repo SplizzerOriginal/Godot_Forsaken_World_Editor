@@ -744,6 +744,23 @@ func source_texture(tex_path: String) -> Texture2D:
 	_cache[key] = tex
 	return tex
 
+# Textur relativ zum Spielordner (Stufe 1 einer .sdr: shaders/textures/...), null = fehlt
+func source_game_texture(rel_path: String) -> Texture2D:
+	var key = "gtex:" + rel_path.to_lower()
+	if _cache.has(key):
+		return _cache[key]
+	var tex: Texture2D = null
+	var src = find_game_file(rel_path)
+	if src == "":
+		warn("Textur " + rel_path + " nicht in den Spieldaten")
+	else:
+		if _tex_builder == null:
+			_tex_builder = _new_builder()
+		tex = _tex_builder.texture_file(src, "Textur " + rel_path)
+		_take_warnings(_tex_builder)
+	_cache[key] = tex
+	return tex
+
 # Path eines GFX-Sounds (A3DGFXSound: sfx\<Path>) -> AudioStreamWAV (ohne Schleife), gespeichert als
 # <Datei>_sfx.res (die Umgebungsklänge der Maps liegen als <Datei>.res mit Schleife daneben),
 # null = fehlt; nur .wav (die Spieldaten haben nur .wav). Zur Laufzeit die schon umgewandelte <Datei>_sfx.res (Map- und

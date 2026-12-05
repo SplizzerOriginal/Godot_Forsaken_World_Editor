@@ -1544,7 +1544,7 @@ func _create_sprite_with_shader(parent_node: Node3D, root_node: Node, undo_redo,
 	# Priority an den Shader (für den Z-Achsen Offset)
 	mat.render_priority = preload("gfx_parser.gd").element_priority(parent_node, parsed_data) # Reihenfolge in der Datei, nicht Priority
 	preload("gfx_parser.gd").apply_src_blend(mat, parsed_data) # SrcBlend ONE: Farbe ohne Alpha
-	preload("gfx_parser.gd").apply_dissolve(mat, parsed_data) # Auflöse-Shader (溶解*.sdr)
+	preload("gfx_parser.gd").apply_dissolve(mat, parsed_data) # Pixel-Shader der .sdr (Auflösen, Fließen ...)
 	if warp_active: # Warp zuerst, die übrigen GFX darüber (gfx_parser.gd warp_fragment)
 		mat.render_priority = preload("gfx_parser.gd").WARP_PRIORITY
 	sprite.material_override = mat

@@ -68,6 +68,12 @@ var Time_Rate = 1.0 # Tempo der eigenen Uhr ohne Time_Manual (Freilauf des Kopfs
 	set(value):
 		Z_Test = value
 		_dirty = true
+## Stufe-1-Textur des Pixel-Shaders der .sdr (ShaderTex bzw. Textur der .sdr, gfx_parser.gd eps_texture): beim Import gesetzt,
+## damit das Spiel sie nicht erst zur Laufzeit aus den Spieldaten holt
+@export var Shader_Tex: Texture2D = null:
+	set(value):
+		Shader_Tex = value
+		_dirty = true
 
 @export_group("KeyPoints")
 @export var keypoints: Array = []:
@@ -130,6 +136,8 @@ func rebuild_model() -> void:
 	_alpha_geometries.clear()
 	_materials.clear()
 	_dis_mats.clear()
+	_eps_mats.clear()
+	_eps_cache = -1
 	_last_color = null
 	_needs_alpha = _can_fade()
 
@@ -225,9 +233,13 @@ func _prepare_material(src: Material) -> Material:
 		mat = StandardMaterial3D.new()
 	elif src is BaseMaterial3D:
 		mat = src.duplicate()
+	elif src is ShaderMaterial and not Engine.is_editor_hint() and _eps_mode() > 0:
+		# Der Pixel-Shader der .sdr ersetzt auch einen Shader des Modells (z.B. Reflexion r_...): A3DSkinRender zeichnet mit
+		# RAO_NOPIXELSHADER nur dessen Grundtextur (GetBaseTexture)
+		mat = _base_material(src)
 	else:
 		return src # ShaderMaterial: Alpha nur über GeometryInstance3D.transparency (Forward+ / Mobile)
-	if not Engine.is_editor_hint() and (Blend_Add or not Z_Write or _needs_alpha):
+	if not Engine.is_editor_hint() and (Blend_Add or not Z_Write or _needs_alpha or _eps_mode() > 0):
 		return _effect_material(mat)
 
 	# Ohne WriteZ zeichnet Angelica das Modell nach der Szene wie einen Effekt.
@@ -266,13 +278,62 @@ func _prepare_material(src: Material) -> Material:
 #    Stich der Qual fallen weg wie im Original (Godots Standard-Material kennt Alpha-Test nur ohne Mischen - dort lag ein
 #    dunkler Saum um den Bogen).
 #  - Ausgabe, GFX-Alpha, SrcBlend ONE und Nebel wie alle GFX-Shader (gfx_parser.gd add_gfx_alpha / srgb_blend).
+#  - Pixel-Shader der .sdr (ShaderFile, gfx_parser.gd PIXEL-SHADER DER ELEMENTE): Auflösen / Fließen über den gemeinsamen Code,
+#    die Modell-Arten (Dis_Mode ab 7: feste Stufen wie 高光, fur, streamlight) hier mit Stufe 1 an v_sph = oT1 der
+#    Skin-Vertex-Shader (skin_mesh_m4_s.txt: Kugelkarte aus der Normalen im Kameraraum, 0,5 + 0,5 * n.x / 0,5 - 0,5 * n.y; die
+#    Welt liegt hier gespiegelt und das Bild wird zurückgespiegelt - mirror_view.gd -, daher -x). Ein Modell mit WriteZ schreibt
+#    dabei Tiefe wie das Original (Variante depth_draw_always nur für diese Elemente).
 const MODEL_SHADER_META = &"gfx_model_shader"
 const GFX_LIGHT = "vec3(0.8, 0.8, 0.9)" # AfxGetLightparam: Diffus
 const GFX_LIGHT_DIR = "vec3(0.0, -0.7, 1.0)" # AfxGetLightparam: Richtung (Lichtlauf)
+const FF_GLSL = """uniform ivec4 Ff_Ops = ivec4(0); // feste Stufen (Dis_Mode 7): Farbe / Alpha Stufe 0, Farbe / Alpha Stufe 1 (gfx_parser.gd FF_STAGES)
+uniform vec4 Ff_Factor = vec4(1.0); // texturefactor
+uniform vec4 Eps_C[5]; // c0..c4 zur Elementzeit (Skript, Dis_Mode 8 / 9)
 
-static func model_shader_code(add: bool, z_test: bool) -> String:
+vec4 ff_arg(int a, vec4 cur, vec4 dif, vec4 tex) {
+	return a == 0 ? cur : (a == 1 ? dif : (a == 2 ? tex : Ff_Factor));
+}
+
+// D3D-Texturstufe: Op * 16 + Arg1 * 4 + Arg2
+vec4 ff_op(int code, vec4 cur, vec4 dif, vec4 tex) {
+	int op = code / 16;
+	vec4 a1 = ff_arg((code / 4) % 4, cur, dif, tex);
+	vec4 a2 = ff_arg(code % 4, cur, dif, tex);
+	if (op == 1) {
+		return a1;
+	} else if (op == 2) {
+		return a2;
+	} else if (op == 3) {
+		return a1 * a2;
+	} else if (op == 4) {
+		return clamp(a1 + a2, 0.0, 1.0);
+	} else if (op == 5) {
+		return clamp(a1 + a2 - 0.5, 0.0, 1.0);
+	} else if (op == 6) {
+		return mix(a2, a1, tex.a);
+	}
+	return cur;
+}
+
+"""
+const FF_FRAGMENT = """	if (Dis_Mode == 7) {
+		vec4 t1 = texture(Dis_Tex, v_sph);
+		vec4 s0 = vec4(ff_op(Ff_Ops.x, dif, dif, t).rgb, ff_op(Ff_Ops.y, dif, dif, t).a);
+		px = vec4(ff_op(Ff_Ops.z, s0, dif, t1).rgb, ff_op(Ff_Ops.w, s0, dif, t1).a);
+	} else if (Dis_Mode == 8) {
+		vec4 t1 = texture(Dis_Tex, v_sph);
+		px = vec4((mix(clamp(t * Eps_C[1], 0.0, 1.0), t1, t1.a) * dif).rgb, t.a * dif.a);
+	} else if (Dis_Mode == 9) {
+		vec4 s = texture(Dis_Tex, (v_sph - 0.5) * Eps_C[2].x + vec2(Eps_C[0].x, Eps_C[1].x) - 0.5);
+		s = vec4(s.rgb * Eps_C[3].rgb, s.a * Eps_C[4].x);
+		px = clamp(vec4(mix(px.rgb, 2.0 * s.rgb, s.a), px.a + s.a), 0.0, 1.0);
+	}
+"""
+
+static func model_shader_code(add: bool, z_test: bool, z_write: bool = false) -> String:
 	var c = "shader_type spatial;\n"
-	c += "render_mode %s, depth_draw_never, cull_disabled, unshaded%s;\n\n" % ["blend_add" if add else "blend_mix", "" if z_test else ", depth_test_disabled"]
+	c += "render_mode %s, %s, cull_disabled, unshaded%s;\n\n" % ["blend_add" if add else "blend_mix",
+		"depth_draw_always" if z_write else "depth_draw_never", "" if z_test else ", depth_test_disabled"]
 	c += "// GFX-Modell (gfx_model_160.gd): Licht wie A3DSkinRender, Alpha-Test AlphaCmp\n"
 	c += "global uniform vec4 angelica_ambient;\n"
 	c += "uniform sampler2D tex_albedo : filter_linear_mipmap, repeat_enable;\n"
@@ -280,26 +341,59 @@ static func model_shader_code(add: bool, z_test: bool) -> String:
 	c += "uniform vec4 albedo = vec4(1.0);\n"
 	c += "uniform vec3 emissive = vec3(0.0);\n"
 	c += "uniform float alpha_ref = 0.0;\n"
-	c += "varying vec3 v_light;\n\n"
+	c += "varying vec3 v_light;\n"
+	c += "varying vec2 v_sph;\n"
+	c += FF_GLSL
 	c += "void vertex() {\n"
 	c += "\tvec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);\n"
 	c += "\tfloat ndl = max(dot(n, -normalize(" + GFX_LIGHT_DIR + ")), 0.0);\n"
 	c += "\tv_light = clamp(emissive + albedo.rgb * (angelica_ambient.rgb + " + GFX_LIGHT + " * ndl), 0.0, 1.0);\n"
+	c += "\tvec3 vn = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);\n"
+	c += "\tv_sph = vec2(0.5 - 0.5 * vn.x, 0.5 - 0.5 * vn.y);\n"
 	c += "}\n\n"
 	c += "void fragment() {\n"
 	c += "\tvec4 t = has_tex ? texture(tex_albedo, UV) : vec4(1.0);\n"
-	c += "\tfloat a = t.a * albedo.a;\n"
-	c += "\tif (alpha_ref > 0.0 && a < alpha_ref) {\n\t\tdiscard;\n\t}\n"
-	c += "\tALBEDO = t.rgb * v_light;\n"
-	c += "\tALPHA = a;\n"
+	c += "\tvec4 dif = vec4(v_light, albedo.a);\n"
+	c += "\tvec4 px = t * dif;\n"
+	c += FF_FRAGMENT
+	c += "\tif (alpha_ref > 0.0 && px.a < alpha_ref) {\n\t\tdiscard;\n\t}\n"
+	c += "\tALBEDO = px.rgb;\n"
+	c += "\tALPHA = px.a;\n"
 	c += "}\n"
 	return GfxParser.add_gfx_alpha(c)
 
-var _dis_mats = [] # Materialien mit Auflöse-Shader (Elementzeit als Dis_Time)
+var _dis_mats = [] # Materialien mit Element-Pixel-Shader 1-6 (Elementzeit als Dis_Time)
+var _eps_mats = [] # [Material, PSConst-Blöcke] der Modell-Arten 8 / 9 (c0..c4 im Skript, Eps_C)
+
+# Pixel-Shader-Art der .sdr des Elements (gfx_parser.gd dissolve_mode), 0 = keine
+var _eps_cache = -1
+func _eps_mode() -> int:
+	if _eps_cache < 0:
+		var el = get_parent()
+		var d = el.get("parsed_data") if el != null else null
+		_eps_cache = GfxParser.dissolve_mode(d) if typeof(d) == TYPE_DICTIONARY else 0
+	return _eps_cache
+
+# Grundtextur und Farben eines Modell-Shaders (angelica_model_light.gd reflect_material: texture_albedo / albedo / emission)
+static func _base_material(sm: ShaderMaterial) -> StandardMaterial3D:
+	var m = StandardMaterial3D.new()
+	for n in ["texture_albedo", "tex_albedo", "albedo_texture"]:
+		var t = sm.get_shader_parameter(n)
+		if t is Texture2D:
+			m.albedo_texture = t
+			break
+	var c = sm.get_shader_parameter("albedo")
+	if c is Color:
+		m.albedo_color = c
+	var e = sm.get_shader_parameter("emission")
+	if e is Vector3 and e != Vector3.ZERO:
+		m.emission_enabled = true
+		m.emission = Color(e.x, e.y, e.z)
+	return m
 
 func _effect_material(src: BaseMaterial3D) -> ShaderMaterial:
 	var sm = ShaderMaterial.new()
-	sm.shader = GfxParser.shared_shader(model_shader_code(Blend_Add, Z_Test))
+	sm.shader = GfxParser.shared_shader(model_shader_code(Blend_Add, Z_Test, Z_Write and _eps_mode() > 0))
 	sm.set_meta(MODEL_SHADER_META, true)
 	var tex = src.albedo_texture
 	sm.set_shader_parameter("tex_albedo", tex)
@@ -310,9 +404,12 @@ func _effect_material(src: BaseMaterial3D) -> ShaderMaterial:
 	var d = el.get("parsed_data") if el != null else null
 	if typeof(d) == TYPE_DICTIONARY:
 		GfxParser.apply_src_blend(sm, d)
-		GfxParser.apply_dissolve(sm, d) # Auflöse-Shader (溶解*.sdr): Zeit setzt apply_time (Dis_Time)
-		if int(sm.get_shader_parameter("Dis_Mode") if sm.get_shader_parameter("Dis_Mode") != null else 0) > 0:
+		GfxParser.apply_dissolve(sm, d, Shader_Tex) # Pixel-Shader der .sdr: Zeit setzt apply_time (Dis_Time bzw. Eps_C)
+		var mode = int(sm.get_shader_parameter("Dis_Mode") if sm.get_shader_parameter("Dis_Mode") != null else 0)
+		if mode > 0 and mode < GfxParser.EPS_MODEL_ONLY:
 			_dis_mats.append(sm)
+		elif mode > GfxParser.EPS_MODEL_ONLY:
+			_eps_mats.append([sm, GfxParser.ps_const_blocks(d)])
 	var emission = src.emission * src.emission_energy_multiplier if src.emission_enabled else Color.BLACK
 	_materials.append({"mat": sm, "albedo": src.albedo_color, "emission": emission, "shader": true})
 	return sm
@@ -367,6 +464,8 @@ func apply_time(active_time: float) -> void:
 	_apply_color((state["color"] as Color) * Color(1.0, 1.0, 1.0, outer))
 	for m in _dis_mats:
 		m.set_shader_parameter("Dis_Time", span)
+	for e in _eps_mats:
+		e[0].set_shader_parameter("Eps_C", GfxParser.ps_consts_at(e[1], span))
 	if _player != null and _anim_name != &"":
 		_apply_action(_action_ms(active_time))
 	visible = true

@@ -80,6 +80,11 @@ static func texture(tex_path) -> Texture2D:
 		return null
 	return imp.source_texture(raw)
 
+# Textur relativ zum Spielordner (z.B. shaders/textures/高光.tga, Stufe 1 einer .sdr), null = fehlt
+static func game_texture(rel_path: String) -> Texture2D:
+	var imp = importer()
+	return imp.source_game_texture(rel_path) if imp != null else null
+
 # GfxPath (relativ zum gfx-Ordner) -> .gfx-Datei, "" = fehlt
 static func gfx_file(gfx_path: String) -> String:
 	var imp = importer()

@@ -194,28 +194,59 @@ static func apply_src_blend(mat: ShaderMaterial, parsed_data: Dictionary) -> voi
 		mat.set_shader_parameter(SRC_ONE, true)
 
 # ====================================================
-# AUFLÖSEN (Pixel-Shader der Elemente, Video-Fahrplan V7: Nachhall von Kehlenschnitt)
+# PIXEL-SHADER DER ELEMENTE (Video-Fahrplan V7: Nachhall von Kehlenschnitt, Auflösen, Fließen, Glanz)
 # ====================================================
 # ShaderFile / ShaderTex / PSConst* jedes Elements (A3DGFXElement::InitBaseData, ApplyPixelShader): der Render-Slot zeichnet
-# das Element mit dem Pixel-Shader der .sdr, Stufe 0 = TexFile, Stufe 1 = ShaderTex (Muster, wrap / linear), beide mit
-# denselben UV (texld r1, t0). Benutzt werden die Auflöse-Shader (2 660 Elemente, z.B. alle Gitter des Lykan-Kehlenschnitts;
-# ohne sie standen die dunkelblauen Streifen bis zum Ende ihres Keypoints):
-#   溶解 / 溶解2 (ps/dissolve.txt, dissolve2.txt): Alpha = 0, wo Muster.r <= c0 (cmp r0.a, c0.r - r1.r, 0, r0.a)
-#   溶解边缘半透 (dissolve_edgealpha.txt): dazu im Rand c0 < Muster.r <= c0 + c1 Alpha = 8 * (Muster.r - c0) (ersetzt)
-#   溶解边缘颜色 (dissolve_edgecolor.txt): im Rand auch Farbe = c2 * (1 + dieses Alpha)
-# c0 / c1 laufen über die Zeit wie g_GfxApplyPixelShaderConsts: Ziele (PSInterval ms, PSConstValue) ab dem Startwert linear,
+# das Element mit der .sdr (A3DShader), Stufe 0 = TexFile, Stufe 1 = ShaderTex (Muster, wrap / linear). Bei Modellen
+# (A3DGFXModel, RenderSkinModel mit RAO_NOPIXELSHADER) ist Stufe 0 die Textur des Modells, Stufe 1 ShaderTex (ohne ShaderTex die
+# Textur der .sdr), dazu die Licht-Farbe der Skin-Vertex-Shader als v0. Benutzt werden in den Spieldaten:
+#   溶解 / 溶解2 (ps/dissolve.txt, dissolve2.txt; 2 518 Elemente): Alpha = 0, wo Muster.r <= c0 (cmp r0.a, c0.r - r1.r, 0, r0.a)
+#   溶解边缘半透 (dissolve_edgealpha.txt, 140): dazu im Rand c0 < Muster.r <= c0 + c1 Alpha = 8 * (Muster.r - c0) (ersetzt)
+#   溶解边缘颜色 (dissolve_edgecolor.txt, 1): im Rand auch Farbe = c2 * (1 + dieses Alpha)
+#   燃烧 (burn.txt, 2): wie 溶解边缘颜色, Randfarbe c2 * Alpha + Rot (def c6, 1, 0, 0, 1)
+#   流动 (fluid.txt, 276; z.B. Waffen-Glanz, Treffer-Effekte der Assassinen): Farbe = lrp(c1.r, Muster an Textur.rg + c0.rg, Textur) -
+#     die Textur ist zugleich Verschiebung, c0 läuft (Intervall 0 / Schleife); ohne v0: Keypoint-Farbe, GFX-Alpha und Licht zählen nicht
+#   流动叠加 (fluid_add.txt, 18): Farbe = Textur + c1.r * Muster an derselben Stelle
+#   Nur an Modellen (gfx_model_160.gd), Stufe 1 an oT1 der Skin-Vertex-Shader (Kugelkarte aus der Normalen im Kameraraum,
+#   skin_mesh_m4_s.txt: 0,5 + 0,5 * n.x / 0,5 - 0,5 * n.y; GFX-Modelle zeichnen mit Glanzlicht = Variante _s):
+#   高光 / 137 / 波光 / 魔殿流沙 / fur2 / 波光2 (feste Stufen, FF_STAGES; fur2 / 波光2 nennen Pixel-Shader, die in den Spieldaten
+#     fehlen - A3DShader zeichnet dann mit seinen Stufen): z.B. 高光 = Textur + Glanz - 0,5 ohne Licht (ADDSIGNED), 178 Elemente
+#     an Flügeln, Mode und Haustieren
+#   fur (facerender/furrender.txt): lrp(Glanz.a, Glanz, Textur * c1) * v0, Alpha = Textur.a * v0.a
+#   streamlight (streamlight_14.txt): Glanz an (Kugelkarte - 0,5) * c2 + (c0, c1) - 0,5, Farbe * c3, Alpha * c4; lrp(Alpha,
+#     2 * Glanz, Textur * v0), Alpha addiert
+#   (sun = nur Textur * v0 wie ohne .sdr.) Texturtransformationen der .sdr (tcscroll ...) zählen dabei nicht: Skin-Modelle
+#   zeichnen mit Vertex-Shader (SMRD_VERTEXSHADER), dort ignoriert D3D die Texturmatrix.
+# c0..c4 laufen über die Zeit wie g_GfxApplyPixelShaderConsts: Ziele (PSInterval ms, PSConstValue) ab dem Startwert linear,
 # Intervall 0 = Startwert + Wert * s, negativ = halten; Gesamtzeit = Summe (0 bei einem Intervall 0), PSLoopCount Durchläufe
 # (-1 endlos), danach das letzte Ziel. Die Zeit (m_dwPSTickTime) zählt ab StartTime des Elements, je Wiederholung neu.
-# Nur Alpha ändert sich: SrcBlend ONE zeichnet ohne Alpha, dort wirkt das Auflösen wie im Original nicht.
+# SrcBlend ONE zeichnet ohne Alpha: dort wirkt das Auflösen wie im Original nicht.
 # Der Code steht in jedem GFX-Shader (Dis_Mode 0 = aus), damit keine weiteren Shader-Varianten entstehen (P1-e).
-const DISSOLVE_SHADERS = {"溶解.sdr": 1, "溶解2.sdr": 1, "溶解边缘半透.sdr": 2, "溶解边缘颜色.sdr": 3}
+const DISSOLVE_SHADERS = {
+	"溶解.sdr": 1, "溶解2.sdr": 1, "溶解边缘半透.sdr": 2, "溶解边缘颜色.sdr": 3, "燃烧.sdr": 4, "流动.sdr": 5, "流动叠加.sdr": 6,
+	"高光.sdr": 7, "137.sdr": 7, "波光.sdr": 7, "魔殿流沙.sdr": 7, "fur2.sdr": 7, "波光2.sdr": 7, "fur.sdr": 8, "streamlight.sdr": 9}
+const EPS_MODEL_ONLY = 7 # ab hier nur an Modellen (gfx_model_160.gd), andere Elemente zeichnen dann wie ohne .sdr
+# Feste Stufen (Modus 7) je .sdr: Farbe / Alpha Stufe 0, Farbe / Alpha Stufe 1 als Op * 16 + Arg1 * 4 + Arg2.
+# Ops: 0 aus (Wert davor; ohne alphaop setzt A3DShader DISABLE), 1 SELECTARG1, 2 SELECTARG2, 3 MODULATE, 4 ADD, 5 ADDSIGNED,
+# 6 BLENDTEXTUREALPHA. Args: 0 CURRENT, 1 DIFFUSE, 2 TEXTURE, 3 TFACTOR. Fehlt colorop, gilt MODULATE TEXTURE CURRENT.
+const FF_STAGES = {
+	"高光.sdr": [0x18, 0x18, 0x58, 0x58], # SELECTARG1 TEXTURE; ADDSIGNED TEXTURE CURRENT
+	"137.sdr": [0x18, 0x18, 0x58, 0x58],
+	"波光.sdr": [0x18, 0x18, 0x58, 0x18],
+	"魔殿流沙.sdr": [0x18, 0x18, 0x18, 0x00],
+	"fur2.sdr": [0x39, 0x39, 0x68, 0x28], # MODULATE TEXTURE DIFFUSE; BLENDTEXTUREALPHA TEXTURE CURRENT / SELECTARG2
+	"波光2.sdr": [0x38, 0x00, 0x38, 0x00], # leere Stufen: MODULATE TEXTURE CURRENT, Alpha aus
+}
+# Stufe-1-Textur der .sdr (ohne ShaderTex), relativ zum Spielordner
+const EPS_STAGE1_TEX = {"高光.sdr": "shaders/textures/高光.tga", "streamlight.sdr": "shaders/textures/高光.tga",
+	"137.sdr": "shaders/textures/瀑布.tga", "波光.sdr": "shaders/textures/波光.tga"}
 const DIS_TARGETS = 6 # Ziele je Konstante (Spieldaten: höchstens 6)
-const DIS_MARK = "Dis_Mode"
-const DIS_GLSL = """// Auflösen (Element-Pixel-Shader 溶解*.sdr, gfx_parser.gd add_dissolve)
-uniform int Dis_Mode = 0; // 0 aus, 1 Auflösen, 2 mit Rand-Alpha, 3 mit Randfarbe
+const DIS_MARK = "uniform int Dis_Mode" # Deklaration (der Modell-Shader nennt Dis_Mode schon vorher)
+const DIS_GLSL = """// Pixel-Shader der Elemente (ShaderFile *.sdr, gfx_parser.gd add_dissolve)
+uniform int Dis_Mode = 0; // 0 aus, 1 Auflösen, 2 mit Rand-Alpha, 3 mit Randfarbe, 4 Brennen, 5 Fließen, 6 Fließen addiert, ab 7 Modelle
 uniform sampler2D Dis_Tex : hint_default_white, repeat_enable, filter_linear;
-// je Konstante c0 (ab 0) / c1 (ab 4): (Startwert, Ziele, Durchläufe, Gesamtzeit), dann je Ziel (Intervall ms, Wert)
-uniform vec4 Dis_Keys[8];
+// Spuren c0.r (ab 0), c1.r (ab 4), c0.g (ab 8): (Startwert, Ziele, Durchläufe, Gesamtzeit), dann je Ziel (Intervall ms, Wert)
+uniform vec4 Dis_Keys[12];
 uniform vec3 Dis_Color; // c2
 %TIME%
 vec2 dis_target(int b, int j) {
@@ -272,9 +303,38 @@ vec2 dis_alpha(float m, float t) {
 	return vec2(-1.0, 0.0);
 }
 
+// Brennen (burn.txt): r0 = Farbe * v0, m = Muster
+vec4 dis_burn(vec4 r0, float m, float t) {
+	float er = dis_const(0, t) - m;
+	float c1 = dis_const(4, t);
+	float eg = er + c1;
+	float a = 8.0 * clamp(c1 - eg, 0.0, 1.0);
+	if (eg >= 0.0) {
+		r0 = vec4(a * Dis_Color + vec3(1.0, 0.0, 0.0), a);
+	}
+	if (er >= 0.0) {
+		r0.a = 0.0;
+	}
+	return clamp(r0, 0.0, 1.0);
+}
+
+// -> Modus 1-3: (neues Alpha oder -1, Randfarbe, 0, 0); 4: (Muster, 0, 0, 0); 5 / 6: Farbe (Fließen)
+vec4 dis_pixel(vec4 base, vec2 uv, float t) {
+	if (Dis_Mode >= 5) {
+		vec4 f = texture(Dis_Tex, base.rg + vec2(dis_const(0, t), dis_const(8, t)));
+		float k = dis_const(4, t);
+		return Dis_Mode == 5 ? mix(base, f, k) : base + k * f;
+	}
+	float m = texture(Dis_Tex, uv).r;
+	if (Dis_Mode == 4) {
+		return vec4(m, 0.0, 0.0, 0.0);
+	}
+	return vec4(dis_alpha(m, t), 0.0, 0.0);
+}
+
 """
 
-# Auflöse-Code in einen GFX-Shader: Muster mit den UV der Haupttextur (Zeile "vec4 ... = texture(TexFile, ...)" bzw.
+# Element-Shader-Code in einen GFX-Shader: Stufe 1 mit den UV der Haupttextur (Zeile "vec4 ... = texture(TexFile, ...)" bzw.
 # texture(tex_albedo, ...) direkt im fragment()), Zeit = Elementzeit (v_current_time - LocalStartTime) oder Uniform Dis_Time
 static func add_dissolve(code: String) -> String:
 	var at = code.find("void fragment()")
@@ -311,67 +371,161 @@ static func add_dissolve(code: String) -> String:
 	var line_end = code.find("\n", tex_at)
 	var timed = "varying float v_current_time" in code and "LocalStartTime" in code
 	var t_expr = "max(0.0, v_current_time - LocalStartTime)" if timed else "Dis_Time"
-	var sample = "\tvec2 dis_ae = Dis_Mode > 0 ? dis_alpha(texture(Dis_Tex, %s).r, %s) : vec2(-1.0, 0.0);\n" % [uv, t_expr]
-	var tail = "\tif (dis_ae.x >= 0.0) {\n\t\tALPHA = min(dis_ae.x, 1.0);\n\t\tif (dis_ae.y > 0.0) {\n"
-	tail += "\t\t\tALBEDO = Dis_Color * (1.0 + dis_ae.x);\n\t\t}\n\t}\n"
+	var sample = "\tfloat dis_t = %s;\n" % t_expr
+	sample += "\tvec4 dis_px = (Dis_Mode > 0 && Dis_Mode < %d) ? dis_pixel(%s%s), %s, dis_t) : vec4(-1.0);\n" % [EPS_MODEL_ONLY, pat, uv, uv]
+	# Fließen ohne v0: Farbe und Alpha ersetzt, das folgende "ALPHA *= GFX_Alpha" (add_gfx_alpha) hebt die Teilung wieder auf
+	var tail = "\tif (Dis_Mode == 5 || Dis_Mode == 6) {\n\t\tALBEDO = clamp(dis_px.rgb, 0.0, 1.0);\n"
+	tail += "\t\tALPHA = clamp(dis_px.a, 0.0, 1.0) / max(GFX_Alpha, 0.0001);\n"
+	tail += "\t} else if (Dis_Mode == 4) {\n\t\tvec4 dis_b = dis_burn(vec4(ALBEDO, ALPHA), dis_px.x, dis_t);\n"
+	tail += "\t\tALBEDO = dis_b.rgb;\n\t\tALPHA = dis_b.a;\n"
+	tail += "\t} else if (dis_px.x >= 0.0) {\n\t\tALPHA = min(dis_px.x, 1.0);\n\t\tif (dis_px.y > 0.0) {\n"
+	tail += "\t\t\tALBEDO = Dis_Color * (1.0 + dis_px.x);\n\t\t}\n\t}\n"
 	var decl = DIS_GLSL.replace("%N%", str(DIS_TARGETS)).replace("%TIME%",
 		"" if timed else "uniform float Dis_Time = 0.0; // Elementzeit ms (vom Skript gesetzt)\n")
 	code = code.substr(0, end + 1) + tail + code.substr(end + 1)
 	code = code.substr(0, line_end + 1) + sample + code.substr(line_end + 1)
 	return code.substr(0, at) + decl + code.substr(at)
 
-static func dissolve_mode(parsed_data: Dictionary) -> int:
-	return DISSOLVE_SHADERS.get(str(parsed_data.get("ShaderFile", "")).strip_edges().replace("\\", "/").get_file(), 0)
+static func _sdr_name(parsed_data: Dictionary) -> String:
+	return str(parsed_data.get("ShaderFile", "")).strip_edges().replace("\\", "/").get_file().to_lower()
 
-# Werte ins Material (nur bei einem Auflöse-Shader und vorhandenem Muster; ohne Muster bliebe Stufe 1 leer)
-static func apply_dissolve(mat: Material, parsed_data: Dictionary) -> void:
+static func dissolve_mode(parsed_data: Dictionary) -> int:
+	return DISSOLVE_SHADERS.get(_sdr_name(parsed_data), 0)
+
+# Stufe-1-Textur eines Elements: ShaderTex, bei den Modell-Arten ohne ShaderTex die Textur der .sdr; null = keine
+static func eps_texture(parsed_data: Dictionary) -> Texture2D:
 	var mode = dissolve_mode(parsed_data)
-	if mode == 0 or not (mat is ShaderMaterial) or not DIS_MARK in str((mat as ShaderMaterial).shader.code if (mat as ShaderMaterial).shader != null else ""):
-		return
+	if mode == 0:
+		return null
 	var tex_raw = str(parsed_data.get("ShaderTex", "")).strip_edges()
 	var tex = preload("gfx_sources.gd").texture(tex_raw) if tex_raw != "" else null
-	if tex == null:
+	var sdr = _sdr_name(parsed_data)
+	if tex == null and mode >= EPS_MODEL_ONLY and EPS_STAGE1_TEX.has(sdr):
+		tex = preload("gfx_sources.gd").game_texture(EPS_STAGE1_TEX[sdr])
+	return tex
+
+# Werte ins Material. Auflösen / Brennen / Fließen nur mit Muster (ohne bliebe Stufe 1 leer), die Modell-Arten mit der Textur
+# der .sdr (sonst weiß); Modus ab 7 nur, wenn der Shader sie kennt (Ff_Ops, gfx_model_160.gd model_shader_code).
+# tex: Stufe-1-Textur schon bekannt (Modelle: beim Import gesetzt, null = keine), false = jetzt aus den Spieldaten holen
+static func apply_dissolve(mat: Material, parsed_data: Dictionary, tex = false) -> void:
+	var mode = dissolve_mode(parsed_data)
+	if mode == 0 or not (mat is ShaderMaterial) or (mat as ShaderMaterial).shader == null:
+		return
+	var code = (mat as ShaderMaterial).shader.code
+	if not DIS_MARK in code or (mode >= EPS_MODEL_ONLY and not "Ff_Ops" in code):
+		return
+	var sdr = _sdr_name(parsed_data)
+	if typeof(tex) == TYPE_BOOL:
+		tex = eps_texture(parsed_data)
+	if tex == null and mode < EPS_MODEL_ONLY:
 		return
 	var keys = PackedVector4Array()
-	keys.resize(8)
+	keys.resize(12)
 	var color = Vector3.ZERO
 	for block in parsed_data.get("_ps_consts", []):
 		var idx = int(str(block.get("PSConstIndex", "0")))
-		var init = _ps_value(block.get("PSConstValue", ""))
 		if idx == 2:
 			# Randfarbe: in den Daten fest (höchstens ein Ziel) -> letzter Wert
 			var tg: Array = block.get("_targets", [])
-			var v = _ps_value(tg[-1].get("PSConstValue", "")) if not tg.is_empty() else init
+			var v = _ps_value(tg[-1].get("PSConstValue", "")) if not tg.is_empty() else _ps_value(block.get("PSConstValue", ""))
 			color = Vector3(v.x, v.y, v.z)
-			continue
-		if idx != 0 and idx != 1:
-			continue
-		var b = idx * 4
-		var targets: Array = block.get("_targets", [])
-		var n = mini(targets.size(), DIS_TARGETS)
-		var total = 0.0
-		for j in n:
-			var iv = float(int(str(targets[j].get("PSInterval", "0"))))
-			if iv == 0.0:
-				total = 0.0
-				break
-			total += absf(iv)
-		keys[b] = Vector4(init.x, float(n), float(int(str(block.get("PSLoopCount", "0")))), total)
-		for j in n:
-			var iv = float(int(str(targets[j].get("PSInterval", "0"))))
-			var v = _ps_value(targets[j].get("PSConstValue", "")).x
-			var p = keys[b + 1 + (j >> 1)]
-			if j % 2 == 0:
-				p.x = iv
-				p.y = v
-			else:
-				p.z = iv
-				p.w = v
-			keys[b + 1 + (j >> 1)] = p
+		elif idx == 0:
+			_dis_track(keys, 0, block, 0)
+			_dis_track(keys, 8, block, 1)
+		elif idx == 1:
+			_dis_track(keys, 4, block, 0)
 	mat.set_shader_parameter("Dis_Mode", mode)
-	mat.set_shader_parameter("Dis_Tex", tex)
+	if tex != null:
+		mat.set_shader_parameter("Dis_Tex", tex)
 	mat.set_shader_parameter("Dis_Keys", keys)
 	mat.set_shader_parameter("Dis_Color", color)
+	if mode >= EPS_MODEL_ONLY:
+		var ops = FF_STAGES.get(sdr, [0, 0, 0, 0])
+		mat.set_shader_parameter("Ff_Ops", Vector4i(ops[0], ops[1], ops[2], ops[3]))
+		mat.set_shader_parameter("Eps_C", ps_consts_at(ps_const_blocks(parsed_data), 0.0))
+
+# Eine Spur (Anteil comp einer Konstante) ab keys[b]: Kopf (Startwert, Ziele, Durchläufe, Gesamtzeit), dann (Intervall, Wert)-Paare
+static func _dis_track(keys: PackedVector4Array, b: int, block: Dictionary, comp: int) -> void:
+	var init = _ps_value(block.get("PSConstValue", ""))
+	var targets: Array = block.get("_targets", [])
+	var n = mini(targets.size(), DIS_TARGETS)
+	var total = 0.0
+	for j in n:
+		var iv = float(int(str(targets[j].get("PSInterval", "0"))))
+		if iv == 0.0:
+			total = 0.0
+			break
+		total += absf(iv)
+	keys[b] = Vector4(init[comp], float(n), float(int(str(block.get("PSLoopCount", "0")))), total)
+	for j in n:
+		var iv = float(int(str(targets[j].get("PSInterval", "0"))))
+		var v = _ps_value(targets[j].get("PSConstValue", ""))[comp]
+		var p = keys[b + 1 + (j >> 1)]
+		if j % 2 == 0:
+			p.x = iv
+			p.y = v
+		else:
+			p.z = iv
+			p.w = v
+		keys[b + 1 + (j >> 1)] = p
+
+# PSConst-Blöcke zum Auswerten im Skript (Modelle, Modus ab 7): [Index, Startwert, Durchläufe, Gesamtzeit, Intervalle, Werte]
+static func ps_const_blocks(parsed_data: Dictionary) -> Array:
+	var out = []
+	for block in parsed_data.get("_ps_consts", []):
+		var iv = PackedInt32Array()
+		var vals = PackedVector4Array()
+		var total = 0
+		var endless = false
+		for tg in block.get("_targets", []):
+			var i = int(str(tg.get("PSInterval", "0")))
+			iv.append(i)
+			vals.append(_ps_value(tg.get("PSConstValue", "")))
+			endless = endless or i == 0
+			total += absi(i)
+		out.append([int(str(block.get("PSConstIndex", "0"))), _ps_value(block.get("PSConstValue", "")),
+			int(str(block.get("PSLoopCount", "0"))), 0 if endless else total, iv, vals])
+	return out
+
+# c0..c4 zur Elementzeit t_ms (g_GfxApplyPixelShaderConsts)
+static func ps_consts_at(blocks: Array, t_ms: float) -> PackedVector4Array:
+	var out = PackedVector4Array()
+	out.resize(5)
+	var tick = int(maxf(t_ms, 0.0))
+	for b in blocks:
+		var idx: int = b[0]
+		if idx < 0 or idx >= 5:
+			continue
+		var iv: PackedInt32Array = b[4]
+		var vals: PackedVector4Array = b[5]
+		if iv.is_empty():
+			out[idx] = b[1]
+			continue
+		var cur = tick
+		if b[3] != 0:
+			if b[2] < 0 or tick / b[3] < b[2]:
+				cur = tick % b[3]
+			else:
+				out[idx] = vals[-1]
+				continue
+		var acc = 0
+		var v = vals[-1]
+		for j in iv.size():
+			var prev: Vector4 = b[1] if j == 0 else vals[j - 1]
+			if iv[j] == 0:
+				v = prev + vals[j] * (cur * 0.001)
+				break
+			acc += absi(iv[j])
+			if cur > acc:
+				continue
+			if iv[j] < 0:
+				v = prev
+			else:
+				var co = float(acc - cur) / float(iv[j])
+				v = prev * co + vals[j] * (1.0 - co)
+			break
+		out[idx] = v
+	return out
 
 static func _ps_value(s) -> Vector4:
 	var p = str(s).split(",")

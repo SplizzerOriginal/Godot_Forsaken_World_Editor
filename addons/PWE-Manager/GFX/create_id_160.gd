@@ -60,6 +60,7 @@ func build_model_node(parent_node: Node, max_group_time: float) -> Node3D:
 	model.Alpha_Compare = _as_bool(parsed_data.get("AlphaCmp", "0"))
 	model.Z_Write = _as_bool(parsed_data.get("WriteZ", "0"))
 	model.Z_Test = preload("gfx_parser.gd").z_test_enabled(parent_node, parsed_data)
+	model.Shader_Tex = preload("gfx_parser.gd").eps_texture(parsed_data) # Pixel-Shader der .sdr: Stufe 1 beim Import
 	model.keypoints = _build_keypoints(parent_node, parsed_data)
 	model.rebuild_model()
 
