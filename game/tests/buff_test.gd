@@ -52,6 +52,14 @@ class FakeCasting:
 	func interrupt(_peer, p) -> bool:
 		interrupted.append(int(p["id"]))
 		return true
+	var buffs
+	var generated: Array = [] # genState: Fertigkeiten
+	# wie skill_cast.gd gen_state für die Tarnung: 4006 legt 2551 (Tempo -1,2 m/s, Schleier light 1)
+	func gen_state(p, id, time_ms, extra) -> int:
+		generated.append(id)
+		if id == 4006:
+			return 1 if buffs.apply(p, p["map"], 2551, [1.2, 1.5, 0.0], time_ms if time_ms > 0 else 30000, 100, p, false, extra) else 0
+		return 0
 
 class FakeCombat:
 	var killed: Array = [] # [Opfer, Zaubernder]
@@ -77,6 +85,7 @@ func _initialize() -> void:
 	buffs = Buffs.new(world, net, func(_s): pass)
 	buffs.combat = combat
 	buffs.casting = casting
+	casting.buffs = buffs
 	buffs.clock = func(): return now
 	var err = buffs.load_templates()
 	_check("Vorlagen geladen (%d Effekte) %s" % [buffs.states.size(), err], err == "" and buffs.states.size() > 3000)
@@ -98,6 +107,7 @@ func _initialize() -> void:
 	_base_values()
 	_shields(mage)
 	_look()
+	_stealth_ends()
 	_end()
 
 # Video-Fahrplan V9: Tarnung (74 Pirschender Schatten: invisible) und Verwandlung (2881 Werwolf: changeShape 44132,
@@ -127,6 +137,39 @@ func _look() -> void:
 		and not bool(msgs2[-1].get("look", {}).get("sneak", true)))
 	_check("V9 Werwolf-Verwandlung (2881): angelegt %s, look %s, Zauberzeit-Faktor %.2f; nach 15 s %s" % [str(ok2), str(shape), f, str(gone)],
 		ok2 and int(shape["shape"]) == 44132 and absf(f - 0.85) < 0.001 and int(gone["shape"]) == 0)
+
+# Tarnung wie der Spieltext (Video-Fahrplan V9, zweiter Teil): 74 legt über genState 4006 den Schleier 2551 an (light 1 =
+# 策划联入\减速.gfx, Tempo -1,2 m/s); der Angriffs-Bonus 684 und der Schleier enden mit dem ersten eigenen Treffer (Ende 3),
+# die Tarnung beim Getroffenwerden (5); ganz junge Effekte zählen ein Ereignis noch nicht. Zweiter Durchgang: getroffen
+# werden beendet die Tarnung und mit ihr den Schleier (gen_of)
+func _stealth_ends() -> void:
+	var p = {"id": 44, "name": "Pirscher", "map": "s9", "pos": Vector3.ZERO, "hp": 1000, "max_hp": 1000, "mp": 100, "max_mp": 100,
+		"level": 30, "class": 3, "race": 6}
+	world.players[44] = p
+	var ok = buffs.apply(p, "s9", 74, [60000.0, 0.0, 1.0, 0.0, 30.0], 30000, 100, p)
+	var ok2 = buffs.apply(p, "s9", 684, [0.68], 30000, 100, p)
+	var fresh = buffs.end_event(p, Buffs.END_HIT) # im selben Augenblick: zählt nicht
+	_advance(200)
+	var ids = func(): return p.get("buffs", []).map(func(b): return int(b["id"]))
+	var veil = ids.call().has(2551)
+	var light = int(buffs.states.get(2551, {}).get("light", -1))
+	var speed = float(Buffs.mods_of(p).get("speed", 0.0))
+	var dmg = float(Buffs.mods_of(p).get("dmg%", 0.0))
+	var hit = buffs.end_event(p, Buffs.END_HIT)
+	var after_hit = ids.call()
+	var be_hit = buffs.end_event(p, Buffs.END_BE_HIT)
+	var after = ids.call()
+	buffs.apply(p, "s9", 74, [60000.0, 0.0, 1.0, 0.0, 30.0], 30000, 100, p)
+	_advance(200)
+	var again = ids.call()
+	buffs.end_event(p, Buffs.END_BE_HIT)
+	var after2 = ids.call()
+	_check("V9 Tarnung endet wie im Spieltext: angelegt %s / %s, Schleier 2551 (genState %s, light %d) %s, Tempo %.1f, Schaden %.2f; sofort %s; Treffer -> %s (Bonus und Schleier weg), getroffen %s -> %s; neu %s, getroffen -> %s" % [
+		str(ok), str(ok2), str(casting.generated), light, str(veil), speed, dmg, str(fresh), str(after_hit), str(be_hit), str(after),
+		str(again), str(after2)],
+		ok and ok2 and casting.generated.has(4006) and veil and light == 1 and speed < -1.0 and dmg > 0.0 and not fresh and hit
+		and not after_hit.has(684) and after_hit.has(74) and not after_hit.has(2551) and be_hit and not after.has(74)
+		and again.has(74) and again.has(2551) and after2.is_empty())
 
 # B24: Schilde fangen Schaden auf - Finsterer Schutz (109, magicShield 50 %, Vorrat 20 % des max. Manas laut Client-Text),
 # Seelenschild (1303, hpShield 75 %); leer -> Effekt weg; Schaden über Zeit (Brennen) wird ebenso kleiner (hit absorb)
@@ -363,6 +406,7 @@ func _check(what: String, ok: bool) -> void:
 	print("STATUSEFFEKTE-TEST: ", "ok      " if ok else "FEHLER  ", what)
 
 func _end() -> void:
+	casting.buffs = null # Kreis buffs <-> casting lösen
 	print("STATUSEFFEKTE-TEST %s (%d Prüfungen)" % ["OK" if failures == 0 else "FEHLER", checks])
 	quit(0 if failures == 0 else 1)
 

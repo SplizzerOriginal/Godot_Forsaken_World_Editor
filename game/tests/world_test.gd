@@ -78,7 +78,7 @@ extends SceneTree
 # Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr); Aktions-GFX blenden am
 # Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7), Farben der Schichten wie das Original,
 # ganz durchsichtige (Unter-)GFX unsichtbar (Ring von Ermorden), Bildfolgen ab StartTime (Kehlenschnitt), Auflöse-Shader
-# 溶解*.sdr eingestellt (Lykan-Kehlenschnitt);
+# 溶解*.sdr eingestellt (Lykan-Kehlenschnitt), Fließen 流动.sdr und die Modell-Arten 高光 / streamlight eingestellt;
 # ohne Ausrüstung bei den Giftjagdhunden sterben (Win_Message4), "Wiederbeleben"
 # bringt die Figur zum Wiederbelebungspunkt.
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
@@ -2545,8 +2545,9 @@ func _shape(w) -> void:
 		r["code"] == Proto.Code.OK and shape == 44132 and ecm.ends_with("狼人男变身.ecm") and act != "" and hidden and back)
 
 # Tarnung (Video-Fahrplan V9): Pirschender Schatten (182) setzt look sneak; die eigene Figur blendet in 2 s auf halb
-# durchsichtig (Tarn-Varianten der Figur-Shader, sneak_alpha 0,5 - auch unter GL), erneut eingesetzt wieder deckend
-# mit den alten Materialien
+# durchsichtig (Tarn-Varianten der Figur-Shader, sneak_alpha 0,5 - auch unter GL; je Netz zuerst ein Tiefen-Durchgang
+# SNEAK_DEPTH mit kleinerer render_priority, die Farbe als next_pass), dazu der Schleier 2551 (genState 4006, GFX light 1
+# 减速.gfx an der Figur); erneut eingesetzt wieder deckend mit den alten Materialien, Schleier weg
 func _sneak(w) -> void:
 	var r = await w.session.debug_skill(182, 1)
 	await _until(func(): return w.skill_info.has("182"), 3.0)
@@ -2558,17 +2559,27 @@ func _sneak(w) -> void:
 	var model = w.player.model
 	var mats: Array = model.get_meta(SneakFade.META, []) if model != null else []
 	var alphas = {}
+	var depth_ok = 0
 	for e in mats:
 		alphas[snappedf(float((e[3] as ShaderMaterial).get_shader_parameter("sneak_alpha")), 0.01)] = true
+		var dep = e[4] as ShaderMaterial if e.size() > 4 else null
+		if dep != null and dep.next_pass == e[3] and "SNEAK_DEPTH" in dep.shader.code and dep.render_priority < (e[3] as Material).render_priority:
+			depth_ok += 1
+	var ids = func(): return w.buffs.get(w.my_id, []).map(func(b): return int(b[0]))
+	var veil = ids.call().has(2551)
+	var veil_gfx = w._buff_gfx.get(w.my_id, {}).get("nodes", {}).has(1)
 	var cur = w.player.sneak.cur
 	await _until(func(): return w.casting.is_empty(), 3.0)
 	w.use_skill(182) # Schalter aus
 	await _until(func(): return not w.player.sneak.on, 6.0)
 	await create_timer(2.4).timeout
 	var back = model != null and not model.has_meta(SneakFade.META) and w.player.sneak.cur == 0.0
-	_check("V9 Tarnung (182): an %s, Durchsichtigkeit %.2f, %d Figur-Materialien getauscht (sneak_alpha %s); aus: deckend mit alten Materialien %s (an %s, Rest %s)" % [
-		str(r["code"] == Proto.Code.OK), cur, mats.size(), str(alphas.keys()), str(back), str(w.player.sneak.on), str(w.player.sneak.cur)],
-		r["code"] == Proto.Code.OK and absf(cur - 0.5) < 0.01 and mats.size() >= 3 and alphas.keys() == [0.5] and back)
+	var veil_gone = not ids.call().has(2551)
+	_check("V9 Tarnung (182): an %s, Durchsichtigkeit %.2f, %d Figur-Materialien getauscht (sneak_alpha %s, mit Tiefen-Durchgang %d), Schleier 2551 %s mit GFX %s; aus: deckend mit alten Materialien %s (an %s, Rest %s), Schleier weg %s" % [
+		str(r["code"] == Proto.Code.OK), cur, mats.size(), str(alphas.keys()), depth_ok, str(veil), str(veil_gfx), str(back), str(w.player.sneak.on),
+		str(w.player.sneak.cur), str(veil_gone)],
+		r["code"] == Proto.Code.OK and absf(cur - 0.5) < 0.01 and mats.size() >= 3 and alphas.keys() == [0.5] and depth_ok == mats.size()
+		and veil and veil_gfx and back and veil_gone)
 
 # Gebet (Z2) im Laufen: kein Zauberbalken, keine Aktion, die Figur läuft weiter; Mana +25 %, Effekt 1113 mit dem GFX
 # light 16 (免疫控制技.gfx: der blaue Kreis an den Füßen)
@@ -3023,6 +3034,7 @@ func _mage_fireball(w) -> void:
 	await _gfx_colors(w)
 	await _gfx_hide(w)
 	await _gfx_dissolve(w)
+	await _gfx_pixel_shaders(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -3317,7 +3329,7 @@ func _gfx_dissolve(w) -> void:
 			var mat = (gi as GeometryInstance3D).material_override
 			if not (mat is ShaderMaterial) or mat.shader == null:
 				continue
-			code_ok = code_ok and "dis_alpha(texture(Dis_Tex" in mat.shader.code
+			code_ok = code_ok and "dis_pixel(" in mat.shader.code
 			var m = mat.get_shader_parameter("Dis_Mode")
 			if mode > 0:
 				want += 1
@@ -3335,6 +3347,75 @@ func _gfx_dissolve(w) -> void:
 		ok, want, off_ok, off, str(hou), str(code_ok)],
 		want == 10 and ok == want and off >= 2 and off_ok == off and hou.is_equal_approx(Vector4(0, 4, 1, 910)) and code_ok)
 	await _frames(2)
+
+# Weitere Pixel-Shader der Elemente (gfx_parser.gd PIXEL-SHADER DER ELEMENTE):
+#  - Fließen (流动.sdr) am Treffer von Stich-Überfall 刺击奇袭_击中效果.gfx: 4 Elemente mit Dis_Mode 5 und Muster, Spur c0.g
+#    (Dis_Keys ab 8) mit derselben Kopfzeile wie c0.r
+#  - Modell-Arten am Lykan-Schatten 暗伤模型4.gfx: 高光 = feste Stufen (Dis_Mode 7, Ops SELECTARG1 / ADDSIGNED), streamlight
+#    (Dis_Mode 9) mit c0..c4 aus dem Skript (c2 = 1 nach 0 Durchläufen, c1 läuft 0 -> 1 in 4 s: bei 2 s 0,5)
+func _gfx_pixel_shaders(w) -> void:
+	var scene: PackedScene = w.attack_fx._scene("人物/击中/刺击奇袭_击中效果.gfx")
+	var fluid = 0
+	var fluid_ok = 0
+	if scene != null:
+		var g = scene.instantiate()
+		w.add_child(g)
+		for el in g.get_children():
+			var d = el.get("parsed_data")
+			if typeof(d) != TYPE_DICTIONARY or GfxParserScript.dissolve_mode(d) != 5:
+				continue
+			fluid += 1
+			for mat in _element_materials(el):
+				var keys = mat.get_shader_parameter("Dis_Keys")
+				if mat.get_shader_parameter("Dis_Mode") == 5 and mat.get_shader_parameter("Dis_Tex") != null and keys != null \
+						and keys[8].y == keys[0].y and keys[8].w == keys[0].w and keys[0].y >= 1.0:
+					fluid_ok += 1
+				break
+		g.queue_free()
+	var hl = 0
+	var hl_ok = 0
+	var sl_c = PackedVector4Array()
+	var sl_mid = -1.0
+	var model = w.attack_fx._scene("人物/技能/狼人/暗伤模型4.gfx")
+	if model != null:
+		var g = model.instantiate()
+		w.add_child(g)
+		await _frames(3)
+		for el in g.get_children():
+			var d = el.get("parsed_data")
+			if typeof(d) != TYPE_DICTIONARY:
+				continue
+			var mode = GfxParserScript.dissolve_mode(d)
+			if mode != 7 and mode != 9:
+				continue
+			var mats = _element_materials(el)
+			if mode == 7:
+				hl += 1
+				if not mats.is_empty() and mats[0].get_shader_parameter("Dis_Mode") == 7 and mats[0].get_shader_parameter("Ff_Ops") == Vector4i(0x18, 0x18, 0x58, 0x58) \
+						and mats[0].get_shader_parameter("Dis_Tex") != null and "ff_op(" in mats[0].shader.code:
+					hl_ok += 1
+			elif not mats.is_empty() and mats[0].get_shader_parameter("Dis_Mode") == 9:
+				sl_c = mats[0].get_shader_parameter("Eps_C")
+				sl_mid = GfxParserScript.ps_consts_at(GfxParserScript.ps_const_blocks(d), 2000.0)[1].x
+		g.queue_free()
+	_check("Pixel-Shader: Fließen (刺击奇袭) %d / %d eingestellt, 高光 am Lykan-Schatten %d / %d, streamlight c2 %s, c1 bei 2 s %.2f" % [
+		fluid_ok, fluid, hl_ok, hl, str(sl_c[2] if sl_c.size() > 2 else null), sl_mid],
+		fluid == 4 and fluid_ok == fluid and hl == 2 and hl_ok == hl and sl_c.size() == 5 and is_equal_approx(sl_c[2].x, 1.0)
+		and absf(sl_mid - 0.5) < 0.01)
+	await _frames(2)
+
+# Materialien eines Elements: material_override, sonst die Oberflächen (Modelle, gfx_model_160.gd)
+func _element_materials(el: Node) -> Array:
+	var out = []
+	for gi in el.find_children("*", "GeometryInstance3D", true, false):
+		if gi.material_override is ShaderMaterial:
+			out.append(gi.material_override)
+		elif gi is MeshInstance3D and gi.mesh != null:
+			for s in gi.mesh.get_surface_count():
+				var m = gi.get_surface_override_material(s)
+				if m is ShaderMaterial:
+					out.append(m)
+	return out
 
 # Linsenreflex der Sonne (Video-Fahrplan V8, CECSunMoon::RenderSolarFlare): Bilder der Spieldaten geladen; mittags mit einer
 # Prüfkamera 150 m über der Spielerkamera: Blick in die Sonne -> Sicht voll und Flecken im Bild, eine Wand (Ebene 1) davor -> keine
