@@ -188,6 +188,7 @@ func _run(game: Node) -> void:
 		return
 	_check("Map hat Licht (%s)" % ("aus dem Import" if w.light_added == "" else "ergänzt: " + w.light_added),
 		w.map_root.get_node_or_null("Sun") is DirectionalLight3D and w.map_root.get_node_or_null("Environment") is WorldEnvironment)
+	await _zone(w)
 	await _physics(20)
 	var p = w.player
 	var start = p.global_position
@@ -3421,6 +3422,25 @@ func _gfx_pixel_shaders(w) -> void:
 		fluid == 4 and fluid_ok == fluid and hl == 2 and hl_ok == hl and sl_c.size() == 5 and is_equal_approx(sl_c[2].x, 1.0)
 		and absf(sl_mid - 0.5) < 0.01)
 	await _frames(2)
+
+# Gebietsname beim Betreten (Video-Fahrplan V10): nach dem Eintritt zeigt Win_Zone den Namen des obersten Gebiets am Ort
+# (precinct top_at; am Start in s9 das Ritterlager), fängt keine Maus und ist nach 5 s wieder weg - im selben Gebiet kommt
+# es nicht wieder
+func _zone(w) -> void:
+	var t0 = Time.get_ticks_msec()
+	await _until(func(): return w.hud.zone_text() != "", 3.0)
+	var shown_ms = Time.get_ticks_msec() - t0
+	var pos = w.player.global_position
+	var want = str(w.precinct.top_at(pos.x, pos.z).get("name", ""))
+	var text = w.hud.zone_text()
+	var d = w.hud.dlg(w.hud.ZONE)
+	var no_mouse = d != null and d.mouse_filter == Control.MOUSE_FILTER_IGNORE
+	await _until(func(): return w.hud.zone_text() == "", 7.0)
+	var gone_ms = Time.get_ticks_msec() - t0
+	await create_timer(1.0).timeout
+	_check("Gebietsname beim Betreten: '%s' nach %d ms (Gebiet am Ort '%s'), fängt keine Maus %s, weg nach %d ms, bleibt weg %s" % [
+		text, shown_ms, want, str(no_mouse), gone_ms, str(w.hud.zone_text() == "")],
+		want != "" and text == want and no_mouse and gone_ms >= 4500 and gone_ms <= 6500 and w.hud.zone_text() == "")
 
 # Materialien eines Elements: material_override, sonst die Oberflächen (Modelle, gfx_model_160.gd)
 func _element_materials(el: Node) -> Array:
