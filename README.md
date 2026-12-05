@@ -11,7 +11,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering, stealthed assassins keep their daggers in hand</summary>
+
+**Interface**
+- Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
+  world), in the frame of the selected interface style.
 
 **Stealth**
 - Stealthed assassins keep their daggers in their hands. They used to put them away six seconds after casting
