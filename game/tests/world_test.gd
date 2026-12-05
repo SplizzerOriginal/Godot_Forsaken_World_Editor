@@ -2547,12 +2547,15 @@ func _shape(w) -> void:
 # Tarnung (Video-Fahrplan V9): Pirschender Schatten (182) setzt look sneak; die eigene Figur blendet in 2 s auf halb
 # durchsichtig (Tarn-Varianten der Figur-Shader, sneak_alpha 0,5 - auch unter GL; je Netz zuerst ein Tiefen-Durchgang
 # SNEAK_DEPTH mit kleinerer render_priority, die Farbe als next_pass), dazu der Schleier 2551 (genState 4006, GFX light 1
-# 减速.gfx an der Figur); erneut eingesetzt wieder deckend mit den alten Materialien, Schleier weg
+# 减速.gfx an der Figur); der Assassine hält die Waffen in der Hand, auch außerhalb des Kampfes; erneut eingesetzt wieder
+# deckend mit den alten Materialien, Schleier weg, Waffen am Ruheplatz
 func _sneak(w) -> void:
 	var r = await w.session.debug_skill(182, 1)
 	await _until(func(): return w.skill_info.has("182"), 3.0)
 	_seen(w.hud, [182]) # nicht unter "Neue Fertigkeiten" (Prüfung nach dem Wiedereintritt)
 	await _until(func(): return not w.player.fighting and w.casting.is_empty(), 10.0)
+	var was_thief = w.player.thief
+	w.player.thief = true # die Testfigur ist Krieger: wie ein Assassine (Waffen bleiben getarnt in der Hand)
 	w.use_skill(182)
 	await _until(func(): return w.player.sneak.on, 6.0)
 	await create_timer(2.4).timeout
@@ -2568,6 +2571,18 @@ func _sneak(w) -> void:
 	var ids = func(): return w.buffs.get(w.my_id, []).map(func(b): return int(b[0]))
 	var veil = ids.call().has(2551)
 	var veil_gfx = w._buff_gfx.get(w.my_id, {}).get("nodes", {}).has(1)
+	var hands = func() -> Array: # [in der Hand, Waffen]
+		var n = [0, 0]
+		var sk = model.get_node_or_null("Skeleton3D") if model != null else null
+		for a in sk.get_children() if sk != null else []:
+			if a is BoneAttachment3D and a.has_meta("hand_bone") and str(a.get_meta("rest_bone", "")) != "":
+				n[1] += 1
+				if a.bone_name == str(a.get_meta("hand_bone")):
+					n[0] += 1
+		return n
+	await _until(func(): return not w.player.fighting, 8.0) # nach dem Zaubern 6 s "im Kampf": danach steckten die Waffen weg
+	var held = hands.call()
+	var fighting = w.player.fighting
 	var cur = w.player.sneak.cur
 	await _until(func(): return w.casting.is_empty(), 3.0)
 	w.use_skill(182) # Schalter aus
@@ -2575,11 +2590,14 @@ func _sneak(w) -> void:
 	await create_timer(2.4).timeout
 	var back = model != null and not model.has_meta(SneakFade.META) and w.player.sneak.cur == 0.0
 	var veil_gone = not ids.call().has(2551)
-	_check("V9 Tarnung (182): an %s, Durchsichtigkeit %.2f, %d Figur-Materialien getauscht (sneak_alpha %s, mit Tiefen-Durchgang %d), Schleier 2551 %s mit GFX %s; aus: deckend mit alten Materialien %s (an %s, Rest %s), Schleier weg %s" % [
-		str(r["code"] == Proto.Code.OK), cur, mats.size(), str(alphas.keys()), depth_ok, str(veil), str(veil_gfx), str(back), str(w.player.sneak.on),
-		str(w.player.sneak.cur), str(veil_gone)],
+	var held_after = hands.call()
+	w.player.thief = was_thief
+	_check("V9 Tarnung (182): an %s, Durchsichtigkeit %.2f, %d Figur-Materialien getauscht (sneak_alpha %s, mit Tiefen-Durchgang %d), Schleier 2551 %s mit GFX %s, Waffen in der Hand %d / %d (im Kampf %s); aus: deckend mit alten Materialien %s (an %s, Rest %s), Schleier weg %s, Waffen in der Hand %d / %d" % [
+		str(r["code"] == Proto.Code.OK), cur, mats.size(), str(alphas.keys()), depth_ok, str(veil), str(veil_gfx), held[0], held[1], str(fighting),
+		str(back), str(w.player.sneak.on), str(w.player.sneak.cur), str(veil_gone), held_after[0], held_after[1]],
 		r["code"] == Proto.Code.OK and absf(cur - 0.5) < 0.01 and mats.size() >= 3 and alphas.keys() == [0.5] and depth_ok == mats.size()
-		and veil and veil_gfx and back and veil_gone)
+		and veil and veil_gfx and back and veil_gone and held[1] > 0 and held[0] == held[1] and not fighting
+		and (held_after[0] == 0 or w.player.fighting))
 
 # Gebet (Z2) im Laufen: kein Zauberbalken, keine Aktion, die Figur läuft weiter; Mana +25 %, Effekt 1113 mit dem GFX
 # light 16 (免疫控制技.gfx: der blaue Kreis an den Füßen)
