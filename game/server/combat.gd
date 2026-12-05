@@ -162,6 +162,7 @@ func attack(peer: int, p: Dictionary, id: int) -> Array:
 		return [Proto.Code.ATTACK_INVALID, {}]
 	if buffs != null:
 		buffs.break_sneak(p) # Angriff beendet die Tarnung (Video-Fahrplan V9)
+		buffs.end_event(p, Buffs.END_ATTACK)
 	var now = Time.get_ticks_msec() / 1000.0
 	var keep = p.get("attack", {})
 	p["attack"] = {"id": id, "next": maxf(now, float(keep.get("next", 0.0)))}
@@ -267,8 +268,20 @@ func hit_monster(peer: int, p: Dictionary, nm, o: Dictionary, r: Dictionary, now
 		msg["absorb"] = r["absorb"]
 	msg.merge(extra)
 	_to_viewers(p["map"], o["pos"], "hit", msg)
+	_hit_events(p, o, r)
 	if int(o["hp"]) <= 0:
 		_monster_dies(peer, p, nm, o, now)
+
+# Endbedingungen der Effekte (buffs.gd END_EVENTS) bei einem Schlag: der Angreifer hat getroffen (z.B. der Angriffs-Bonus der
+# Tarnung endet), der Getroffene wurde getroffen / verletzt (z.B. Tarnung, Schlaf)
+func _hit_events(att: Dictionary, vic: Dictionary, r: Dictionary) -> void:
+	if buffs == null or r.get("miss", false):
+		return
+	buffs.end_event(att, Buffs.END_HIT)
+	if int(vic.get("hp", 0)) > 0:
+		buffs.end_event(vic, Buffs.END_BE_HIT)
+		if int(r.get("dmg", 0)) > 0:
+			buffs.end_event(vic, Buffs.END_HURT)
 
 # Schilde des Getroffenen (buffs.gd shield, B24): r["dmg"] wird kleiner, r["absorb"] = aufgefangen
 func _absorb(vic: Dictionary, r: Dictionary) -> void:
@@ -329,7 +342,8 @@ static func roll_energy(soul: Array) -> Array:
 func _monsters(nm, map_name: String, now: float) -> void:
 	var near = []
 	for p in world.players.values():
-		if p["map"] == map_name and not p.get("dead", false) and not Buffs.sneaking(p): # getarnt: kein Monster bemerkt ihn
+		# auch getarnt: "Stealth is only effective against players, monsters can still see you" (Spieltext der Tarnung)
+		if p["map"] == map_name and not p.get("dead", false):
 			near.append(p)
 	for o in nm.objects.values():
 		if o["npc"] or o.get("mine", false):
@@ -403,6 +417,7 @@ func _fight(nm, o: Dictionary, now: float) -> void:
 	if int(r.get("absorb", 0)) > 0:
 		msg["absorb"] = r["absorb"]
 	_to_viewers(p["map"], p["pos"], "hit", msg)
+	_hit_events(o, p, r)
 	if int(p["hp"]) <= 0:
 		_player_dies(peer, p)
 

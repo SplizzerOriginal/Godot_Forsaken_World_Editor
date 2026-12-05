@@ -226,6 +226,7 @@ func _begin(peer: int, p: Dictionary, sk: Dictionary, level: int, ctx: Dictionar
 	target = int(o["id"])
 	if buffs != null:
 		buffs.break_sneak(p) # eine Fertigkeit beendet die Tarnung (Video-Fahrplan V9)
+		buffs.end_event(p, Buffs.END_ATTACK) # Effekte, die mit dem eigenen Angriff enden
 	var time_f = Buffs.skill_time_factor(p) # Werwolf-Verwandlung: 15 % schneller
 	var total = int(round(total_time(sk, ctx) * time_f))
 	var c = {"id": id, "level": level, "target": target, "kind": tr[0], "start": now, "pos": p["pos"], "idx": 0, "ctx": ctx,
@@ -278,7 +279,21 @@ func deliver_buff(p: Dictionary, id: int, level: int) -> int:
 	var sk: Dictionary = templates.get(id, {})
 	if sk.is_empty() or buffs == null:
 		return 0
-	var ctx = _ctx(p, sk, maxi(1, level))
+	var n = _skill_states(p, sk, maxi(1, level), 0, {})
+	log_line.call("Fertigkeit: %s bekommt %d (%s) als Belohnung, %d Effekt(e)" % [p["name"], id, sk["name"], n])
+	return n
+
+# genState eines Effekts (buffs.gd _gen_state): die Effekte der Fertigkeit id auf Stufe 1 auf die Figur; time_ms > 0 ersetzt
+# ihre Dauer; extra z.B. gen_of (gehört zum erzeugenden Effekt) -> Anzahl. Tarnung 74 -> 4006 -> 2551 (Schleier, langsamer)
+func gen_state(p: Dictionary, id: int, time_ms: int, extra: Dictionary) -> int:
+	var sk: Dictionary = templates.get(id, {})
+	if sk.is_empty() or buffs == null:
+		return 0
+	return _skill_states(p, sk, 1, time_ms, extra)
+
+# Alle Effekte einer Fertigkeit ohne Zaubern auf die Figur (ohne Erfolgs-Formel 100 %) -> Anzahl angelegter
+func _skill_states(p: Dictionary, sk: Dictionary, level: int, time_ms: int, extra: Dictionary) -> int:
+	var ctx = _ctx(p, sk, level)
 	var n = 0
 	for e in sk["states"]:
 		var f = str(e["chance"]).strip_edges()
@@ -288,9 +303,11 @@ func deliver_buff(p: Dictionary, id: int, level: int) -> int:
 		var values = []
 		for x in e["data"]:
 			values.append(float(Expr.value(str(x), ctx, 0.0)) if str(x).strip_edges() != "" else 0.0)
-		if buffs.apply(p, p["map"], int(e["id"]), values, int(Expr.value(str(e["time"]), ctx, 0)), chance, p, false, _mob(sk)):
+		var t = time_ms if time_ms > 0 else int(Expr.value(str(e["time"]), ctx, 0))
+		var more = _mob(sk)
+		more.merge(extra)
+		if buffs.apply(p, p["map"], int(e["id"]), values, t, chance, p, false, more):
 			n += 1
-	log_line.call("Fertigkeit: %s bekommt %d (%s) als Belohnung, %d Effekt(e)" % [p["name"], id, sk["name"], n])
 	return n
 
 # genMob-Werte der Fertigkeit für ihre Effekte (buffs.gd _gen_mob; Tabelle skillmob wie GetGenMobParam) -> extra

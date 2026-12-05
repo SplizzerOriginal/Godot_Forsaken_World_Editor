@@ -16,7 +16,8 @@ extends RefCounted
 #   7 Zeit zurücksetzen (wenn länger), 8 längere Gesamtzeit, 9 irgendein Wert größer, 10 Zeit addieren, sonst
 #   (0, 3) längere Restzeit ersetzt.
 #   Beginn: begin[0] 1 = sofort, 2 = nach begin_param[0] ms; andere Auslöser (Treffer, Zustand ...) noch nicht.
-# Ende: Zeit abgelaufen, Tod (end[6] leer = OVER_DEATH), Kampf (end[4] "true" = OVER_COMBAT), Monster zurück am
+# Ende: Zeit abgelaufen, Tod (end[6] leer = OVER_DEATH), Kampf (end[4] "true" = OVER_COMBAT), Ereignisse (end[0..2] mit
+#   end_param = Anzahl, END_EVENTS: eigener Angriff / Treffer, getroffen werden, Schaden nehmen; end_event), Monster zurück am
 #   Geburtsort, Figur verlässt die Welt - Effekte mit offline_save bleiben (store / restore, Tabelle buffs; Restzeit
 #   bleibt stehen, mit offline_timing läuft sie weiter).
 # Wirkungen (Werte der Arten mit "正负属性" im Editor: Parameter 0 = abziehen, EffectStub FLAG_SIGNED):
@@ -43,10 +44,14 @@ extends RefCounted
 #     Noch nicht: Ende nach n Treffern (end 5, z.B. 流音守护) bzw. unter n % Mana (end 12).
 #   Aussehen (Video-Fahrplan V9): invisible (潜行, Pirschender Schatten / Mondnebel) und changeShape (变身, Wert = Vorlage
 #     CHANGE_SHAPE_ESSENCE, z.B. 44132 Werwolf-Verwandlung) -> look_of {sneak, shape} in jeder Meldung buffs; getarnte
-#     Spieler bemerkt kein Monster (combat.gd), ein eigener Angriff oder eine Fertigkeit beendet die Tarnung (break_sneak);
+#     Spieler sehen Monster weiter ("Stealth is only effective against players, monsters can still see you" im Spieltext),
+#     ein eigener Angriff oder eine Fertigkeit beendet die Tarnung (break_sneak), ebenso getroffen werden (end_event);
 #     modifySkillTimeByS (Verhältnis, z.B. 0,15 der Werwolf-Verwandlung): Zauberzeiten um diesen Anteil kürzer
 #     (skill_time_factor, skill_cast.gd)
-#   übrige (genState, clearCoolDown ... -> F10): Effekt liegt und zählt, wirkt aber noch nicht (einmal im Log)
+#   genState (Wert = Dauer ms, 0 = die der Fertigkeit; param = Fertigkeit): legt die Effekte dieser Fertigkeit auf den
+#     Träger (skill_cast.gd gen_state), z.B. Tarnung 74 -> 4006 -> 2551 "隐身用减速": Tempo -30 % und light 1 = 策划联入\减速.gfx,
+#     der blaue Schleier am Boden. Sie gehören zum erzeugenden Effekt (gen_of): endet er, enden sie mit.
+#   übrige (clearCoolDown ... -> F10): Effekt liegt und zählt, wirkt aber noch nicht (einmal im Log)
 # Passive Fertigkeiten / Schalter (F7): apply(..., extra) markiert Effekte mit passive (Dauer-Effekt einer passiven
 #   Fertigkeit: nicht bannbar, bleibt über den Tod) bzw. switch (Schalter: an, solange einer seiner Effekte liegt;
 #   Meldung skill_switch {id, on}); switch_off / remove_passive entfernen sie.
@@ -92,6 +97,17 @@ const SEALS = {"stun": ["idle", "root", "silent", "melee"], "stop": ["root"], "s
 	"diet": ["diet"], "disArm": ["disarm"], "invincible": ["invincible"]}
 const SEAL_KEYS = ["root", "silent", "melee", "idle", "diet", "disarm", "invincible"]
 const MIN_TIME = 500 # ms
+# Endbedingungen aus Ereignissen (end[0..2], end_param = Anzahl; die Codes des FW-Editors weichen von der älteren statefilter-
+# Aufzählung ab, erschlossen aus den Namen der Effekte): 3 = eigener Treffer (684 / 581 "nächster Angriff aus der Tarnung",
+# 77 "die nächsten drei Angriffe" mit 3), 5 = getroffen werden (381 "Ausweichen sinkt, endet beim Getroffenwerden", Schlaf),
+# 6 = Schaden nehmen, 19 = eigener Angriff / eigene Fertigkeit (74 Tarnung). Spieltext der Tarnung: "Stealth ends when you
+# attack or are attacked."
+const END_HIT = 3
+const END_BE_HIT = 5
+const END_HURT = 6
+const END_ATTACK = 19
+const END_EVENTS = [END_HIT, END_BE_HIT, END_HURT, END_ATTACK]
+const FRESH_MS = 50 # so junge Effekte zählen ein Ereignis noch nicht (end_event)
 const COMBAT_TIME = 10.0 # s wie combat.gd
 
 var world # world.gd
@@ -106,6 +122,7 @@ var kinds = {} # hs -> {name, signed}
 var clock: Callable # Tests: eigene Uhr (ms), sonst Time.get_ticks_msec
 var _holders = {} # ID des Trägers -> [Träger, Map]
 var _unsupported = {}
+var _gid = 0 # Nummer erzeugender Effekte (genState: gen_of)
 
 
 func _init(p_world, p_net, p_log: Callable) -> void:
@@ -275,7 +292,7 @@ func apply(obj: Dictionary, map_name: String, state_id: int, values: Array, time
 				_remove(obj, old)
 	var b = {"id": state_id, "src": src_id, "stack": 1, "start": now, "time": t, "end": now + t if time_type == 1 else 0,
 		"next": now + 1000, "active": false, "first": first, "effects": effects, "map": map_name, "values": values.duplicate(),
-		"death_end": str(st["end"][6]) == "", "combat_end": str(st["end"][4]) == "true"}
+		"death_end": str(st["end"][6]) == "", "combat_end": str(st["end"][4]) == "true", "ends": _ends_of(st)}
 	b.merge(extra)
 	match str(st["begin"][0]):
 		"1":
@@ -296,6 +313,16 @@ func apply(obj: Dictionary, map_name: String, state_id: int, values: Array, time
 		_activate(obj, b)
 	_changed(obj)
 	return true
+
+# Ereignis-Endbedingungen einer Vorlage -> {Code: Anzahl}
+static func _ends_of(st: Dictionary) -> Dictionary:
+	var out = {}
+	var params: Array = st.get("end_param", [])
+	for i in 3:
+		var code = str(st["end"][i]).to_int()
+		if code in END_EVENTS:
+			out[code] = maxi(1, str(params[i]).to_int() if i < params.size() else 1)
+	return out
 
 static func _restart(b: Dictionary, t: int, time_type: int, now: int) -> void:
 	b["start"] = now
@@ -318,8 +345,24 @@ func _take(obj: Dictionary, b: Dictionary, e: Dictionary) -> void:
 		_instant(obj, b, e)
 	elif n in SHIELDS:
 		e["pool"] = float(e.get("pool", 0.0)) + absf(float(e["value"])) # je Stapel dazu
+	elif n == "genState":
+		_gen_state(obj, b, e)
 	elif not n in PERIODIC and not n in KNOWN_NOOP:
 		_note(e)
+
+# genState: Effekte der Fertigkeit param auf den Träger, verbunden mit dem erzeugenden Effekt (gen_of; ein Schalter nimmt sie
+# mit aus)
+func _gen_state(obj: Dictionary, b: Dictionary, e: Dictionary) -> void:
+	if casting == null or not casting.has_method("gen_state") or not _is_player(obj):
+		_note(e)
+		return
+	if not b.has("gid"):
+		_gid += 1
+		b["gid"] = _gid
+	var extra = {"gen_of": int(b["gid"])}
+	if b.has("switch"):
+		extra["switch"] = b["switch"]
+	casting.gen_state(obj, int(e["param"]), int(absf(float(e["value"]))), extra)
 
 # Schilde fangen vom Schaden auf (in der Reihenfolge der Effekte): je Schild param % des noch übrigen Schadens, höchstens
 # sein Vorrat; ein leerer Schild endet. -> aufgefangene Menge
@@ -361,9 +404,14 @@ func _note(e: Dictionary) -> void:
 # ====================================================
 func _remove(obj: Dictionary, b: Dictionary) -> void:
 	var list: Array = obj.get("buffs", [])
+	if not b in list:
+		return
 	list.erase(b)
 	if b.get("active", false):
 		_recalc(obj)
+	if b.has("gid"): # von ihm erzeugte Effekte (genState) enden mit
+		for x in list.filter(func(x): return int(x.get("gen_of", 0)) == int(b["gid"])):
+			_remove(obj, x)
 	if list.is_empty():
 		_holders.erase(_key(obj))
 
@@ -602,6 +650,8 @@ func _hurt(obj: Dictionary, b: Dictionary, amount: int, can_kill: bool) -> void:
 	_to_viewers(obj, b["map"], "hit", msg)
 	if player:
 		_push_stats(obj)
+	if amount > 0 and int(obj["hp"]) > 0:
+		end_event(obj, END_HURT)
 	if int(obj["hp"]) <= 0 and combat != null:
 		if player:
 			combat.player_killed(obj)
@@ -828,6 +878,26 @@ static func sneaking(obj: Dictionary) -> bool:
 # -> true, wenn eine Tarnung endete
 func break_sneak(obj: Dictionary) -> bool:
 	var gone = obj.get("buffs", []).filter(func(b): return b["effects"].any(func(e): return e["name"] == "invisible"))
+	for b in gone:
+		_remove(obj, b)
+	if not gone.is_empty():
+		_changed(obj)
+	return not gone.is_empty()
+
+# Ereignis an einer Figur / einem Monster (combat.gd, skill_cast.gd, Schaden über Zeit): Effekte mit dieser Endbedingung
+# (END_EVENTS) zählen herunter und enden bei 0, z.B. der Angriffs-Bonus der Tarnung (684) nach dem ersten Treffer -> true,
+# wenn einer endete
+func end_event(obj: Dictionary, code: int) -> bool:
+	var gone = []
+	var now = _now()
+	for b in obj.get("buffs", []):
+		var ends: Dictionary = b.get("ends", {})
+		# eben erst angelegt (z.B. von der Fertigkeit, deren Schaden gerade trifft): zählt noch nicht
+		if not ends.has(code) or not b.get("active", false) or now - int(b.get("start", 0)) < FRESH_MS:
+			continue
+		ends[code] = int(ends[code]) - 1
+		if int(ends[code]) <= 0:
+			gone.append(b)
 	for b in gone:
 		_remove(obj, b)
 	if not gone.is_empty():
