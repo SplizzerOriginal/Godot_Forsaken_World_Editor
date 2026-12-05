@@ -524,7 +524,8 @@ In der Welt
   (Einstellung sunflare), wie im Original Standard an.
   Tarnung und Verwandlung (Video-Fahrplan V9): Pirschender Schatten macht die eigene Figur in 2 s halb durchsichtig (auch
   unter GL), für andere ganz unsichtbar (ohne Namen, nicht wählbar); Assassinen schleichen dabei (潜行_<Waffe>, im Stand
-  Kampfhaltung wie MapPlayerActionWhenSneak des Originals). Monster sehen getarnte Figuren weiter ("Stealth is only
+  Kampfhaltung wie MapPlayerActionWhenSneak des Originals; die Messer bleiben in der Hand, auch wenn der Kampf vorbei ist,
+  und stecken erst nach der Tarnung weg). Monster sehen getarnte Figuren weiter ("Stealth is only
   effective against players" im Spieltext). Die Tarnung legt über genState den Zustand 2551 an: blauer Schleier am Boden
   (策划联入\减速.gfx) und 30 % langsamer. Ein eigener Angriff oder eine Fertigkeit beendet die Tarnung, ebenso getroffen
   werden; der Angriffs-Bonus für den nächsten Angriff und der Schleier enden mit dem ersten eigenen Treffer
