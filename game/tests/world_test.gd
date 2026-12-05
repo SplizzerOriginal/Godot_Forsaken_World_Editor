@@ -77,7 +77,8 @@ extends SceneTree
 # und der Treffer wird an ihn gebunden); Magier-Feuerball an einer gebauten Figur (Aktion nachgebaut, Feuer in der Hand,
 # Feuerball fliegt mit elapsed sofort; mit launch zum Angriffspunkt ohne Meldung, Wirkung erst mit ihr); Aktions-GFX blenden am
 # Ende aus und laufen nur einmal (Stich der Qual ohne Neustart, Video-Fahrplan V7), Farben der Schichten wie das Original,
-# ganz durchsichtige (Unter-)GFX unsichtbar (Ring von Ermorden), Bildfolgen ab StartTime (Kehlenschnitt);
+# ganz durchsichtige (Unter-)GFX unsichtbar (Ring von Ermorden), Bildfolgen ab StartTime (Kehlenschnitt), Auflöse-Shader
+# 溶解*.sdr eingestellt (Lykan-Kehlenschnitt);
 # ohne Ausrüstung bei den Giftjagdhunden sterben (Win_Message4), "Wiederbeleben"
 # bringt die Figur zum Wiederbelebungspunkt.
 # NPCs und Monster: erscheinen mit Modell (importiert oder, wenn nicht, zur Laufzeit gebaut), Lady Vestry
@@ -110,6 +111,7 @@ var server_dir = "" # Ordner des laufenden Test-Servers (run_all.gd --server_dir
 const MirrorView = preload("../client/mirror_view.gd")
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const Gfx = preload("res://addons/PWE-Manager/GFX/gfx_data_node.gd")
+const GfxParserScript = preload("res://addons/PWE-Manager/GFX/gfx_parser.gd")
 const LensFlare = preload("res://game/client/lens_flare.gd")
 const SneakFade = preload("res://game/client/sneak_fade.gd")
 const VESTRY = 14429
@@ -3020,6 +3022,7 @@ func _mage_fireball(w) -> void:
 	await _play_once(w)
 	await _gfx_colors(w)
 	await _gfx_hide(w)
+	await _gfx_dissolve(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -3287,6 +3290,50 @@ func _gfx_hide(w) -> void:
 		str(v100), str(v180), str(v400), str(ring_ok), half, str(hidden), late_ok, late],
 		conts.size() == 2 and v100 == [true, true] and v180 == [false, true] and v400 == [false, false] and ring_ok
 		and absf(half - 0.5) < 0.02 and hidden and late >= 4 and late_ok == late)
+	await _frames(2)
+
+# Auflöse-Shader der Elemente (Video-Fahrplan V7, Nachhall von Kehlenschnitt): 狼人_技能缴喉1.gfx (Lykan) - jedes Element mit
+# ShaderFile 溶解*.sdr und Muster hat Dis_Mode / Muster / Kurve im Material, die anderen Dis_Mode 0; Kurve von "hou"
+# (Start 0, 4 Ziele 10 / 200 / 200 / 500 ms, 1 Durchlauf, Gesamtzeit 910 ms); der Code steht in jedem GFX-Shader
+func _gfx_dissolve(w) -> void:
+	var scene: PackedScene = w.attack_fx._scene("人物/技能/狼人/狼人_技能缴喉1.gfx")
+	if scene == null:
+		_check("V7 Auflösen: GFX geladen", false)
+		return
+	var g = scene.instantiate()
+	w.add_child(g)
+	var want = 0
+	var ok = 0
+	var off_ok = 0
+	var off = 0
+	var hou = Vector4(-1, -1, -1, -1)
+	var code_ok = true
+	for el in g.get_children():
+		var d = el.get("parsed_data")
+		if typeof(d) != TYPE_DICTIONARY:
+			continue
+		var mode = GfxParserScript.dissolve_mode(d)
+		for gi in el.find_children("*", "GeometryInstance3D", true, false):
+			var mat = (gi as GeometryInstance3D).material_override
+			if not (mat is ShaderMaterial) or mat.shader == null:
+				continue
+			code_ok = code_ok and "dis_alpha(texture(Dis_Tex" in mat.shader.code
+			var m = mat.get_shader_parameter("Dis_Mode")
+			if mode > 0:
+				want += 1
+				if m == mode and mat.get_shader_parameter("Dis_Tex") != null:
+					ok += 1
+				if str(d.get("Name", "")).strip_edges() == "hou":
+					hou = mat.get_shader_parameter("Dis_Keys")[0]
+			else:
+				off += 1
+				if m == null or int(m) == 0:
+					off_ok += 1
+			break
+	g.queue_free()
+	_check("V7 Auflösen (狼人_技能缴喉1): %d / %d Elemente mit 溶解-Shader eingestellt, %d / %d ohne aus, Kurve hou %s, Code in allen %s" % [
+		ok, want, off_ok, off, str(hou), str(code_ok)],
+		want == 10 and ok == want and off >= 2 and off_ok == off and hou.is_equal_approx(Vector4(0, 4, 1, 910)) and code_ok)
 	await _frames(2)
 
 # Linsenreflex der Sonne (Video-Fahrplan V8, CECSunMoon::RenderSolarFlare): Bilder der Spieldaten geladen; mittags mit einer
