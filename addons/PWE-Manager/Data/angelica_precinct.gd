@@ -106,6 +106,11 @@ func at(x: float, z: float) -> Dictionary:
 func name_at(x: float, z: float) -> String:
 	return str(at(x, z).get("name", ""))
 
+# Oberstes Gebiet am Punkt wie CECInstance::GetPrecinct(.., true, true) für den Gebietsnamen beim Betreten (Win_Zone): alle
+# Gebiete, auch Priorität 0, kleinster Prioritätswert, bei Gleichstand das erste der Datei; {} = keins
+func top_at(x: float, z: float) -> Dictionary:
+	return _first_with(x, z, func(_p): return true)
+
 # Gebiet mit Musik am Punkt (kleinster Prioritätswert, bei Gleichstand das erste) oder {}
 func music_at(x: float, z: float) -> Dictionary:
 	return _first_with(x, z, func(p): return not p["music"].is_empty())

@@ -133,6 +133,11 @@ const MIDMAP_REGION_LINE = Color(1, 1, 1, 1) # Umriss des Gebiets unter der Maus
 const MIDMAP_REGION_GLOW = Color(1, 1, 1, 0.3)
 const MIDMAP_HOST = "InGame\\MiniMapMark\\Host.tga" # eigene Figur auf der Gebietskarte (MAPMARK_HOST, gedreht nach dem Blick)
 const TRANSFER = "map_transfer" # Win_Map_Transfer (<Skin>map_transfer.xml): Teleportstein (Bug-Fahrplan B31b)
+# Win_Zone (<Skin>Zone.xml, Liste: mittig, y 110): Name des Gebiets beim Betreten (CDlgZone::ShowDialog, Video-Fahrplan V10),
+# 5 s lang, dann weg (im Original-Video ohne Ausblenden). Txt_Faction (Königreich der Domäne) und Img_Back / Txt_Kingdom
+# (Stern-Gebiete der Königreichskriege) bleiben leer: beides gibt es hier nicht. Fängt keine Maus.
+const ZONE = "Zone"
+const ZONE_TIME = 5.0 # s (m_dwLeftTime 5000)
 const TRANSFER_WORLD = "worldmaps\\worldmap_t.dds" # Weltkarte; screen_x / screen_y der Ziele sind Pixel dieses Bildes
 # dieselbe Weltkarte ohne die rote Zerstörung der Sturmlegion (PWE-Manager Export/client_worldmap.gd, je Sprache); fehlt sie,
 # gilt die Weltkarte der Spieldaten
@@ -698,6 +703,7 @@ var target_buffs: Array = [] # Effekte des Ziels, gleiche Form
 var _buff_lists = {} # Sammelplätze in Win_Buff: "long" / "more" / "more_debuff" -> Effekte
 var _buff_hover = [] # [Art, Platz] unter der Maus (Tooltip mit laufender Restzeit)
 var _buff_t = 0.0
+var _zone_left = 0.0 # s, bis Win_Zone verschwindet
 var _skill_page = 0
 var skill_tab = "class" # Reiter des K-Fensters (TAB_ORDER)
 var catalog = {} # Klassen-Fertigkeiten (skills.catalog / skill_catalog): ID -> {next, req, cost, max, type, use, first}
@@ -745,7 +751,8 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 		if aui.load_layout("%dgameui" % skin) == 0:
 			return "Dialog-Liste gameui fehlt"
 	for short in SHOWN + TARGETS.values() + [MENU, NPC, QUEST, QUEST_DES, INVENTORY, CHARACTER, PROGRESS, REVIVE, SKILLS, NEW_SKILLS,
-			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, MIDMAP, TRANSFER]:
+			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, MIDMAP, TRANSFER,
+			ZONE]:
 		var d = aui.dialog("%d%s.xml" % [skin, short])
 		if d == null:
 			warnings.append("Dialog %d%s.xml fehlt" % [skin, short])
@@ -1118,10 +1125,42 @@ func _update_buff_times() -> void:
 		_on_buff_hover(_buff_hover[0], _buff_hover[1])
 
 func _process(delta: float) -> void:
+	if _zone_left > 0.0:
+		_zone_left -= delta
+		if _zone_left <= 0.0:
+			hide_zone()
 	_buff_t += delta
 	if _buff_t >= BUFF_REFRESH:
 		_buff_t = 0.0
 		_update_buff_times()
+
+# Gebietsname beim Betreten (world_screen.gd _update_zone, CECWorld::_UpdatePrecinctTopMost -> CDlgZone::ShowDialog)
+func show_zone(text: String) -> void:
+	var d = dlg(ZONE)
+	if d == null:
+		return
+	d.set_text("Txt_Hint", text)
+	d.set_text("Txt_Faction", "")
+	for item_name in ["Img_Back", "Txt_Kingdom"]:
+		d.show_item(item_name, false)
+	_no_mouse(d)
+	aui.show_dialog(d)
+	_zone_left = ZONE_TIME
+
+func hide_zone() -> void:
+	_zone_left = 0.0
+	if dlg(ZONE) != null:
+		aui.hide_dialog(dlg(ZONE))
+
+func zone_text() -> String:
+	var d = dlg(ZONE)
+	return str(d.item("Txt_Hint").get("text")) if d != null and d.visible and d.item("Txt_Hint") != null else ""
+
+static func _no_mouse(c: Control) -> void:
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for k in c.get_children():
+		if k is Control:
+			_no_mouse(k)
 
 # Platz-Control: own = Win_Buff Img_Buff<i>, st / debuff = Ziel-Fenster st_<i + 1> / debuff_<i + 1>
 func buff_control(kind: String, idx: int) -> Control:

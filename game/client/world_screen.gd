@@ -558,6 +558,24 @@ func _update_sun(l: Dictionary) -> void:
 static func _near(a: Color, b: Color) -> bool:
 	return absf(a.r - b.r) < 0.002 and absf(a.g - b.g) < 0.002 and absf(a.b - b.b) < 0.002
 
+# Gebietsname beim Betreten (Video-Fahrplan V10, CECWorld::_UpdatePrecinctTopMost): wechselt das oberste Gebiet am Ort der
+# Figur (alle Gebiete, auch Priorität 0; kleinster Wert, bei Gleichstand das erste), zeigt Win_Zone seinen Namen 5 s lang;
+# außerhalb aller Gebiete verschwindet es. Nach dem Betreten der Welt gilt der erste Ort als neu (das Schild erscheint).
+var _zone_id = -1
+func _update_zone() -> void:
+	if precinct == null or player == null or hud == null or not ready_in_world:
+		return
+	var pos = player.global_position
+	var p: Dictionary = precinct.top_at(pos.x, pos.z)
+	var id = int(p.get("id", 0)) if not p.is_empty() else 0
+	if id == _zone_id:
+		return
+	_zone_id = id
+	if p.is_empty():
+		hud.hide_zone()
+	else:
+		hud.show_zone(str(p["name"]))
+
 # Gebietsmusik und Umgebungsklang am Ort der Figur (CECWorld::_UpdatePrecinctMusic / _UpdatePrecinctBackGroundSound, B28)
 func _update_music() -> void:
 	if login == null or login.get("music") == null or precinct == null or player == null:
@@ -1464,6 +1482,7 @@ func _process(delta: float) -> void:
 	if _music_t >= MUSIC_CHECK:
 		_music_t = 0.0
 		_update_music()
+		_update_zone()
 	_buff_gfx_t += delta
 	if _buff_gfx_t >= BUFF_GFX_CHECK:
 		_buff_gfx_t = 0.0
