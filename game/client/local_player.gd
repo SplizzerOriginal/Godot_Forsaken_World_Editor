@@ -229,7 +229,7 @@ func mark_fight() -> void:
 
 func set_fighting(on: bool) -> void:
 	fighting = on
-	load(PLAYER_MODEL).place_weapons(model, on)
+	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	if not dead and _once == "":
 		_animate()
 
@@ -251,7 +251,7 @@ func replace_model(p_model: Node3D) -> void:
 		_human = p_model
 		add_child(_human)
 		_human.visible = false
-		load(PLAYER_MODEL).place_weapons(_human, fighting)
+		load(PLAYER_MODEL).place_weapons(_human, weapons_drawn())
 		return
 	var dir = direction()
 	var act = anim.current_animation if anim != null else ""
@@ -261,7 +261,7 @@ func replace_model(p_model: Node3D) -> void:
 	add_child(model)
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
-	load(PLAYER_MODEL).place_weapons(model, fighting)
+	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	if sneak.cur > 0.0:
 		SneakFade.apply(model, sneak.cur)
 	if anim != null and act != "" and anim.has_animation(act):
@@ -294,16 +294,23 @@ func set_shape(id: int, scene: PackedScene, prepare: Callable = Callable()) -> v
 			prepare.call(model) # Aktionen der Gestalt bauen (world_screen.gd)
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
-	load(PLAYER_MODEL).place_weapons(model, fighting)
+	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	SneakFade.apply(model, sneak.cur)
 	_once = ""
 	if not dead:
 		_animate()
 
-# Tarnung an / aus (Meldung look): in 2 s halb durchsichtig; Assassinen schleichen
+# Tarnung an / aus (Meldung look): in 2 s halb durchsichtig; Assassinen schleichen, die Waffen bleiben in der Hand
 func set_sneak(on: bool) -> void:
-	if sneak.set_sneak(on, SneakFade.OWN) and not dead and _once == "":
-		_animate()
+	if sneak.set_sneak(on, SneakFade.OWN):
+		load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
+		if not dead and _once == "":
+			_animate()
+
+# Waffen in der Hand: im Kampf und getarnt als Assassine (Kampfhaltung 战斗站立 / 潜行 wie MapPlayerActionWhenSneak; die
+# Messer stecken nicht weg, solange die Tarnung liegt), sonst am Ruheplatz (angelica_player.gd place_weapons)
+func weapons_drawn() -> bool:
+	return fighting or (sneak.on and thief)
 
 # Weg der Wegfindung ablaufen (stop_dist m vor dem Ende anhalten)
 func follow_path(points: PackedVector3Array, stop_dist: float = 0.0) -> void:

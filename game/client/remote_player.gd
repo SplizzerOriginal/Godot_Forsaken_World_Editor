@@ -105,7 +105,7 @@ func replace_model(p_model: Node3D) -> void:
 		if _human != null:
 			add_child(_human)
 			_human.visible = false
-			load(PLAYER_MODEL).place_weapons(_human, fighting)
+			load(PLAYER_MODEL).place_weapons(_human, weapons_drawn())
 		return
 	var dir = model.rotation.y if model != null else target_dir
 	if model != null:
@@ -121,7 +121,7 @@ func replace_model(p_model: Node3D) -> void:
 	for h in model.find_children("*", "Node3D", true, false):
 		if "free_run" in h:
 			h.free_run = true
-	load(PLAYER_MODEL).place_weapons(model, fighting)
+	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	if sneak.cur > 0.0:
 		SneakFade.apply(model, sneak.cur)
 	_animate()
@@ -154,7 +154,7 @@ func set_shape(id: int, scene: PackedScene, prepare: Callable = Callable()) -> v
 			prepare.call(model) # Aktionen der Gestalt bauen (world_screen.gd)
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
-	load(PLAYER_MODEL).place_weapons(model, fighting)
+	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	if sneak.cur > 0.0:
 		_show_sneak()
 	_once = ""
@@ -164,9 +164,14 @@ func set_shape(id: int, scene: PackedScene, prepare: Callable = Callable()) -> v
 func set_sneak(on: bool) -> void:
 	var ms = SneakFade.FADE_MS if Time.get_ticks_msec() - _born > LOOK_NEW_MS else 0.0
 	if sneak.set_sneak(on, SneakFade.OTHER, ms):
+		load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 		if ms <= 0.0:
 			_show_sneak()
 		_animate()
+
+# Waffen in der Hand: im Kampf und getarnt als Assassine (wie local_player.gd weapons_drawn)
+func weapons_drawn() -> bool:
+	return fighting or (sneak.on and cls == SneakFade.THIEF_CLASS)
 
 func _show_sneak() -> void:
 	SneakFade.apply(model, sneak.cur)
@@ -183,7 +188,7 @@ func mark_fight() -> void:
 
 func set_fighting(on: bool) -> void:
 	fighting = on
-	load(PLAYER_MODEL).place_weapons(model, on)
+	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	_animate()
 
 # -> gespielte Aktion (für die Angriffs-Effekte)
