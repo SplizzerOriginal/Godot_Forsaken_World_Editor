@@ -207,6 +207,12 @@ In der Welt
   Auflöse-Shader der Effekte (溶解*.sdr, ShaderFile / ShaderTex in der Effekt-Datei): ein Musterbild frisst das Teil über
   die Zeit weg wie im Original (2 660 Teile, z.B. alle Bögen des Lykan-Kehlenschnitts) - vorher blieben dort dunkelblaue
   Streifen nach dem Bogen stehen.
+  Die übrigen Pixel-Shader der Effekte ebenso: Fließen (流动 / 流动叠加, 294 Teile, z.B. Waffen-Glanz, Treffer-Effekte
+  der Assassinen): ein zweites Muster läuft durch die Textur, ohne Vertex-Farbe wie fluid.txt; Brennen (燃烧); an
+  Effekt-Modellen die Glanz-Schichten der .sdr (高光, 137, 波光, 魔殿流沙, fur / fur2, 波光2, streamlight, 282 Teile:
+  Flügel, Mode, Haustiere, der Schatten einer Lykaner-Fertigkeit (暗伤)) mit der zweiten Textur als Kugelkarte aus den Normalen
+  wie die Skin-Shader des Originals. Solche Modelle mit WriteZ schreiben Tiefe; die zweite Textur steht beim Import im
+  Element (eigenständiges Spiel ohne Spieldaten).
   Chat: Enter öffnet die Eingabe (Figur bleibt stehen), Enter sendet "Sagen" an alle im Umkreis
   120 m, Esc schließt die Eingabe. Höchstens 120 Zeichen, 5 Nachrichten in 5 s; Wörter der
   Wortliste werden durch * ersetzt.
@@ -518,7 +524,12 @@ In der Welt
   (Einstellung sunflare), wie im Original Standard an.
   Tarnung und Verwandlung (Video-Fahrplan V9): Pirschender Schatten macht die eigene Figur in 2 s halb durchsichtig (auch
   unter GL), für andere ganz unsichtbar (ohne Namen, nicht wählbar); Assassinen schleichen dabei (潜行_<Waffe>, im Stand
-  Kampfhaltung). Monster bemerken getarnte Figuren nicht, ein eigener Angriff oder eine Fertigkeit beendet die Tarnung.
+  Kampfhaltung wie MapPlayerActionWhenSneak des Originals). Monster sehen getarnte Figuren weiter ("Stealth is only
+  effective against players" im Spieltext). Die Tarnung legt über genState den Zustand 2551 an: blauer Schleier am Boden
+  (策划联入\减速.gfx) und 30 % langsamer. Ein eigener Angriff oder eine Fertigkeit beendet die Tarnung, ebenso getroffen
+  werden; der Angriffs-Bonus für den nächsten Angriff und der Schleier enden mit dem ersten eigenen Treffer
+  (Endbedingungen der Effekte). Der Krit-Bonus der Tarnung kommt wie im Original von einem Talent (noch nicht umgesetzt).
+  Die halb durchsichtige Figur flackert nicht mehr: alle ihre Netze schreiben zuerst ihre Tiefe, dann die Farbe.
   Die Werwolf-Verwandlung der Lykaner tauscht die Figur 15 s gegen den Werwolf der Spieldaten (Verwandlungs-Vorlage
   44132 / 44133, spielt seine eigenen Aktionen und Fertigkeits-Effekte) mit dem Verwandlungs-Effekt beim Wechsel; Zauberzeiten
   sind solange 15 % kürzer, Verlangsamungen werden gebannt.
