@@ -33,4 +33,7 @@ void fragment() {
 #elif defined(REFLECT_ALPHA)
 	ALPHA = albedo.a;
 #endif
+#if defined(SNEAK_DEPTH)
+	ALPHA = 0.0; // Tiefen-Durchgang der Tarnung: nur Tiefe, keine Farbe (sneak_fade.gd)
+#endif
 }

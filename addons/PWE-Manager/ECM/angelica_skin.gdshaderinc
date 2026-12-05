@@ -23,7 +23,7 @@ void fragment() {
 	v_ff_base = ff_base(albedo.rgb, emission);
 	EMISSION = ff_emission(ts, v_ff_base);
 #if defined(SNEAK_ALPHA)
-	// getarnt (game/client/sneak_fade.gd): durchsichtig mit Tiefen-Vorpass; die Schere wird zum discard
+	// getarnt (game/client/sneak_fade.gd): durchsichtig nach einem eigenen Tiefen-Durchgang (SNEAK_DEPTH); die Schere wird zum discard
 #if defined(SKIN_SCISSOR)
 	if (t.a < alpha_ref) {
 		discard;
@@ -39,5 +39,8 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = alpha_ref;
 #elif defined(SKIN_ALPHA)
 	ALPHA = albedo.a * t.a;
+#endif
+#if defined(SNEAK_DEPTH)
+	ALPHA = 0.0; // Tiefen-Durchgang der Tarnung: nur Tiefe, keine Farbe (sneak_fade.gd)
 #endif
 }

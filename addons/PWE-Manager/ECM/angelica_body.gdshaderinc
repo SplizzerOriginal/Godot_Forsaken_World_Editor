@@ -30,4 +30,7 @@ void fragment() {
 #if defined(SNEAK_ALPHA)
 	ALPHA = sneak_alpha; // getarnt (game/client/sneak_fade.gd)
 #endif
+#if defined(SNEAK_DEPTH)
+	ALPHA = 0.0; // Tiefen-Durchgang der Tarnung: nur Tiefe, keine Farbe (sneak_fade.gd)
+#endif
 }

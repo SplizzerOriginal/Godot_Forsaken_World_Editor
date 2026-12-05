@@ -5,9 +5,14 @@ extends RefCounted
 # Ziel-Durchsichtigkeit, beim Erscheinen in Sicht sofort. Ziel (GetSneakDestTrans): die eigene Figur 0,5 (CECHostPlayer),
 # andere 1,0 = unsichtbar (CECElsePlayer; Gruppenmitglieder 0,5 - Gruppen gibt es noch nicht).
 # Durchsichtig werden die Netze über Varianten ihrer Figur-Shader (angelica_skin / body / reflect mit #define SNEAK_ALPHA:
-# ALPHA = sneak_alpha, Tiefen-Vorpass, die Alpha-Schere als discard): GeometryInstance3D.transparency wirkt unter GL nicht
-# und übergeht Netze mit Alpha-Schere (Stiefel blieben deckend). Getauscht wird nur, solange die Figur nicht ganz deckend ist
-# (eigene Material-Kopien als Oberflächen-Override, danach die alten zurück); andere Netze (Effekte) über transparency.
+# ALPHA = sneak_alpha, die Alpha-Schere als discard): GeometryInstance3D.transparency wirkt unter GL nicht und übergeht Netze
+# mit Alpha-Schere (Stiefel blieben deckend). Zwei Durchgänge: erst schreiben alle Netze der Figur nur ihre Tiefe (Variante
+# SNEAK_DEPTH, ALPHA 0, depth_draw_always, render_priority eins tiefer: vor allen Farb-Durchgängen), dann die durchsichtige
+# Farbe (next_pass) - sichtbar ist so die vorderste Fläche. Vorher (Tiefen-Vorpass depth_prepass_alpha) schrieb bei Alpha 0,5
+# kein Netz Tiefe: Godot sortiert die Netze (Körper, Kopf, Waffe ...) je Bild nach Abstand, beim Atmen der Kampfhaltung
+# wechselte die Reihenfolge und Teile sprangen vor und zurück (die Figur flackerte). Getauscht wird nur, solange die Figur
+# nicht ganz deckend ist (eigene Material-Kopien als Oberflächen-Override, danach die alten zurück); andere Netze (Effekte)
+# über transparency.
 # Assassinen schleichen getarnt (CECPlayer::PlayAction, MapPlayerActionWhenSneak): Rennen -> 潜行_<Waffenart>, Stehen ->
 # Kampfhaltung 战斗站立_<Waffenart>.
 # ====================================================
@@ -47,9 +52,9 @@ func step(delta: float) -> bool:
 func hidden() -> bool:
 	return cur >= 0.999
 
-const META = &"sneak_mats" # am Modell: [[Netz, Oberfläche, altes Override, Kopie]]
+const META = &"sneak_mats" # am Modell: [[Netz, Oberfläche, altes Override, Farb-Kopie, Tiefen-Kopie]]
 const SHADER_MARK = "res://addons/PWE-Manager/ECM/angelica_" # Figur-Shader (Include)
-static var _variants = {} # Shader -> Tarn-Variante
+static var _variants = {} # [Shader, Tiefe] -> Tarn-Variante
 
 static func apply(model: Node, trans: float) -> void:
 	if model == null or not is_instance_valid(model):
@@ -85,9 +90,13 @@ static func _swap(model: Node) -> void:
 			if not (mat is ShaderMaterial) or mat.shader == null or not SHADER_MARK in mat.shader.code:
 				continue
 			var dup: ShaderMaterial = mat.duplicate()
-			dup.shader = _variant(mat.shader)
-			list.append([mi, s, mi.get_surface_override_material(s), dup])
-			mi.set_surface_override_material(s, dup)
+			dup.shader = _variant(mat.shader, false)
+			var dep: ShaderMaterial = mat.duplicate()
+			dep.shader = _variant(mat.shader, true)
+			dep.render_priority = clampi(mat.render_priority - 1, Material.RENDER_PRIORITY_MIN, Material.RENDER_PRIORITY_MAX)
+			dep.next_pass = dup
+			list.append([mi, s, mi.get_surface_override_material(s), dup, dep])
+			mi.set_surface_override_material(s, dep)
 	model.set_meta(META, list)
 
 static func _restore(model: Node) -> void:
@@ -99,20 +108,22 @@ static func _restore(model: Node) -> void:
 			(e[0] as MeshInstance3D).visible = true
 	model.remove_meta(META)
 
-# Tarn-Variante eines Figur-Shaders: #define SNEAK_ALPHA, uniform sneak_alpha, Tiefen-Vorpass
-static func _variant(sh: Shader) -> Shader:
-	if _variants.has(sh):
-		return _variants[sh]
+# Tarn-Variante eines Figur-Shaders: #define SNEAK_ALPHA, uniform sneak_alpha; depth: Tiefen-Durchgang (SNEAK_DEPTH)
+static func _variant(sh: Shader, depth: bool) -> Shader:
+	var key = [sh, depth]
+	if _variants.has(key):
+		return _variants[key]
 	var code = sh.code
-	var rm = code.find("render_mode ")
-	if rm >= 0:
-		code = code.substr(0, rm) + "render_mode depth_prepass_alpha, " + code.substr(rm + "render_mode ".length())
+	if depth:
+		var rm = code.find("render_mode ")
+		if rm >= 0:
+			code = code.substr(0, rm) + "render_mode depth_draw_always, " + code.substr(rm + "render_mode ".length())
 	var at = code.find("\n#") + 1 # erste Präprozessor-Zeile (#define / #include)
-	var head = "#define SNEAK_ALPHA\nuniform float sneak_alpha = 1.0;\n"
+	var head = "#define SNEAK_ALPHA\n" + ("#define SNEAK_DEPTH\n" if depth else "") + "uniform float sneak_alpha = 1.0;\n"
 	code = code.substr(0, at) + head + code.substr(at) if at > 0 else code + "\n" + head
 	var v = Shader.new()
 	v.code = code
-	_variants[sh] = v
+	_variants[key] = v
 	return v
 
 # Aktion getarnt (Assassine): Stehen / Rennen; "" = keine eigene
