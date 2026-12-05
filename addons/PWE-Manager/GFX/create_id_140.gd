@@ -176,6 +176,7 @@ func build_element_node(parent_node: Node, max_group_time: float) -> MeshInstanc
 
 	mat.render_priority = preload("gfx_parser.gd").element_priority(parent_node, parsed_data) # Reihenfolge in der Datei, nicht Priority
 	preload("gfx_parser.gd").apply_src_blend(mat, parsed_data) # SrcBlend ONE: Farbe ohne Alpha
+	preload("gfx_parser.gd").apply_dissolve(mat, parsed_data) # Auflöse-Shader (溶解*.sdr)
 	if _as_bool(parsed_data.get("Warp", "0")): # Warp zuerst, die übrigen GFX darüber (gfx_parser.gd warp_fragment)
 		mat.render_priority = preload("gfx_parser.gd").WARP_PRIORITY
 	mesh_instance.material_override = mat

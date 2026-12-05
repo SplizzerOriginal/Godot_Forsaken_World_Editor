@@ -129,6 +129,7 @@ func rebuild_model() -> void:
 	_anim_name = &""
 	_alpha_geometries.clear()
 	_materials.clear()
+	_dis_mats.clear()
 	_last_color = null
 	_needs_alpha = _can_fade()
 
@@ -294,6 +295,8 @@ static func model_shader_code(add: bool, z_test: bool) -> String:
 	c += "}\n"
 	return GfxParser.add_gfx_alpha(c)
 
+var _dis_mats = [] # Materialien mit Auflöse-Shader (Elementzeit als Dis_Time)
+
 func _effect_material(src: BaseMaterial3D) -> ShaderMaterial:
 	var sm = ShaderMaterial.new()
 	sm.shader = GfxParser.shared_shader(model_shader_code(Blend_Add, Z_Test))
@@ -307,6 +310,9 @@ func _effect_material(src: BaseMaterial3D) -> ShaderMaterial:
 	var d = el.get("parsed_data") if el != null else null
 	if typeof(d) == TYPE_DICTIONARY:
 		GfxParser.apply_src_blend(sm, d)
+		GfxParser.apply_dissolve(sm, d) # Auflöse-Shader (溶解*.sdr): Zeit setzt apply_time (Dis_Time)
+		if int(sm.get_shader_parameter("Dis_Mode") if sm.get_shader_parameter("Dis_Mode") != null else 0) > 0:
+			_dis_mats.append(sm)
 	var emission = src.emission * src.emission_energy_multiplier if src.emission_enabled else Color.BLACK
 	_materials.append({"mat": sm, "albedo": src.albedo_color, "emission": emission, "shader": true})
 	return sm
@@ -359,6 +365,8 @@ func apply_time(active_time: float) -> void:
 		return
 	transform = Transform3D(basis.scaled(Vector3(s, s, s)), state["pos"])
 	_apply_color((state["color"] as Color) * Color(1.0, 1.0, 1.0, outer))
+	for m in _dis_mats:
+		m.set_shader_parameter("Dis_Time", span)
 	if _player != null and _anim_name != &"":
 		_apply_action(_action_ms(active_time))
 	visible = true

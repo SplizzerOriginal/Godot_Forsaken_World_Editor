@@ -137,8 +137,11 @@ static func shader_pool_size() -> int:
 	return _shader_pool.size()
 
 static func add_gfx_alpha(code: String) -> String:
+	if "GFX_Alpha" in code:
+		return code
+	code = add_dissolve(code)
 	var at = code.find("void fragment()")
-	if at < 0 or "GFX_Alpha" in code:
+	if at < 0:
 		return code
 	# Funktionsende: "}" am Zeilenanfang (Blöcke darin sind eingerückt)
 	var end = code.find("\n}", at)
@@ -189,6 +192,193 @@ static func src_one(parsed_data: Dictionary) -> bool:
 static func apply_src_blend(mat: ShaderMaterial, parsed_data: Dictionary) -> void:
 	if src_one(parsed_data):
 		mat.set_shader_parameter(SRC_ONE, true)
+
+# ====================================================
+# AUFLÖSEN (Pixel-Shader der Elemente, Video-Fahrplan V7: Nachhall von Kehlenschnitt)
+# ====================================================
+# ShaderFile / ShaderTex / PSConst* jedes Elements (A3DGFXElement::InitBaseData, ApplyPixelShader): der Render-Slot zeichnet
+# das Element mit dem Pixel-Shader der .sdr, Stufe 0 = TexFile, Stufe 1 = ShaderTex (Muster, wrap / linear), beide mit
+# denselben UV (texld r1, t0). Benutzt werden die Auflöse-Shader (2 660 Elemente, z.B. alle Gitter des Lykan-Kehlenschnitts;
+# ohne sie standen die dunkelblauen Streifen bis zum Ende ihres Keypoints):
+#   溶解 / 溶解2 (ps/dissolve.txt, dissolve2.txt): Alpha = 0, wo Muster.r <= c0 (cmp r0.a, c0.r - r1.r, 0, r0.a)
+#   溶解边缘半透 (dissolve_edgealpha.txt): dazu im Rand c0 < Muster.r <= c0 + c1 Alpha = 8 * (Muster.r - c0) (ersetzt)
+#   溶解边缘颜色 (dissolve_edgecolor.txt): im Rand auch Farbe = c2 * (1 + dieses Alpha)
+# c0 / c1 laufen über die Zeit wie g_GfxApplyPixelShaderConsts: Ziele (PSInterval ms, PSConstValue) ab dem Startwert linear,
+# Intervall 0 = Startwert + Wert * s, negativ = halten; Gesamtzeit = Summe (0 bei einem Intervall 0), PSLoopCount Durchläufe
+# (-1 endlos), danach das letzte Ziel. Die Zeit (m_dwPSTickTime) zählt ab StartTime des Elements, je Wiederholung neu.
+# Nur Alpha ändert sich: SrcBlend ONE zeichnet ohne Alpha, dort wirkt das Auflösen wie im Original nicht.
+# Der Code steht in jedem GFX-Shader (Dis_Mode 0 = aus), damit keine weiteren Shader-Varianten entstehen (P1-e).
+const DISSOLVE_SHADERS = {"溶解.sdr": 1, "溶解2.sdr": 1, "溶解边缘半透.sdr": 2, "溶解边缘颜色.sdr": 3}
+const DIS_TARGETS = 6 # Ziele je Konstante (Spieldaten: höchstens 6)
+const DIS_MARK = "Dis_Mode"
+const DIS_GLSL = """// Auflösen (Element-Pixel-Shader 溶解*.sdr, gfx_parser.gd add_dissolve)
+uniform int Dis_Mode = 0; // 0 aus, 1 Auflösen, 2 mit Rand-Alpha, 3 mit Randfarbe
+uniform sampler2D Dis_Tex : hint_default_white, repeat_enable, filter_linear;
+// je Konstante c0 (ab 0) / c1 (ab 4): (Startwert, Ziele, Durchläufe, Gesamtzeit), dann je Ziel (Intervall ms, Wert)
+uniform vec4 Dis_Keys[8];
+uniform vec3 Dis_Color; // c2
+%TIME%
+vec2 dis_target(int b, int j) {
+	vec4 p = Dis_Keys[b + 1 + j / 2];
+	return (j % 2 == 0) ? p.xy : p.zw;
+}
+
+float dis_const(int b, float t) {
+	vec4 h = Dis_Keys[b];
+	int n = int(h.y);
+	if (n <= 0) {
+		return h.x;
+	}
+	float cur = floor(t);
+	if (h.w > 0.0) {
+		if (h.z < 0.0 || floor(cur / h.w) < h.z) {
+			cur = mod(cur, h.w);
+		} else {
+			return dis_target(b, n - 1).y;
+		}
+	}
+	float prev = h.x;
+	float acc = 0.0;
+	for (int j = 0; j < %N%; j++) {
+		if (j >= n) {
+			break;
+		}
+		vec2 k = dis_target(b, j);
+		if (k.x == 0.0) {
+			return prev + k.y * cur * 0.001;
+		}
+		acc += abs(k.x);
+		if (cur <= acc) {
+			if (k.x < 0.0) {
+				return prev;
+			}
+			float co = (acc - cur) / k.x;
+			return prev * co + k.y * (1.0 - co);
+		}
+		prev = k.y;
+	}
+	return prev;
+}
+
+// -> (neues Alpha oder -1 = unverändert, 1 = Randfarbe)
+vec2 dis_alpha(float m, float t) {
+	float r = dis_const(0, t) - m;
+	if (r >= 0.0) {
+		return vec2(0.0);
+	}
+	if (Dis_Mode >= 2 && r + dis_const(4, t) >= 0.0) {
+		return vec2(8.0 * clamp(-r, 0.0, 1.0), Dis_Mode == 3 ? 1.0 : 0.0);
+	}
+	return vec2(-1.0, 0.0);
+}
+
+"""
+
+# Auflöse-Code in einen GFX-Shader: Muster mit den UV der Haupttextur (Zeile "vec4 ... = texture(TexFile, ...)" bzw.
+# texture(tex_albedo, ...) direkt im fragment()), Zeit = Elementzeit (v_current_time - LocalStartTime) oder Uniform Dis_Time
+static func add_dissolve(code: String) -> String:
+	var at = code.find("void fragment()")
+	if at < 0 or DIS_MARK in code:
+		return code
+	var end = code.find("\n}", at)
+	if end < 0:
+		return code
+	var tex_at = -1
+	var pat = ""
+	for p in ["texture(TexFile, ", "texture(tex_albedo, "]:
+		tex_at = code.find(p, at)
+		if tex_at >= 0 and tex_at < end:
+			pat = p
+			break
+	if pat == "":
+		return code
+	var line_start = code.rfind("\n", tex_at) + 1
+	if not code.substr(line_start, 2).begins_with("\t") or code.substr(line_start, 2) == "\t\t":
+		return code # nicht auf oberster Ebene: Variablen dort sind am Ende nicht sichtbar
+	# UV-Ausdruck bis zur schließenden Klammer
+	var i = tex_at + pat.length()
+	var depth = 0
+	while i < end:
+		var ch = code[i]
+		if ch == "(":
+			depth += 1
+		elif ch == ")":
+			if depth == 0:
+				break
+			depth -= 1
+		i += 1
+	var uv = code.substr(tex_at + pat.length(), i - tex_at - pat.length()).strip_edges()
+	var line_end = code.find("\n", tex_at)
+	var timed = "varying float v_current_time" in code and "LocalStartTime" in code
+	var t_expr = "max(0.0, v_current_time - LocalStartTime)" if timed else "Dis_Time"
+	var sample = "\tvec2 dis_ae = Dis_Mode > 0 ? dis_alpha(texture(Dis_Tex, %s).r, %s) : vec2(-1.0, 0.0);\n" % [uv, t_expr]
+	var tail = "\tif (dis_ae.x >= 0.0) {\n\t\tALPHA = min(dis_ae.x, 1.0);\n\t\tif (dis_ae.y > 0.0) {\n"
+	tail += "\t\t\tALBEDO = Dis_Color * (1.0 + dis_ae.x);\n\t\t}\n\t}\n"
+	var decl = DIS_GLSL.replace("%N%", str(DIS_TARGETS)).replace("%TIME%",
+		"" if timed else "uniform float Dis_Time = 0.0; // Elementzeit ms (vom Skript gesetzt)\n")
+	code = code.substr(0, end + 1) + tail + code.substr(end + 1)
+	code = code.substr(0, line_end + 1) + sample + code.substr(line_end + 1)
+	return code.substr(0, at) + decl + code.substr(at)
+
+static func dissolve_mode(parsed_data: Dictionary) -> int:
+	return DISSOLVE_SHADERS.get(str(parsed_data.get("ShaderFile", "")).strip_edges().replace("\\", "/").get_file(), 0)
+
+# Werte ins Material (nur bei einem Auflöse-Shader und vorhandenem Muster; ohne Muster bliebe Stufe 1 leer)
+static func apply_dissolve(mat: Material, parsed_data: Dictionary) -> void:
+	var mode = dissolve_mode(parsed_data)
+	if mode == 0 or not (mat is ShaderMaterial) or not DIS_MARK in str((mat as ShaderMaterial).shader.code if (mat as ShaderMaterial).shader != null else ""):
+		return
+	var tex_raw = str(parsed_data.get("ShaderTex", "")).strip_edges()
+	var tex = preload("gfx_sources.gd").texture(tex_raw) if tex_raw != "" else null
+	if tex == null:
+		return
+	var keys = PackedVector4Array()
+	keys.resize(8)
+	var color = Vector3.ZERO
+	for block in parsed_data.get("_ps_consts", []):
+		var idx = int(str(block.get("PSConstIndex", "0")))
+		var init = _ps_value(block.get("PSConstValue", ""))
+		if idx == 2:
+			# Randfarbe: in den Daten fest (höchstens ein Ziel) -> letzter Wert
+			var tg: Array = block.get("_targets", [])
+			var v = _ps_value(tg[-1].get("PSConstValue", "")) if not tg.is_empty() else init
+			color = Vector3(v.x, v.y, v.z)
+			continue
+		if idx != 0 and idx != 1:
+			continue
+		var b = idx * 4
+		var targets: Array = block.get("_targets", [])
+		var n = mini(targets.size(), DIS_TARGETS)
+		var total = 0.0
+		for j in n:
+			var iv = float(int(str(targets[j].get("PSInterval", "0"))))
+			if iv == 0.0:
+				total = 0.0
+				break
+			total += absf(iv)
+		keys[b] = Vector4(init.x, float(n), float(int(str(block.get("PSLoopCount", "0")))), total)
+		for j in n:
+			var iv = float(int(str(targets[j].get("PSInterval", "0"))))
+			var v = _ps_value(targets[j].get("PSConstValue", "")).x
+			var p = keys[b + 1 + (j >> 1)]
+			if j % 2 == 0:
+				p.x = iv
+				p.y = v
+			else:
+				p.z = iv
+				p.w = v
+			keys[b + 1 + (j >> 1)] = p
+	mat.set_shader_parameter("Dis_Mode", mode)
+	mat.set_shader_parameter("Dis_Tex", tex)
+	mat.set_shader_parameter("Dis_Keys", keys)
+	mat.set_shader_parameter("Dis_Color", color)
+
+static func _ps_value(s) -> Vector4:
+	var p = str(s).split(",")
+	var v = Vector4.ZERO
+	for k in mini(p.size(), 4):
+		v[k] = p[k].strip_edges().to_float()
+	return v
 
 # Nebel der additiven Elemente wie das Original (Bug "Rahmen der GFX im Nebel", Performance-Fahrplan P1-e U4): Angelica zeichnet
 # sie in schwarzen Nebel - im Nebel verblassen sie. Godot mischt jedes Durchsichtige zur Nebelfarbe; bei blend_add addiert das

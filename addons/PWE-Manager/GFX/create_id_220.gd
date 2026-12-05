@@ -248,6 +248,7 @@ func _build_material(parsed_data: Dictionary, z_test: bool) -> ShaderMaterial:
 	mat.set_shader_parameter("UVExchg", _as_bool(parsed_data.get("UVExchg", "0")))
 	mat.render_priority = clampi(int(parsed_data.get("Priority", 0)), Material.RENDER_PRIORITY_MIN, Material.RENDER_PRIORITY_MAX)
 	preload("gfx_parser.gd").apply_src_blend(mat, parsed_data) # SrcBlend ONE: Farbe ohne Alpha
+	preload("gfx_parser.gd").apply_dissolve(mat, parsed_data) # Auflöse-Shader (溶解*.sdr)
 	return mat
 
 func _build_shader_code(parsed_data: Dictionary, z_test: bool) -> String:
