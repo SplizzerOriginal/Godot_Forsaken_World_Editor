@@ -534,6 +534,8 @@ In der Welt
   Die Werwolf-Verwandlung der Lykaner tauscht die Figur 15 s gegen den Werwolf der Spieldaten (Verwandlungs-Vorlage
   44132 / 44133, spielt seine eigenen Aktionen und Fertigkeits-Effekte) mit dem Verwandlungs-Effekt beim Wechsel; Zauberzeiten
   sind solange 15 % kürzer, Verlangsamungen werden gebannt.
+  Gebietsname beim Betreten (Video-Fahrplan V10): wechselt das oberste Gebiet (precinct.clt) unter der Figur, zeigt Win_Zone
+  oben in der Mitte 5 s lang seinen Namen (auch nach dem Eintritt in die Welt), wie CDlgZone des Originals.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
