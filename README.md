@@ -11,6 +11,16 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
+<summary><b>2026-12-05</b> – stealthed assassins keep their daggers in hand</summary>
+
+**Stealth**
+- Stealthed assassins keep their daggers in their hands. They used to put them away six seconds after casting
+  *Pirschender Schatten*, when the short combat state after a skill ran out, although they still stood and sneaked in
+  their combat stance.
+
+</details>
+
+<details>
 <summary><b>2026-12-02</b> – moving sun and moon, stable shadows, nights for every map, manual time of day, sky with sun, moon phases and stars, lens flare, stealth with its veil and werewolf form, Potion of Completion, skill effects in place, dissolving, flowing and shining effects, glowing boar eyes, monster death and combat stance, target rings, soul orbs and corpse knock-back, original damage numbers and name display</summary>
 
 **Light**
