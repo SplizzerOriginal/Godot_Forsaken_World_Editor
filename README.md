@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, stealthed assassins keep their daggers in hand</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -24,6 +24,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
   as loading progresses, entering the game shows the blue bar, a world change the compass with red markers, and a
   random tip fits the character's level (a new character gets its own first tip). Progress bars in all windows now show
   their end marker where the original has one.
+- The game's own mouse cursors: a talk cursor over NPCs, an attack cursor over monsters, a gathering cursor over gathering
+  spots, the normal one elsewhere, animated where the original is. Holding a mouse button over the world hides the
+  cursor; while the right button turns the camera it stays where it was pressed.
+- Clicking the ground shows the original bobbing arrow at the destination until the character arrives.
+- Names above NPCs and characters use the original font at a fixed screen size with a thin shadow instead of large bold
+  text with a thick outline; text shadows in windows (chat and others) are as thin as in the original.
+
+**Effects**
+- Billboard decals (two crossed planes, used in 167 effects such as the click arrow) were missing entirely and now show.
 
 **Stealth**
 - Stealthed assassins keep their daggers in their hands. They used to put them away six seconds after casting

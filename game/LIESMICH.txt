@@ -543,6 +543,12 @@ In der Welt
   Ladebildschirm (Video-Fahrplan V12) wie im Original: Bild des Zielgebiets (InstanceWorld.lua loadingImage, sonst
   MapLoading\<Map>.dds) als Skizze, das farbige Bild blendet mit dem Fortschritt ein; beim Eintritt der blaue Balken,
   beim Weltwechsel der Kompass mit roten Marken; zufälliger Tipp aus LoadingTips.lua nach Stufe (neue Figur: eigener Tipp).
+  Mauszeiger des Spiels (Bug-Fahrplan B3) aus cursors\ der Spieldaten: über einem NPC der Gesprächs-, über einem Monster
+  der Angriffs-, über einem Sammelpunkt der Sammel-Zeiger (je nach Art), sonst der normale; mit gedrückter Maustaste über der
+  Welt verschwindet er, beim Drehen der Kamera (rechts) bleibt er, wo er war. Linksklick auf den Boden zeigt am Ziel den
+  wippenden Pfeil des Originals (指向标.gfx), bis die Figur ankommt.
+  Namen über NPCs und Figuren in der Schrift des Originals (方正细黑一简体, 12 Punkt) in fester Bildschirmgröße mit dünnem
+  Schatten statt groß, fett und mit dickem Umriss; Schatten der Oberflächen-Texte (z.B. Chat) hart wie im Original.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
