@@ -7,6 +7,9 @@ extends Node3D
 # 人物游动水波.gfx (RES_GFX_WATER_WAVE_MOVE, läuft / schwimmt) - 1 cm über dem Spiegel, ist die Kamera unter Wasser 1 cm
 # darunter; die andere blendet aus (_fade_out_gfx), außerhalb des Wassers beide. Die Wasser-Blasen (RES_GFX_AIR_BUBBLE /
 # SWIM_BUBBLE) lädt das Original nicht (auskommentiert).
+# Die Ringe (Partikel, IsBind 0) bleiben, wo sie entstanden sind (Lage-Geschichte gfx_world_trail.gd); der ruhende Ring behält
+# die Richtung, mit der er begann - seine Ring-Textur ist unregelmäßig, neue Ringe in der jeweils neuen Blickrichtung sahen
+# aus, als drehe sich das Muster mit der Figur. Die Bugwelle folgt der Richtung der Figur.
 # update([[Figur, Modell, bewegt sich], ...], Kamera) jedes Bild (world_screen.gd).
 # ====================================================
 
@@ -48,6 +51,10 @@ func update(figs: Array, camera: Camera3D) -> void:
 		if h != null:
 			var model = e[1] as Node3D
 			var yaw = model.global_rotation.y if model != null and is_instance_valid(model) else fig.global_rotation.y
+			if kind == "still":
+				if not h.has_meta("yaw"):
+					h.set_meta("yaw", yaw)
+				yaw = float(h.get_meta("yaw"))
 			h.global_transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, wh + (-0.01 if cam_under else 0.01), pos.z))
 	for key in _waves.keys():
 		if not seen.has(key):

@@ -21,7 +21,8 @@ extends CharacterBody3D
 # Schwimmen (CECHostPlayer::EstimateMoveEnv / CheckWaterMoveEnv, CECHPWorkMove::Tick_FlySwim): reicht das Wasser (water.gd,
 # Wasserspiegel der Map) an den Füßen tiefer als die Eintauchtiefe der Rasse (l_PlayerSurfDepth, Mensch 1,3 m), schwimmt die
 # Figur - ohne Schwerkraft mit SWIM_SPEED 3 m/s; W / S / A / D wie an Land, vor- und rückwärts der Neigung der Kamera nach
-# (DEST_PUSH: höchstens 45°, Blick nach unten taucht ab), Leertaste hinauf, X hinab (LKEY_HP_DOWN); höher als die
+# (DEST_PUSH: höchstens 45°, Blick nach unten taucht ab; erst ab SWIM_DIVE_FROM 25° Neigung, darunter geradeaus), Leertaste
+# hinauf, X hinab (LKEY_HP_DOWN); höher als die
 # Eintauchtiefe unter dem Spiegel kommt sie nicht (an der Oberfläche), dem Grund bleibt sie fMinWaterHei (15 % der Größe)
 # fern. Nah an der Oberfläche (CanTakeOffWater: höchstens fShoreDepth = Eintauchtiefe + 0,3 m unter dem Spiegel) springt die
 # Leertaste aus dem Wasser. Berührt sie den Grund (seichtes Ufer), läuft sie wieder. Zustand MOVE_SWIM / MOVE_FLOAT,
@@ -73,6 +74,9 @@ const Water = preload("water.gd")
 const SURF_DEPTH = {1: [1.30, 1.30], 2: [1.7, 1.55], 3: [0.95, 0.90], 4: [2.2, 1.35], 5: [1.6, 1.45], 6: [1.6, 1.45]}
 const BODY_HEIGHT = {1: [1.8, 1.65], 2: [2.1, 1.9], 3: [1.3, 1.3], 4: [2.7, 1.8], 5: [2.15, 1.95], 6: [2.15, 1.95]}
 const SWIM_LEAN = 0.7854 # 45°: fMaxFlyLeanAngle - so weit folgt das Schwimmen der Neigung der Kamera
+# Tauchen erst ab dieser Neigung der Kamera (Wunsch des Spielers 06.12.: geradeaus schwimmen können - die Kamera blickt von
+# sich aus ~17° hinab); darüber Grad um Grad, bis SWIM_LEAN
+const SWIM_DIVE_FROM = 0.4363 # 25°
 const SWIM_ACCEL = 20.0 # m/s²: EC_PUSH_ACCE 30 gegen den Widerstand EC_NACCE_WATER -10
 const WATER_DRAG = 20.0 # m/s²: Schwung aus einem Sprung / Fall bremst das Wasser doppelt (CalcFlySwimVertSpeed)
 const SWIM_PITCH_MAX = 1.05 # rad (60°): so weit neigt sich die Figur beim Auf- und Abtauchen
@@ -613,7 +617,8 @@ func _swim(delta: float, wish: Vector2, move: Vector3, forward: Vector3, right: 
 	var push = Vector3.ZERO
 	if wish != Vector2.ZERO:
 		var look = -camera.global_basis.z if camera != null else forward
-		var lean = clampf(asin(clampf(look.y, -1.0, 1.0)), -SWIM_LEAN, SWIM_LEAN)
+		var tilt = asin(clampf(look.y, -1.0, 1.0))
+		var lean = signf(tilt) * clampf(absf(tilt) - SWIM_DIVE_FROM, 0.0, SWIM_LEAN) # erst ab SWIM_DIVE_FROM
 		push = ((forward * cos(lean) + Vector3.UP * sin(lean)) * -wish.y + right * wish.x).normalized()
 	elif move != Vector3.ZERO:
 		push = Vector3(move.x, 0.0, move.z).normalized()

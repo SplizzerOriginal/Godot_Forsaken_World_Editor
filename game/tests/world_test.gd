@@ -3851,8 +3851,8 @@ func _swim(w, other) -> void:
 		and p.swimming and p.state == Proto.MOVE_FLOAT and still_anim.begins_with("游泳站立_") and absf(p.global_position.y - at.y) < 0.3
 		and ground < at.y - 1.0)
 	_check("Welle an der Oberfläche um die treibende Figur (人物游动水圈)", w.waves.waves_of(p).has("still"))
-	# waagrecht geradeaus: 3 m/s, Tiefe bleibt
-	p.cam_pitch.rotation.x = 0.0
+	# geradeaus mit der Kamera wie von sich aus (17° hinab, unter SWIM_DIVE_FROM): 3 m/s, Tiefe bleibt
+	p.cam_pitch.rotation.x = -0.3
 	await _physics(3)
 	var a = p.global_position
 	var t0 = Time.get_ticks_msec()
@@ -3870,8 +3870,8 @@ func _swim(w, other) -> void:
 		swim_anim, flat, secs, a.y, b.y, str(wave_move)], swim_state == Proto.MOVE_SWIM and swim_anim.begins_with("游泳前进_")
 		and flat > 1.5 and flat <= Proto.SWIM_SPEED * secs + 0.2 and absf(b.y - a.y) < 0.2 and wave_move)
 	_check("losgelassen: treibt wieder (Zustand %d)" % p.state, p.state == Proto.MOVE_FLOAT)
-	# Blick nach unten: taucht ab (DEST_PUSH: der Neigung der Kamera nach), die Figur neigt sich
-	p.cam_pitch.rotation.x = -0.6
+	# Blick steil nach unten (57°): taucht ab (DEST_PUSH: der Neigung der Kamera nach, ab 25°), die Figur neigt sich
+	p.cam_pitch.rotation.x = -1.0
 	await _physics(2)
 	_key(KEY_W, true)
 	await create_timer(0.8).timeout
@@ -3879,7 +3879,7 @@ func _swim(w, other) -> void:
 	_key(KEY_W, false)
 	await _physics(3)
 	var c = p.global_position
-	_check("Blick nach unten + W taucht ab (%.2f -> %.2f), Figur geneigt %.2f rad" % [b.y, c.y, pitch], c.y < b.y - 0.5 and pitch > 0.2)
+	_check("Blick steil nach unten + W taucht ab (%.2f -> %.2f), Figur geneigt %.2f rad" % [b.y, c.y, pitch], c.y < b.y - 0.5 and pitch > 0.2)
 	# Kamera unter Wasser: Nebel unter Wasser der Gegend
 	p.cam_pitch.rotation.x = 0.5
 	await _frames(4)
