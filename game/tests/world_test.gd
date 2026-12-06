@@ -2489,12 +2489,49 @@ func _skill_window(w) -> void:
 	_check("Reiter Rasse: %s - Segen der Menschen zuerst ('%s', erst ab Stufe 10), Gebet ('%s'), dann Stadtportal (Z1)" % [str(race_ids), lv_bless, lv_prayer],
 		h.skill_tab == "race" and race_ids.slice(0, 2) == [2497, 1958] and race_ids.has(120) and not race_ids.has(122)
 		and lv_bless == t["skill_quest"] and lv_prayer == (t["skill_lv"] % 1 if prayer_known else t["skill_quest"]))
+	# B7: Plus-Knöpfe rund (20 x 20 wie das Bild, nicht vom Leerzeichen-Text in die Höhe gezogen)
+	h.select_tab("class")
+	await _frames(2)
+	var sub = d.item("Sub_Skill")
+	var plus = sub.find_child("Btn_1", true, false) if sub != null else null
+	var plus_size = plus.size if plus != null else Vector2.ZERO
+	d.position = Vector2(37, 41) # verschoben: Grundlagen muss dort erscheinen, nicht in der Mitte (B7)
+	var moved_to = d.position
 	h.select_tab("basic")
 	await _frames(2)
 	var b = h.dlg(h.BASE_SKILLS)
 	var icon = b.item("Cmd_01").get_node_or_null("Symbol") if b != null and b.item("Cmd_01") != null else null
-	_check("Reiter Grundlagen: '%s' mit Symbol %s, Win_Skill aus" % [b.get_text("Txt_01") if b != null else "-", str(icon != null and icon.texture != null)],
-		b != null and b.visible and not d.visible and b.get_text("Txt_01") == t["basic_attack"] and icon != null and icon.texture != null)
+	_check("Reiter Grundlagen: '%s' mit Symbol %s, Win_Skill aus, an der Stelle des Klassen-Reiters %s (%s), Plus-Knopf %s" % [
+		b.get_text("Txt_01") if b != null else "-", str(icon != null and icon.texture != null), str(b.position if b != null else "-"),
+		str(moved_to), str(plus_size)], b != null and b.visible and not d.visible and b.get_text("Txt_01") == t["basic_attack"]
+		and icon != null and icon.texture != null and b.position.is_equal_approx(moved_to) and plus_size.is_equal_approx(Vector2(20, 20)))
+	# B5: Normalangriff (Befehl CMD_NORMALATTACK, ID -3) aus den Grundlagen auf die Leiste ziehen, Symbol dort, Taste 0 löst ihn aus
+	var drag = h._basic_drag(Vector2.ZERO, 0)
+	var can = drag != null and h._skill_can_drop(Vector2.ZERO, drag, "bar0", 9)
+	if can:
+		h._skill_drop(Vector2.ZERO, drag, "bar0", 9)
+	await _until(func(): return h.skill_at("bar0", 9) == -3, 3.0)
+	var bar_icon = h.skill_control("bar0", 9).get_node_or_null("Symbol") if h.skill_control("bar0", 9) != null else null
+	var no_target_before = h.chat_lines.size()
+	_key(KEY_0, true)
+	_key(KEY_0, false)
+	await _frames(2)
+	var said = h.chat_lines.slice(no_target_before)
+	var started = w.attacking != 0 # mit gewähltem Monster greift die Taste an, sonst "kein Ziel"
+	_check("Normalangriff auf der Leiste: ziehbar %s, Platz 10 = %d, Symbol %s, Taste 0 -> Angriff %s / %s" % [str(can), h.skill_at("bar0", 9),
+		str(bar_icon != null and bar_icon.texture != null), str(started), str(said)], can and h.skill_at("bar0", 9) == -3 and bar_icon != null
+		and bar_icon.texture != null and (started or said.any(func(l): return str(l).contains(Proto.text(Proto.Code.NO_TARGET, ls.language)))))
+	if started:
+		w.stop_attack()
+	while h.chat_lines.size() > no_target_before: # erwartete Meldung "kein Ziel", keine Fehlermeldung der Quests
+		h.chat_lines.pop_back()
+	h.shortcut_requested.emit(0, 9, 0)
+	await _until(func(): return h.skill_at("bar0", 9) == 0, 3.0)
+	# B5: ohne Waffe nur Fertigkeiten mit handfree_usable (Hieb 122: nein) - Symbol abgedunkelt, Meldung des Originals
+	var unarmed = not h.armed()
+	var hieb_blocked = h.needs_weapon(122)
+	_check("ohne Waffe %s: Hieb gesperrt %s, Stadtportal frei %s" % [str(unarmed), str(hieb_blocked), str(not h.needs_weapon(120))],
+		hieb_blocked == unarmed and not h.needs_weapon(120))
 	h.select_tab("talent")
 	await _frames(2)
 	var hint = h.dlg(h.TALENT_HINT)

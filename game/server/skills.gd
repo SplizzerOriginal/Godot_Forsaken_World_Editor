@@ -10,8 +10,8 @@ extends RefCounted
 #   DEFAULT_SKILLS (120 Stadtportal, wie LoadDatabase mit MASK_DEFAULT_SKILL; nicht gespeichert).
 #   Neue Fertigkeiten (new) zeigt der Client im Fenster "Neue Fertigkeiten" (Win_NewSKill), bis er sie
 #   mit skill_seen weglegt (CECHostPlayer::RemoveNewSkill); learn() gibt weitere (Meldung skill_new).
-#   Schnellleisten: Leiste 0 unten (Win_QuickBar0), 1 rechts (Win_QuickBar1), je SLOTS Plätze; nur
-#   bekannte Fertigkeiten.
+#   Schnellleisten: Leiste 0 unten (Win_QuickBar0), 1 rechts (Win_QuickBar1), je SLOTS Plätze; bekannte
+#   Fertigkeiten oder Befehle (Grundaktionen wie der Normalangriff, ID -(CMD + 1), COMMANDS).
 #   load_player(p, Vorlage), state_of(p) -> {skills: [[ID, Stufe]], new: [IDs], shortcuts: [[Leiste, Platz, ID]]}
 #   seen(p, ids), set_shortcut(p, Leiste, Platz, ID) -> [Code, Daten]
 #   Einsetzen und Werte (info, Meldung skill_info): skill_cast.gd
@@ -129,13 +129,17 @@ func seen(p: Dictionary, ids) -> Array:
 			db.run("UPDATE skills SET new = 0 WHERE character_id = ? AND skill_id = ?", [p["id"], int(v)])
 	return [Proto.Code.OK, {"new": fresh.keys()}]
 
-# Platz einer Schnellleiste belegen (id 0 = leeren)
+# Befehle (CECShortcut CMD_*: 0 Gehen / Laufen, 1 Unterstützen, 2 Normalangriff, 3 Aufheben, 4 Zaubern abbrechen, 5 Einladen
+# ... CMD_NUM 14) liegen als negative ID -(Befehl + 1) auf den Leisten (SCT_COMMAND)
+const COMMANDS = 14
+
+# Platz einer Schnellleiste belegen (id 0 = leeren; Fertigkeit oder Befehl < 0)
 func set_shortcut(p: Dictionary, bar, slot, id) -> Array:
 	if not bar is int or not slot is int or not id is int:
 		return [Proto.Code.BAD_REQUEST, {}]
 	if bar < 0 or bar >= BARS or slot < 0 or slot >= SLOTS:
 		return [Proto.Code.SHORTCUT_INVALID, {}]
-	if id != 0 and not p.get("skills", {}).has(id):
+	if id < -COMMANDS or (id > 0 and not p.get("skills", {}).has(id)):
 		return [Proto.Code.SKILL_UNKNOWN, {}]
 	var key = Vector2i(bar, slot)
 	if id == 0:

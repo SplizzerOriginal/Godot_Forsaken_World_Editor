@@ -195,6 +195,9 @@ const TALENT_TREES = {"1_1": 1, "2_1": 2, "4_2": 3, "1_3": 4, "5_3": 5, "3_4": 6
 const BASIC_ACTIONS = [["attack", ["普通攻击_%d", "普通攻击_1"]], ["walk", ["走跑转换"]], ["assist", ["协助攻击"]],
 	["pickup", ["拾取"]], ["invite", ["邀请加入"]], ["leave", ["脱离队伍"]], ["trade", ["交易命令"]], ["stall", ["摆摊卖"]],
 	["interrupt", ["中断施法"]]]
+# Befehl der Grundaktion (CECShortcut CMD_*): auf den Schnellleisten als ID -(Befehl + 1) (server/skills.gd COMMANDS)
+const ACTION_CMD = {"walk": 0, "assist": 1, "attack": 2, "pickup": 3, "interrupt": 4, "invite": 5, "leave": 6, "trade": 7,
+	"stall": 8}
 const NEW_SKILLS = "Skill_LearnNew" # Win_NewSKill
 const SKILL_SLOTS = 15
 const NEW_SLOTS = 16
@@ -2637,9 +2640,7 @@ func _slot_drag(_at: Vector2, kind: String, idx: int):
 	pv.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pv.stretch_mode = TextureRect.STRETCH_SCALE
 	pv.modulate.a = 0.8
-	var c = _slot_control(kind, idx)
-	if c != null:
-		c.set_drag_preview(pv)
+	_drag_preview(_slot_control(kind, idx), pv)
 	hide_tooltip()
 	_drag_item = idx if kind == "bag" else -1
 	return {"kind": kind, "idx": idx, "id": id}
@@ -3094,6 +3095,7 @@ func _setup_basic() -> void:
 		c.mouse_entered.connect(_on_basic_hover.bind(i - 1))
 		c.mouse_exited.connect(hide_tooltip)
 		c.gui_input.connect(_on_basic_input.bind(i - 1))
+		c.set_drag_forwarding(_basic_drag.bind(i - 1), Callable(), Callable()) # auf eine Schnellleiste ziehen (SCT_COMMAND)
 	for n in ["Btn_Back", "Btn_Next", "Lab_Back", "Lab_Next", "Txt_Page", "Img_Help_1", "Img_Help_2", "Txt_Help",
 			"Image_Buttoncompart", "Txt_09"]:
 		d.show_item(n, false)
@@ -3116,6 +3118,46 @@ func _refresh_basic_icons() -> void:
 
 func _on_basic_hover(i: int) -> void:
 	show_tooltip(Hud_bbcode(texts()["basic_" + BASIC_ACTIONS[i][0]]))
+
+# Vorschau beim Ziehen: nur während eines echten Ziehens (Viewport-Gui; direkt aufgerufen, z.B. im Test, bliebe die
+# Vorschau sonst als verwaistes Control liegen und Godot meldet gui_is_dragging)
+func _drag_preview(c: Control, pv: Control) -> void:
+	if c != null and c.is_inside_tree() and c.get_viewport().gui_is_dragging():
+		c.set_drag_preview(pv)
+	else:
+		pv.free()
+
+# Grundaktion als Befehl auf eine Schnellleiste ziehen (wie eine Fertigkeit, ID -(Befehl + 1))
+func _basic_drag(_at: Vector2, i: int):
+	var action = str(BASIC_ACTIONS[i][0])
+	if not ACTION_CMD.has(action):
+		return null
+	var pv = TextureRect.new()
+	pv.texture = basic_icon(action)
+	pv.size = Vector2(36, 36)
+	pv.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pv.stretch_mode = TextureRect.STRETCH_SCALE
+	pv.modulate.a = 0.8
+	_drag_preview(dlg(BASE_SKILLS).item("Cmd_%02d" % (i + 1)) if dlg(BASE_SKILLS) != null else null, pv)
+	hide_tooltip()
+	return {"skill": -(int(ACTION_CMD[action]) + 1), "from": "basic", "idx": i}
+
+# Grundaktion eines Befehls-Kurzbefehls (ID < 0), "" = keine
+static func command_action(id: int) -> String:
+	for a in ACTION_CMD:
+		if -(int(ACTION_CMD[a]) + 1) == id:
+			return a
+	return ""
+
+# Symbol einer Grundaktion (Normalangriff je Klasse)
+func basic_icon(action: String) -> Texture2D:
+	for a in BASIC_ACTIONS:
+		if a[0] == action:
+			for nm in a[1]:
+				var tex = action_icon(nm % clampi(int(stats.get("class", 1)), 1, 10) if nm.contains("%d") else nm)
+				if tex != null:
+					return tex
+	return null
 
 func _on_basic_input(event: InputEvent, i: int) -> void:
 	var mb = event as InputEventMouseButton
@@ -3194,6 +3236,10 @@ func new_skills_shown() -> bool:
 func _set_skill_icon(c: Control, id: int) -> void:
 	if c == null or c.get_node_or_null("Symbol") == null:
 		return
+	if id < 0: # Befehl (Grundaktion)
+		(c.get_node("Symbol") as TextureRect).texture = basic_icon(command_action(id))
+		c.set_meta("skill", id)
+		return
 	(c.get_node("Symbol") as TextureRect).texture = skills.icon(id) if id != 0 and skills != null else null
 	c.set_meta("skill", id)
 
@@ -3249,6 +3295,9 @@ func mana_ok(id: int) -> bool:
 
 func _on_skill_hover(kind: String, idx: int) -> void:
 	var id = skill_at(kind, idx)
+	if id < 0: # Befehl
+		show_tooltip(Hud_bbcode(texts().get("basic_" + command_action(id), "")))
+		return
 	if id == 0 or skills == null:
 		hide_tooltip()
 		return
@@ -3262,14 +3311,12 @@ func _skill_drag(_at: Vector2, kind: String, idx: int):
 	if id == 0:
 		return null
 	var pv = TextureRect.new()
-	pv.texture = skills.icon(id) if skills != null else null
+	pv.texture = basic_icon(command_action(id)) if id < 0 else (skills.icon(id) if skills != null else null)
 	pv.size = Vector2(36, 36)
 	pv.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pv.stretch_mode = TextureRect.STRETCH_SCALE
 	pv.modulate.a = 0.8
-	var c = skill_control(kind, idx)
-	if c != null:
-		c.set_drag_preview(pv)
+	_drag_preview(skill_control(kind, idx), pv)
 	hide_tooltip()
 	_drag_shortcut = Vector2i(int(kind.substr(3)), idx) if kind.begins_with("bar") else Vector2i(-1, -1)
 	return {"skill": id, "from": kind, "idx": idx}
@@ -3277,7 +3324,7 @@ func _skill_drag(_at: Vector2, kind: String, idx: int):
 # Passive Fertigkeiten wirken von selbst und kommen auf keine Leiste
 func _skill_can_drop(_at: Vector2, data, kind: String, _idx: int) -> bool:
 	return kind.begins_with("bar") and data is Dictionary and data.has("skill") \
-		and skill_state["skills"].has(int(data["skill"])) \
+		and (command_action(int(data["skill"])) != "" or skill_state["skills"].has(int(data["skill"]))) \
 		and not skill_info.get(str(int(data["skill"])), {}).get("passive", false)
 
 func _skill_drop(_at: Vector2, data, kind: String, idx: int) -> void:

@@ -3120,6 +3120,11 @@ func _update_attack() -> void:
 func use_skill(id: int, tries: int = 0) -> void:
 	if player == null or player.dead or hud == null:
 		return
+	if id < 0: # Befehl auf der Leiste (Grundaktion, SCT_COMMAND)
+		var action = Hud.command_action(id)
+		if action != "":
+			_basic_action(action)
+		return
 	var i: Dictionary = skill_info.get(str(id), {})
 	var code = Proto.Code.OK
 	if i.get("switch", false) and hud.switched.has(id) and casting.is_empty():
