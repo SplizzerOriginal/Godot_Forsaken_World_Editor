@@ -304,6 +304,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 			ba.bone_name = sk.get_bone_name(bone)
 			sk.add_child(ba)
 			ba.add_child(node)
+			ba.set_meta("bound", true) # beim Ausblenden in der Welt stehen lassen (fade_out)
 			node.transform = local
 			WorldTrail.enable(node) # bewegt sich mit der Figur: ungebundene Partikel bleiben zurück
 			_play_once(node, ba, _gfx_done)
@@ -314,6 +315,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 		node.global_transform = sk.global_transform * sk.get_bone_global_pose(bone) * local
 	elif bind and model is Node3D:
 		(model as Node3D).add_child(node) # ohne Haken am Modell (CECModel GetAbsTM), folgt ihm
+		node.set_meta("bound", true)
 		node.transform = local
 		WorldTrail.enable(node)
 	else:
@@ -337,7 +339,11 @@ func _expire_after(holder: Node, gfx: Node, life: float, fade: int) -> void:
 	get_tree().create_timer(life).timeout.connect(fade_out.bind(holder))
 
 # Ausblenden (QueueFadeOutGfx): die GFX läuft weiter, Alpha linear von jetzt auf 0, dann weg; ohne FadeOut sofort.
-# Ein ausblendendes GFX zählt nicht mehr zu den laufenden der Figur (stop_events lässt es ausklingen)
+# Ein ausblendendes GFX zählt nicht mehr zu den laufenden der Figur (stop_events lässt es ausklingen). Eine an Figur / Haken
+# gebundene GFX (Aktions-Ereignis, Meta bound) bleibt dabei stehen, wo sie gerade ist: die Bindung (GFX_BINDING) endet mit
+# ihrer TimeSpan bzw. der Aktion (A3DCombActDynData::ExpireActFx / RemoveAllActiveFx), danach führt das Original die GFX in
+# der Ausblend-Liste nicht mehr nach (A3DGFXExMan::UpdateFadeOutGfxLst) - sonst drehte z.B. der Nachhall von Kehlenschnitt
+# mit der Figur
 func fade_out(holder: Node) -> void:
 	if not is_instance_valid(holder) or holder.is_queued_for_deletion() or holder.has_meta("fading"):
 		return
@@ -349,11 +355,24 @@ func fade_out(holder: Node) -> void:
 	if ms <= 0 or not is_instance_valid(gfx) or not "Alpha" in gfx or not holder.is_inside_tree():
 		holder.queue_free()
 		return
+	if holder.has_meta("bound"):
+		holder = _unbind(holder, gfx)
 	if gfx.has_method("start_fade_out"):
 		gfx.start_fade_out() # Elemente mit CanDoFadeOut 0 sind sofort weg
 	var tw = holder.create_tween()
 	tw.tween_property(gfx, "Alpha", 0.0, ms / 1000.0)
 	tw.tween_callback(holder.queue_free)
+
+# Gebundene GFX von der Figur lösen, Lage in der Welt bleibt (unter diesem Knoten) -> Knoten, der jetzt ausblendet und dann frei
+# wird (die GFX selbst; ein BoneAttachment3D als Halter ist dann weg)
+func _unbind(holder: Node, gfx: Node) -> Node:
+	if not gfx is Node3D or gfx.get_parent() == self:
+		return holder
+	gfx.reparent(self) # Weltlage bleibt; die Lage-Geschichte (gfx_world_trail.gd) zieht mit
+	gfx.set_meta("fading", true)
+	if holder != gfx:
+		holder.queue_free()
+	return gfx
 
 # Einmal abgespielt (gfx_data_node.gd play_once / gfx_finished): weg, auch mitten im Ausblenden (UpdateFadeOutGfxLst:
 # ST_STOP beendet das Ausblenden)

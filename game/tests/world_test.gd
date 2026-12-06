@@ -3139,17 +3139,21 @@ func _mage_fireball(w) -> void:
 	var done = [false] # einmal abgespielt (play_once): darf mitten im Ausblenden enden wie im Original
 	if gfx != null and gfx.has_signal("gfx_finished"):
 		gfx.gfx_finished.connect(func(): done[0] = true)
-	var faded = await _until_ok(func(): return ba_ref.get_ref() != null and ba_ref.get_ref().has_meta("fading"),
+	# beim Ausblenden löst fade_out die GFX vom Haken (bleibt in der Welt, unter attack_fx), der Halter am Haken ist dann weg
+	var faded = await _until_ok(func(): return gfx_ref.get_ref() != null and gfx_ref.get_ref().has_meta("fading"),
 		anim.get_animation(act).length + 1.0)
+	var in_world = gfx_ref.get_ref() != null and gfx_ref.get_ref().get_parent() == w.attack_fx
 	await create_timer(fms / 2000.0).timeout
 	var mid = float(gfx_ref.get_ref().Alpha) if gfx_ref.get_ref() != null else -1.0
-	await _until(func(): return ba_ref.get_ref() == null, 2.0)
-	_check("Hand-GFX blendet nach der Aktion aus: FadeOut %d ms, Alpha %.2f -> zur Hälfte %.2f (vorher fertig %s), danach weg %s" % [fms, a0,
-		mid, str(done[0]), str(ba_ref.get_ref() == null)], faded and fms >= 500 and a0 > 0.0
-		and ((mid > a0 * 0.2 and mid < a0 * 0.8) or done[0]) and ba_ref.get_ref() == null)
+	await _until(func(): return ba_ref.get_ref() == null and gfx_ref.get_ref() == null, 2.0)
+	_check("Hand-GFX blendet nach der Aktion aus: FadeOut %d ms, in der Welt stehen gelassen %s, Alpha %.2f -> zur Hälfte %.2f (vorher fertig %s), danach weg %s" % [
+		fms, str(in_world), a0, mid, str(done[0]), str(ba_ref.get_ref() == null and gfx_ref.get_ref() == null)], faded and in_world
+		and fms >= 500 and a0 > 0.0 and ((mid > a0 * 0.2 and mid < a0 * 0.8) or done[0]) and ba_ref.get_ref() == null
+		and gfx_ref.get_ref() == null)
 	await _play_once(w)
 	await _gfx_colors(w)
 	await _gfx_hide(w)
+	await _fade_unbind(w)
 	await _gfx_dissolve(w)
 	await _gfx_pixel_shaders(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
@@ -3350,6 +3354,37 @@ func _gfx_colors(w) -> void:
 # <= 0,05 gar nicht - der Ring (SrcBlend ONE, sieht sein Alpha nicht) verschwindet mit dem Container-Keypoint nach 175 ms statt
 # bis zum Ende der GFX zu stehen; das Ausblenden des Kopfs erreicht die Container (Alpha = Keypoint * Alpha darüber). Bildfolgen
 # zählen ab StartTime (sonst sprang der Tintenbogen von Kehlenschnitt vor seinem Ende auf das erste Bild zurück).
+# Ausblenden einer an die Figur gebundenen GFX (QueueFadeOutGfx / UpdateFadeOutGfxLst): sie bleibt in der Welt stehen und dreht
+# nicht mehr mit der Figur (Nachhall von Kehlenschnitt, Vermerk des Spielers 06.12.)
+func _fade_unbind(w) -> void:
+	var fx = w.attack_fx
+	var scene: PackedScene = fx._scene(w.MOVE_TARGET_GFX)
+	if scene == null:
+		_check("Ausblenden gebundener GFX: GFX geladen", false)
+		return
+	var model = Node3D.new()
+	w.add_child(model)
+	model.global_position = w.player.global_position + Vector3(2, 0, 0)
+	var node: Node3D = scene.instantiate()
+	model.add_child(node)
+	node.position = Vector3(1.0, 1.0, 0.0)
+	node.set_meta("bound", true)
+	node.set_meta("fade_gfx", node)
+	node.set_meta("fade_ms", 400)
+	await _frames(2)
+	var before = node.global_transform
+	fx.fade_out(node)
+	model.rotate_y(PI * 0.5)
+	model.position += Vector3(0, 0, 3)
+	await _frames(2)
+	var kept = is_instance_valid(node) and node.global_transform.is_equal_approx(before)
+	var parent_ok = is_instance_valid(node) and node.get_parent() == fx
+	_check("Ausblendende gebundene GFX bleibt in der Welt stehen (Lage gleich %s, unter attack_fx %s), dreht nicht mit der Figur" % [
+		str(kept), str(parent_ok)], kept and parent_ok)
+	await create_timer(0.6).timeout
+	_check("... und ist nach dem Ausblenden weg (%s)" % str(not is_instance_valid(node)), not is_instance_valid(node))
+	model.queue_free()
+
 func _gfx_hide(w) -> void:
 	var scene: PackedScene = w.attack_fx._scene("人物/技能/刺客/刺击修改_闪光子效果缩放.gfx")
 	var kehle: PackedScene = w.attack_fx._scene("人物/技能/刺客/刺客技能缴喉.gfx")
