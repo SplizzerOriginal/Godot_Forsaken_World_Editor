@@ -58,7 +58,7 @@ const BOOL_KEYS = ["Anomaly", "ReadOnly", "WantReturn", "NumberOnly", "Multiline
 	"TransScrollWheel", "LeftScrollBar", "ExtendAsCircular", "ForceDynamicRender"]
 const INT_KEYS = ["Align", "AlignStyle", "LineSpace", "TextOffsetX", "TextOffsetY", "MaxLen", "ButtonID",
 	"GroupID", "TotalLevels", "Indent", "ExtendLength", "TextAlign", "FrameMode", "Frames", "Interval",
-	"Degree"]
+	"Degree", "FillMarginLeft", "FillMarginTop", "FillMarginRight", "FillMarginBottom"]
 
 var files # angelica_files.gd (Pfade, GBK)
 var language = "" # Sprachordner (Deu, Franz, ...), "" = resources/

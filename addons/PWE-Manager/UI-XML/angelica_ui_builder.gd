@@ -19,7 +19,8 @@ extends RefCounted
 #  RADIO / CHECK: Bild je Zustand auf das Element gestreckt (Align mittig) bzw. als Häkchen-Symbol
 #        neben dem Text; RADIO mit gleicher GroupID schließen sich aus.
 #  EDIT: nur lesend und ohne Text = Hintergrund (NinePatchRect), sonst LineEdit / TextEdit.
-#  TEXT, LIST, TREE, COMBO, SCROLL, SLIDER, PROGRESS: passende Godot-Controls mit den Rahmen.
+#  TEXT, LIST, TREE, COMBO, SCROLL, SLIDER, PROGRESS: passende Godot-Controls mit den Rahmen (PROGRESS mit PosImage:
+#        Marke am Ende der Füllung, aui_progress_pos.gd).
 #  SUBDIALOG: der genannte Dialog wird eingebettet (abgeschnitten auf das Rechteck).
 #  GFX in der Oberfläche (Gfx, GfxDown, GfxOnHover) sind 3D und fehlen hier, der Pfad steht als
 #  Meta "gfx" am Element. Befehl, Sound und Typ stehen als Meta "command", "sound", "aui_type".
@@ -30,6 +31,7 @@ extends RefCounted
 const UI = preload("angelica_ui.gd")
 const Builder = preload("../ECM/angelica_model_builder.gd")
 const SafeWrite = preload("../ECM/safe_write.gd") # Teile laufen gleichzeitig (P4-C)
+const POS_MARK = preload("aui_progress_pos.gd") # PosImage der Fortschrittsbalken
 const OUT_ROOT = "res://ECM_Import"
 const FONT_DIR = "res://ECM_Import/font"
 const POINT_TO_PIXEL = 96.0 / 72.0
@@ -424,6 +426,20 @@ func _progress(c: Dictionary) -> Control:
 	bar.max_value = 100.0
 	bar.value = PREVIEW_PROGRESS
 	bar.mouse_filter = Control.MOUSE_FILTER_PASS if c["hint"] != "" else Control.MOUSE_FILTER_IGNORE
+	# Marke am Ende der Füllung (PosImage; mit PosBgImage zeichnet das Original anders - fehlt hier)
+	var pos = _texture(res.get("PosImage", {}))
+	if pos != null and not res.has("PosBgImage"):
+		var mark = TextureRect.new()
+		mark.set_script(POS_MARK)
+		mark.name = "PosImage"
+		mark.texture = pos
+		mark.size = pos.get_size()
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.vertical = vertical
+		mark.reverse = reverse
+		mark.margin = Rect2(c.get("fill_margin_left", 0), c.get("fill_margin_top", 0), c.get("fill_margin_right", 0),
+			c.get("fill_margin_bottom", 0))
+		bar.add_child(mark)
 	return bar
 
 func _list(c: Dictionary) -> Control:
