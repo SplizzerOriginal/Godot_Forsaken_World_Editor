@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, stealthed assassins keep their daggers in hand</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -20,6 +20,10 @@ an editor plugin that reads the original game data, plus a playable client/serve
   only German names; the French ones come from a French copy of the game, the English ones from the English game texts
   (own translations where those have no match). Nine names of the Winterhöhen map that the data had left in Chinese
   (Knight Encampment, Tusk Plain, …) now have names in all three languages.
+- Loading screens work like the original: the picture of the destination area starts as a sketch and fills with colour
+  as loading progresses, entering the game shows the blue bar, a world change the compass with red markers, and a
+  random tip fits the character's level (a new character gets its own first tip). Progress bars in all windows now show
+  their end marker where the original has one.
 
 **Stealth**
 - Stealthed assassins keep their daggers in their hands. They used to put them away six seconds after casting

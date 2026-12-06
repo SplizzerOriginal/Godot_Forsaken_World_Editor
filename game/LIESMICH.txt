@@ -540,6 +540,9 @@ In der Welt
   französischen precinct.clt einer zweiten Spielkopie, Englisch aus den englischen Spieltexten (wo es dort keine Vorlage
   gibt, eigene Übersetzung), die 9 in s9 chinesisch gebliebenen Namen auch auf Deutsch (Ritterlager, Ebene der Hauer ...).
   Tabelle: Plugin tools/area_names/area_names.tsv -> Data/angelica_precinct_names.gd.
+  Ladebildschirm (Video-Fahrplan V12) wie im Original: Bild des Zielgebiets (InstanceWorld.lua loadingImage, sonst
+  MapLoading\<Map>.dds) als Skizze, das farbige Bild blendet mit dem Fortschritt ein; beim Eintritt der blaue Balken,
+  beim Weltwechsel der Kompass mit roten Marken; zufälliger Tipp aus LoadingTips.lua nach Stufe (neue Figur: eigener Tipp).
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
