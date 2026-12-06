@@ -17,41 +17,29 @@ extends RefCounted
 # Musik-Schleife (CELBackMusic): 0 einmal, 1 die ganze Liste immer wieder, 2 das erste Stück einmal, dann die übrigen.
 # Nutzung: Client (Name der Rückkehrstadt im Stadtportal-Text, GameApi.GetHostTownName der Fertigkeiten-Skripte;
 # Gebietsmusik und Umgebungsklang, Bug-Fahrplan B28; Gebietsname beim Betreten, Minikarte, Gebietskarte).
-# Namen: es gibt nur eine precinct.clt je Map (die Spieldaten: deutsch), sie gilt für jede Sprache. In s9 sind 9 Namen
-# chinesisch geblieben - NAMES ersetzt sie je Sprache (read(.., language)).
+# Namen: es gibt nur eine precinct.clt je Map (die Spieldaten: deutsch), sie gilt für jede Sprache. read(.., language) gibt
+# die Namen in der Sprache: Englisch / Französisch und die 9 in s9 chinesisch gebliebenen aus angelica_precinct_names.gd
+# (erzeugt von tools/area_names/area_names.py aus area_names.tsv; Herkunft der Namen dort).
 # ====================================================
 
-# Chinesisch gebliebene Gebietsnamen (s9) -> Name je Sprache. Zuordnung über die Lage: die Umrisse liegen auf den Bereichen
-# der Gebietskarte data\s9.dat (Deu / Franz) bzw. Script config\discovermap_def.lua s9-01..14 (Deu / Eng / Franz); volle
-# Formen aus den Erfolgs- und Kartentexten (Deu "Schneeglanzb." -> Schneeglanzberge, "G. am Flussufer" -> Garten am Flussufer).
-# Ohne Vorlage in den Daten: 晨曦郡北郊 (Nordteil, Eng "Aurora County North" aus discovermap s9-02, Deu / Franz danach) und
-# 碎冰河 ("Fluss des zerbrochenen Eises", in keiner Sprache übersetzt).
-const NAMES = {
-	"晨曦郡": {"Deu": "Morgenrotland", "Eng": "Aurora County", "Franz": "Comté d'Aurora"},
-	"晨曦郡北郊": {"Deu": "Morgenrotland Nord", "Eng": "Aurora County North", "Franz": "Comté d'Aurora Nord"},
-	"暮雪山脉": {"Deu": "Schneeglanzberge", "Eng": "Snowglow Mountains", "Franz": "Monts Étincelants"},
-	"碎冰河": {"Deu": "Eisschollenfluss", "Eng": "Broken Ice River", "Franz": "Rivière des Glaces Brisées"},
-	"骑士团营地": {"Deu": "Ritterlager", "Eng": "Knight Encampment", "Franz": "Camp des Chevaliers"},
-	"长牙平原": {"Deu": "Ebene der Hauer", "Eng": "Tusk Plain", "Franz": "Plaine de la Défense"},
-	"南郊密林": {"Deu": "Südwald", "Eng": "Southern Wood", "Franz": "Bois du Midi"},
-	"河畔花园": {"Deu": "Garten am Flussufer", "Eng": "Riverside Garden", "Franz": "Jardin Fluvial"},
-	"晨曦农场": {"Deu": "Morgenrot-Bauernhof", "Eng": "Aurora Farm", "Franz": "Ferme d'Aurora"},
-}
+const Names = preload("angelica_precinct_names.gd")
 
 # [{id, name, priority, poly: PackedVector2Array (x, z), reborn: [Vector3], music: [Datei], music_loop, music_pause (s),
 #   sound: Tag-Klang, sound_n: Nacht-Klang}]
 var precincts: Array = []
 var version = 0
-var language = "Deu" # Deu / Eng / Franz: Sprache der Namen aus NAMES
+var language = "Deu" # Deu / Eng / Franz: Sprache der Namen (angelica_precinct_names.gd)
+var map = "" # Map der Datei (Schlüssel "Map/ID/Name" der Namen)
 
 static var _num_line = RegEx.create_from_string("^-?\\d+(\\s+-?\\d+)+$")
 static var _reborn_line = RegEx.create_from_string("^-?\\d+\\s*,\\s*-?\\d+\\s*,\\s*(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)$")
 
 
-# files: angelica_files.gd, p_language: Sprache der Namen (NAMES) -> "" oder Fehler
+# files: angelica_files.gd, p_language: Sprache der Namen -> "" oder Fehler
 func read(files, map_name: String, p_language: String = "Deu") -> String:
 	precincts = []
 	language = p_language
+	map = map_name
 	var path: String = files.resolve("maps/%s/precinct.clt" % map_name)
 	if path == "" or not files.file_exists(path):
 		return "precinct.clt fehlt (%s)" % map_name
@@ -89,7 +77,8 @@ func parse(text: String) -> void:
 			if v.size() == 3:
 				poly.append(Vector2(float(v[0]), float(v[2])))
 			j += 1
-		var p = {"id": int(nums[0]), "name": local_name(name_line.substr(1, name_line.length() - 2), language),
+		var raw = name_line.substr(1, name_line.length() - 2)
+		var p = {"id": int(nums[0]), "name": local_name(raw, language, "%s/%s/%s" % [map, nums[0], raw]),
 			"priority": int(nums[3]) if nums.size() > 3 else 0, "poly": poly, "reborn": reborn,
 			"music": [], "music_pause": int(nums[6]) if nums.size() > 6 else 0, "music_loop": int(nums[7]) if nums.size() > 7 else 0,
 			"sound": "", "sound_n": ""}
@@ -112,10 +101,13 @@ func parse(text: String) -> void:
 		precincts.append(p)
 		i = j
 
-# Name aus precinct.clt in der Sprache: chinesisch gebliebene über NAMES (fehlt die Sprache: Deu), sonst unverändert
-static func local_name(name: String, lang: String) -> String:
-	var t: Dictionary = NAMES.get(name, {})
-	return str(t.get(lang, t["Deu"])) if not t.is_empty() else name
+# Name aus precinct.clt (deutsch) in der Sprache: erst der Eintrag "Map/ID/Name" (Namen, die je Ort anders heißen), dann der
+# Name; ohne Eintrag bleibt er wie in der Datei
+static func local_name(name: String, lang: String, key: String = "") -> String:
+	var t: Dictionary = Names.BY_ID.get(key, {})
+	if not t.has(lang):
+		t = Names.NAMES.get(name, {})
+	return str(t[lang]) if t.has(lang) else name
 
 static func _unquote(s: String) -> String:
 	return s.substr(1, s.length() - 2) if s.length() >= 2 and s.begins_with("\"") and s.ends_with("\"") else s
