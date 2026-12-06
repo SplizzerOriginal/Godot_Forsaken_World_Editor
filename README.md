@@ -55,10 +55,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Attacking and walking no longer happen at the same time: monsters finish their attack (2 seconds) before they follow a
   target that moved away, and no longer glide on to their old destination while already striking; the own character
   stands still until its attack animation has ended.
+- Holding a movement key ends a normal attack at once, and while a skill is being cast (except instant skills) the movement
+  keys and ground clicks do nothing, as in the original, where moving does not cancel casting by default. Effects of an
+  action that walking cuts short fade out in place.
 
 **Effects**
 - Lingering skill effects (e.g. the afterglow of *Kehlenschnitt*) stay where they are while they fade out instead of turning
-  with the character, as in the original; the still ripple rings around a character in the water keep their orientation.
+  with the character, as in the original; the ripples around a character in the water keep their orientation.
 - Billboard decals (two crossed planes, used in 167 effects such as the click arrow) were missing entirely and now show.
 
 **Stealth**
