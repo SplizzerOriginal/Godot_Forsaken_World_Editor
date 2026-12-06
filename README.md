@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, stealthed assassins keep their daggers in hand</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -30,6 +30,19 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Clicking the ground shows the original bobbing arrow at the destination until the character arrives.
 - Names above NPCs and characters use the original font at a fixed screen size with a thin shadow instead of large bold
   text with a thick outline; text shadows in windows (chat and others) are as thin as in the original.
+
+- The basic actions (normal attack, cancel casting, pick up, …) can be dragged from the *Basics* tab of the skill window
+  onto the quick bars and used from there with their key.
+- Switching between the *Basics* and class tabs of the skill window keeps the window where it is instead of moving it to
+  the screen centre; the round "+" buttons for learning the next skill level are round again instead of oval.
+
+**Combat**
+- Without a weapon in hand only the skills the original allows with empty hands can be used (mostly blessings and support
+  spells); the others are greyed out on the quick bars and in the skill window and show the original message. The normal
+  attack always works.
+- Attacking and walking no longer happen at the same time: monsters finish their attack (2 seconds) before they follow a
+  target that moved away, and no longer glide on to their old destination while already striking; the own character
+  stands still until its attack animation has ended.
 
 **Effects**
 - Billboard decals (two crossed planes, used in 167 effects such as the click arrow) were missing entirely and now show.

@@ -549,6 +549,11 @@ In der Welt
   wippenden Pfeil des Originals (指向标.gfx), bis die Figur ankommt.
   Namen über NPCs und Figuren in der Schrift des Originals (方正细黑一简体, 12 Punkt) in fester Bildschirmgröße mit dünnem
   Schatten statt groß, fett und mit dickem Umriss; Schatten der Oberflächen-Texte (z.B. Chat) hart wie im Original.
+  Kampf-Regeln (Bug-Fahrplan B5): ohne angelegte Waffe gehen nur Fertigkeiten, die das Original mit leeren Händen erlaubt
+  (meist Segen und Hilfszauber; Angriffs-Fertigkeiten brauchen eine Waffe) - die anderen sind abgedunkelt, Meldung "Ihr müsst
+  bewaffnet sein ..."; der Normalangriff geht immer. Grundaktionen (Normalangriff, Zaubern abbrechen ...) lassen sich aus dem
+  Reiter Grundlagen auf die Schnellleisten ziehen. Wer angreift, läuft nicht: Monster stehen ihren Angriff (2 s) zu Ende,
+  bevor sie nachlaufen, die eigene Figur ihre Angriffsaktion.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
