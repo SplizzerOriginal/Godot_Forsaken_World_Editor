@@ -2,7 +2,8 @@
 extends RefCounted
 
 # ====================================================
-# Universal-Shader der Decals 100 / 101 und des Schweifs 110 (Performance-Fahrplan P1-e, U3)
+# Universal-Shader der Decals 100 / 101 / 102 und des Schweifs 110 (Performance-Fahrplan P1-e, U3); 102 (Billboard-Decal,
+# A3DDecalEx::Update_Billboard) sind zwei gekreuzte Flächen: die zweite Fläche (Cross_Plane) liegt in der Ebene ZY
 # ====================================================
 # create_id_100.gd / create_id_101.gd bauen ihren Shader-Text weiter wie bisher und merken sich dabei die Entscheidungen,
 # die sie aus den Daten treffen (info: welche CtrlMethods in welcher Reihenfolge, Keypoint-Zeiten, BindEle, welche
@@ -62,6 +63,7 @@ static func build(parent_node: Node, parsed_data: Dictionary, param_types: Dicti
 	c += "group_uniforms Universal;\n"
 	c += "uniform bool Bind_On;\nuniform float Bind_Start;\nuniform float Bind_Total;\nuniform float Bind_Delay;\nuniform float Bind_Repeat;\n"
 	c += "uniform bool Has_Width;\nuniform bool Has_Height;\nuniform float U_Org1;\nuniform float U_Org2;\n"
+	c += "uniform bool Cross_Plane = false; // 102: zweite Fläche des Kreuzes (create_id_100.gd build_cross_node)\n"
 	c += "uniform sampler2D GFX_Data : filter_nearest;\n"
 	c += "group_uniforms;\n\n"
 	var bind: Array = info.get("bind", [])
@@ -477,6 +479,8 @@ const GLSL_VERTEX = """void vertex() {
 		local_pos.x = nx;
 		local_pos.y = ny;
 	}
+	// --- KREUZ (102): zweite Fläche in der Ebene ZY (Update_Billboard: Ecken 0, +-H, +-W) ---
+	if (Cross_Plane) local_pos = vec3(0.0, local_pos.y, -local_pos.x);
 	// --- ROTATION (Path CalcDir oder KP 0 Direction) ---
 	if (apply_path_dir) {
 		vec3 forward = path_align_forward;

@@ -24,6 +24,7 @@ const MAX_NESTING = 4
 const ELEMENT_BUILDERS = {
 	"100": ["create_id_100.gd", "build_element_node"],
 	"101": ["create_id_101.gd", "build_element_node"],
+	"102": ["create_id_100.gd", "build_cross_node"], # Billboard-Decal: zwei gekreuzte Flächen
 	"110": ["create_id_110.gd", "build_element_node"],
 	"120": ["create_id_120.gd", "build_particle_node"],
 	"121": ["create_id_121.gd", "build_particle_node"],

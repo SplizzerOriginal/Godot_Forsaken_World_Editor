@@ -30,7 +30,7 @@ const PARAM_TYPES: Dictionary = {
 	"Scale": TYPE_FLOAT, "Rad_2D": TYPE_FLOAT,
 	
 	"Name": TYPE_STRING, "TexFile": TYPE_STRING, "BindEle": TYPE_STRING,
-	"Warp": TYPE_STRING, "ShaderFile": TYPE_STRING, "ShaderTex": TYPE_STRING,
+	"Warp": TYPE_BOOL, "ShaderFile": TYPE_STRING, "ShaderTex": TYPE_STRING,
 	
 	"ZEnable": TYPE_BOOL, "MatchGrnd": TYPE_BOOL, "GroundHeight": TYPE_BOOL,
 	"IsDummy": TYPE_BOOL, "TileMode": TYPE_BOOL, "UReverse": TYPE_BOOL, "VReverse": TYPE_BOOL,

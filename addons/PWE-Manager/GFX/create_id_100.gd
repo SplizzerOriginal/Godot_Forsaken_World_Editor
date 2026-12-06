@@ -125,6 +125,28 @@ func _get_node_params(child: Node) -> Dictionary:
 			if constants.has(key) and constants[key] is Dictionary: return constants[key]
 	return {}
 
+# Billboard-Decal (ID 102, A3DDecalEx::Update_Billboard): dasselbe Decal als zwei gekreuzte Flächen - die erste wie ID 100 in
+# der Ebene XY, die zweite (Sprite3D_GFX_Kreuz, eigene Materialkopie mit Cross_Plane) in der Ebene ZY; beide drehen und
+# bewegen sich mit dem Element (Richtung des Keypoints, CtrlMethods), keine Ausrichtung zur Kamera
+func build_cross_node(parent_node: Node3D, max_group_time: float) -> Node3D:
+	var a = build_element_node(parent_node, max_group_time)
+	if a == null or parent_node.has_node("Sprite3D_GFX_Kreuz"):
+		return a
+	# neu angelegt statt a.duplicate(): mit duplicate() kamen beim Wiedereinhängen der Kachel-Effekte (angelica_tiles.gd _stage)
+	# endlos SelfList-Fehler; der Shader rechnet die Fläche aus UV, Width / Height - es zählen nur diese Eigenschaften
+	var b = Sprite3D.new()
+	b.name = "Sprite3D_GFX_Kreuz"
+	b.cast_shadow = a.cast_shadow
+	b.extra_cull_margin = a.extra_cull_margin
+	b.texture = a.texture
+	b.position = a.position
+	if a.material_override is ShaderMaterial:
+		var m: ShaderMaterial = a.material_override.duplicate()
+		m.set_shader_parameter("Cross_Plane", true)
+		b.material_override = m
+	parent_node.add_child(b)
+	return a
+
 # Ohne Szene / UndoRedo (z.B. Unter-GFX eines Containers): hängt den Node direkt an und gibt ihn zurück
 func build_element_node(parent_node: Node3D, max_group_time: float) -> Node3D:
 	_create_sprite_with_shader(parent_node, null, null, max_group_time)
