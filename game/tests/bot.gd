@@ -841,6 +841,8 @@ func _stat_of(pushes: Array, key: String, default):
 
 # Tod und Wiederbeleben: D lockt drei Giftjagdhunde an
 func _death(d: Session, pushes: Array, me: int, start: Vector3) -> void:
+	var timed = [] # [ms, Meldung, Daten] (Zeitpunkte für den Angriffszyklus der Monster)
+	d.net.pushed.connect(func(what, data): timed.append([Time.get_ticks_msec(), what, data]))
 	var at = await _walk(d, start, HOUNDS_AT)
 	await get_tree().create_timer(0.5).timeout
 	var hounds = []
@@ -854,6 +856,33 @@ func _death(d: Session, pushes: Array, me: int, start: Vector3) -> void:
 		await _until(hit, 5.0)
 		await d.attack_stop()
 		hounds.append(id)
+	# B5: ein Monster steht seinen Angriffszyklus (2 s, session_npc_attack): nach einem neuen Treffer eines Hundes läuft D 6 m
+	# vom Hund weg - der Hund läuft frühestens nach dem Zyklus nach (vorher glitt er mit laufender Angriffsaktion hinterher)
+	var n0 = timed.size()
+	var new_hit = func():
+		for k in range(n0, timed.size()):
+			if timed[k][1] == "hit" and int(timed[k][2]["dst"]) == me and int(timed[k][2]["src"]) in hounds:
+				return timed[k]
+		return []
+	await _until(func(): return not new_hit.call().is_empty(), 10.0)
+	var hh: Array = new_hit.call()
+	if not hh.is_empty():
+		var hid = int(hh[2]["src"])
+		var hpos = _npc_at(pushes, hid)
+		var away = Vector3(at.x - hpos.x, 0.0, at.z - hpos.z)
+		away = away.normalized() if away.length() > 0.1 else Vector3(1, 0, 0)
+		at = await _walk(d, at, at + away * 10.0) # vom Hund weg (8 m, _walk hält 2 m vor dem Ziel): außer Reichweite
+		await get_tree().create_timer(2.5).timeout
+		var first_move = -1
+		for e in timed:
+			if e[1] == "npc_move" and int(e[2]["id"]) == hid and e[0] > hh[0]:
+				var f: Array = e[2]["pos"]
+				var t: Array = e[2]["to"]
+				if Vector2(t[0] - f[0], t[2] - f[2]).length() > 0.05:
+					first_move = e[0] - hh[0]
+					break
+		_check_true("Giftjagdhund steht seinen Angriffszyklus: erster Gang %d ms nach seinem Treffer (frühestens ~2000)" % first_move,
+			first_move >= 1700)
 	var dead = func(): return pushes.any(func(e): return e[0] == "die" and e[1]["id"] == me)
 	_check_true("D lockt %d Giftjagdhunde an und stirbt (die)" % hounds.size(), await _until(dead, 60.0))
 	var r = await d.attack(hounds[0] if not hounds.is_empty() else 0)

@@ -205,7 +205,10 @@ const TOWN_CHECK = 2.0 # s: Name der nächsten Rückkehrstadt (Stadtportal-Text)
 const MUSIC_CHECK = 0.5 # s: Gebietsmusik / Umgebungsklang am Ort der Figur nachführen (B28)
 const CHASE_FROM = 1.5 # m über der Reichweite: erst dann läuft die Figur nach (der Server schlägt bis
 # Reichweite + halbe Größe + 1 m zu, combat.gd RANGE_SLACK)
-const ATTACK_HOLD = 0.6 # s nach einem eigenen Treffer stehen bleiben
+# s nach einem eigenen Treffer stehen bleiben: mindestens die Erholung des Angriffszyklus (playertemplate.cpp: Zyklus 1,4 s,
+# Treffer bei 0,7 s; session_normal_attack: erst danach prüft die Figur die Reichweite), sonst bis die Angriffsaktion zu Ende
+# ist - kein Laufen mit laufender Angriffsaktion (Bug-Fahrplan B5)
+const ATTACK_HOLD = 0.7
 const PLAYER_TARGET_COLOR = Color(1.0, 0.95, 0.7) # Name einer Figur als Ziel
 # Zielring wie CECHostPlayer::UpdateGFXs (Video-Fahrplan V5): GFX 程序联入\目标被选中<n>.gfx unter dem Ziel (Boden-Decals, die
 # sich drehen / pulsieren); Monster und NPCs n = id_circle + 1 der Vorlage (0 - 5) im Maßstab scale_circle (unter 0,1: 1),
@@ -3411,11 +3414,12 @@ func _on_hit(d: Dictionary) -> void:
 			src.face(dst.global_position)
 	elif src != null and dst != null:
 		if src == player:
-			if not player.following():
-				player.target = null # der Server schlägt zu: in Reichweite, stehen bleiben
-				_attack_hold = Time.get_ticks_msec() + int(ATTACK_HOLD * 1000.0)
 			player.face(dst.global_position)
 			action = player.play_attack()
+			if not player.following():
+				player.target = null # der Server schlägt zu: in Reichweite, stehen bleiben
+				var act_len = player.anim.get_animation(action).length if player.anim != null and player.anim.has_animation(action) else 0.0
+				_attack_hold = Time.get_ticks_msec() + int(maxf(ATTACK_HOLD, act_len) * 1000.0)
 		elif src.has_method("play_attack"):
 			if src.has_method("face"):
 				src.face(dst.global_position)

@@ -50,7 +50,7 @@ const Proto = preload("../common/protocol.gd")
 const Buffs = preload("buffs.gd")
 const PLUGIN_SERVER = "res://addons/PWE-Manager/Server/"
 const PLAYER_ATTACK_INTERVAL = 2.0
-const MONSTER_ATTACK_INTERVAL = 2.0
+const MONSTER_ATTACK_INTERVAL = 2.0 # template_loader.cpp: attack_cycle 2 s (Trefferpunkt 0,8 s) - so lange steht das Monster
 const RANGE_SLACK = 1.0 # m
 const PLAYER_RADIUS = 0.5
 const CHASE_REPATH = 1.0 # m: Ziel weiter gelaufen -> neuer Gang
@@ -383,6 +383,11 @@ func _fight(nm, o: Dictionary, now: float) -> void:
 		return # betäubt: steht, dreht sich nicht, schlägt nicht
 	var flat = Vector2(p["pos"].x - o["pos"].x, p["pos"].z - o["pos"].z)
 	var reach = mp["range"] + mp["size"] * 0.5 + PLAYER_RADIUS
+	# Angriff läuft (session_npc_attack: Ausholen bis zum Trefferpunkt, dann Erholung; erst nach dem ganzen Zyklus prüft das
+	# Monster die Reichweite und läuft nach): bis dahin steht es und dreht sich zum Ziel - kein Gleiten mit Angriffsaktion (B5)
+	if now < float(o.get("attack_until", 0.0)):
+		o["dir"] = atan2(flat.x, flat.y)
+		return
 	if flat.length() > reach + 0.3 and Buffs.sealed(o, "root"):
 		o["dir"] = atan2(flat.x, flat.y) # gewurzelt: wartet auf das Ziel
 		return
@@ -401,10 +406,12 @@ func _fight(nm, o: Dictionary, now: float) -> void:
 	if o["to"] != null:
 		o["to"] = null
 		o["speed"] = 0.0
+		nm.moves.append(o["id"]) # Halt melden (npc_move mit Ziel = Ort): sonst glitt es beim Client zum alten Ziel weiter
 	o["dir"] = atan2(flat.x, flat.y)
 	if now < float(o.get("next_attack", 0.0)) or Buffs.sealed(o, "melee"):
 		return
 	o["next_attack"] = now + MONSTER_ATTACK_INTERVAL
+	o["attack_until"] = now + MONSTER_ATTACK_INTERVAL
 	o["last_hit"] = now # Kampf läuft: aggro_time zählt ab dem letzten Schlagabtausch
 	var peer = _peer_of(p)
 	p["fight"] = now

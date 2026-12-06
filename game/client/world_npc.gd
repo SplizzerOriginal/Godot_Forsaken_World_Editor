@@ -201,12 +201,18 @@ func set_dir(dir: float) -> void:
 
 # npc_move: von pos nach to mit speed
 func move_to(pos: Vector3, to: Vector3, p_speed: float) -> void:
+	var flat = Vector2(to.x - pos.x, to.z - pos.z)
+	if flat.length() <= 0.01: # Halt des Servers (Ziel = Ort, z.B. am Ziel angekommen, um anzugreifen): stehen, laufende
+		position = pos # Aktion (Angriff) nicht abschneiden
+		var was_moving = target != null
+		target = null
+		if was_moving and _idle_end <= 0.0:
+			_play(_stand())
+		return
 	position = pos
 	target = to
 	speed = maxf(0.05, p_speed)
-	var flat = Vector2(to.x - pos.x, to.z - pos.z)
-	if flat.length() > 0.01:
-		_dir = atan2(flat.x, flat.y)
+	_dir = atan2(flat.x, flat.y)
 	_play(ACT_RUN if speed > RUN_FROM and _has(ACT_RUN) else ACT_WALK)
 
 func is_moving() -> bool:
@@ -224,6 +230,7 @@ func play_attack() -> String:
 		return ""
 	var a = acts[randi() % acts.size()]
 	_fight_t = FIGHT_HOLD
+	target = null # wer schlägt, steht (der Server hält es für den Angriffszyklus an, B5) - kein Gleiten mit Angriffsaktion
 	_play_once(a)
 	return a
 
