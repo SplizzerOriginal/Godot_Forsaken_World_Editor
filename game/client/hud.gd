@@ -3016,6 +3016,8 @@ func select_tab(tab: String) -> void:
 		return
 	skill_tab = tab
 	if from != null and from != page:
+		# an der Stelle des alten Reiters (wie SetPosEx(GetPos())); show_dialog setzte sonst die Lage der Liste (mittig)
+		page.layout_pos = Vector2i(from.position.round())
 		page.position = from.position
 		aui.hide_dialog(from)
 	if not page.visible:

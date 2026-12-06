@@ -260,7 +260,10 @@ func _button(c: Dictionary) -> Control:
 		"disabled": _frame_style(res.get("FrameDisabledImage", {})),
 	}
 	var t: Dictionary = c["text"]
-	b.text = _lines(t.get("string", ""))
+	# nur Leerzeichen (z.B. String=" " der Plus-Knöpfe im K-Fenster): kein Text - sonst rechnete Godot vor dem Einhängen mit
+	# Standardschrift und -rand eine Mindesthöhe von 31 Pixeln und zog den 20 x 20-Knopf in die Höhe (Bug-Fahrplan B7, oval)
+	var label = _lines(t.get("string", ""))
+	b.text = label if label.strip_edges() != "" else ""
 	b.clip_text = true
 	b.focus_mode = Control.FOCUS_NONE
 	var align = c.get("align", 1)
