@@ -12,6 +12,7 @@ extends RefCounted
 #   data, <Sprache>/data          DATA_FILES (domain.dat: Gebiete der Weltkarte, hud.gd _read_regions)
 #   maps/<Map>                    Wegekarte (movemaps/*), precinct.clt, <Map>.ecwld, <Map>.ecbsd
 #   resources/textures/sky, nature  Himmel-Bilder, Sonne und Mond (game/client/sky.gd, Himmel-Fahrplan H1)
+#   cursors                       Mauszeiger (.cur / .ani, game/client/cursor.gd, Bug-Fahrplan B3)
 #   Pfadverzeichnis (P2f6)        alle Ordner und Dateien der Original-Daten (Name, Ordner ja / nein, Größe) in Teilen je
 #                                 Bereich (angelica_store.gd LISTING) - das exportierte Spiel findet damit ohne die
 #                                 Original-Daten weiter jede Datei über ihren Pfad
@@ -31,7 +32,8 @@ const Tasks = preload("../Data/angelica_tasks.gd")
 const LANGUAGES = ["Deu", "Eng", "Franz"]
 const MAP_FILES = ["precinct.clt"] # dazu <Map>.ecwld, <Map>.ecbsd und movemaps/*
 const DATA_FILES = ["domain.dat"] # aus data\ und <Sprache>\data\, die der Client selbst liest (nicht über elements / tasks)
-const SKY_DIRS = ["resources/textures/sky", "resources/textures/nature"] # Himmel (sky.gd liest die Bilder selbst)
+const SKY_DIRS = ["resources/textures/sky", "resources/textures/nature", # Himmel (sky.gd liest die Bilder selbst)
+	"cursors"] # Mauszeiger (cursor.gd)
 
 var warnings: Array = []
 var written: Array = []
