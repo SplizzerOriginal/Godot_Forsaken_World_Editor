@@ -16,6 +16,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
   world), in the frame of the selected interface style.
+- Nine area names of the Winterhöhen map that the game data had left in Chinese (Knight Encampment, Tusk Plain, …) now
+  appear in the game's language (German, English or French), also in the minimap tooltip and on the area map.
 
 **Stealth**
 - Stealthed assassins keep their daggers in their hands. They used to put them away six seconds after casting
