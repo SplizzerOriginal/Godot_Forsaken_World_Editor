@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, swimming and diving, stealthed assassins keep their daggers in hand</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -35,6 +35,17 @@ an editor plugin that reads the original game data, plus a playable client/serve
   onto the quick bars and used from there with their key.
 - Switching between the *Basics* and class tabs of the skill window keeps the window where it is instead of moving it to
   the screen centre; the round "+" buttons for learning the next skill level are round again instead of oval.
+
+**Swimming**
+- Characters swim and dive like in the original: as soon as the water is deeper than the character's wading depth (1.3 m
+  for humans, per race and gender), they swim at 3 m/s with the original swimming and treading-water animations. W/S follow
+  the camera's tilt (looking down dives, up to 45°), Space rises, X sinks; near the surface Space jumps out of the water,
+  and in shallow water the character walks ashore again. Characters lean into the direction they dive or surface, and
+  dying in the water plays the original water death.
+- Other players are seen swimming, the original ripples appear on the water surface around swimmers and waders (still and
+  moving). With the camera under water the original's fixed underwater fog (1–50 m, teal) applies and the water surface
+  shows from below as a teal ceiling, as the original draws it. Water levels come from the imported water meshes, so maps
+  imported earlier work without a new import.
 
 **Combat**
 - Without a weapon in hand only the skills the original allows with empty hands can be used (mostly blessings and support

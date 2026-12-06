@@ -80,6 +80,8 @@ Aufbau
                           Einträge des NPC-Fensters, Symbole über den NPCs, Verfolgung, Platzhalter
   client/local_player.gd  eigene Figur: Steuerung, Kamera, Animation, Weg der Autoroute ablaufen
   client/remote_player.gd andere Spieler: Modell, Namensschild, weich nachgeführt
+  client/water.gd         Wasserspiegel der Map aus den Wasser-Meshes des Imports (Schwimmen, Nebel unter Wasser)
+  client/water_waves.gd   Wellen an der Wasseroberfläche um Figuren im Wasser (人物游动水圈 / 人物游动水波)
   client/npc_data.gd      NPC- / Monster-Vorlagen: Name, Titel, Namensfarbe, Modell (elements.data
                           in der Sprache des Clients, Modelle aus dem Map-Import)
   client/world_npc.gd     NPC / Monster in der Welt: Modell, Name, Stehen / Leerlauf / Gehen
@@ -183,6 +185,13 @@ In der Welt
   W / A / S / D oder Pfeiltasten laufen (relativ zur Kamera), Umschalt gedrückt = gehen,
   Leertaste springt, linke Maustaste auf den Boden = dorthin laufen, rechte Maustaste ziehen =
   Kamera drehen, Mausrad = Abstand.
+  Schwimmen und Tauchen (wie das Original): steht das Wasser tiefer als die Eintauchtiefe der Rasse (Mensch 1,3 m, Elf
+  1,7 / 1,55, Zwerg 0,95 / 0,9, Riese 2,2 / 1,35, Vampir und Werwolf 1,6 / 1,45 m), schwimmt die Figur mit 3 m/s. W / S
+  folgen der Neigung der Kamera (Blick nach unten taucht ab, höchstens 45°), Leertaste hinauf, X hinab; dicht unter der
+  Oberfläche springt die Leertaste aus dem Wasser, am seichten Ufer läuft die Figur wieder. Animationen Schwimmen /
+  Treiben / Tod im Wasser des Originals, Wellen auf der Oberfläche; taucht die Kamera unter, gilt der feste Nebel unter
+  Wasser des Originals (1 - 50 m, türkis) und die Oberfläche erscheint von unten als türkise Decke. Keine Atemluft (auch
+  im Original nicht).
   Ziel: linke Maustaste auf einen NPC, ein Monster oder einen Spieler wählt ihn (statt zu laufen),
   Tab das nächste Monster (wie im Spiel nach script\SelectTargetRule.lua: höchstens 20 m, ab 5 m
   nur im Blickfeld; wiederholt das nächste noch nicht gewählte), F1 die eigene Figur. Das Ziel-
