@@ -83,6 +83,7 @@ var session: Session
 var settings: Settings
 var music: Music # Hintergrundmusik und Umgebungsklang (auch für world_screen.gd)
 var language = "Deu"
+var first_session = false # die gewählte Figur war vor diesem Eintritt nie in der Welt (Tipps des Ladebildschirms, V12)
 var state = State.LOGIN
 var dlg_login
 var dlg_control
@@ -255,6 +256,7 @@ func _on_wait_command(cmd: String) -> void:
 # "Start" in der Figurenauswahl (Antwort von char_enter)
 func enter_world(info: Dictionary) -> void:
 	set_state(State.IN_WORLD)
+	first_session = info.get("char") is Dictionary and int(info["char"].get("last_played", 0)) == 0
 	world = WorldScreen.new()
 	add_child(world)
 	world.left_world.connect(_on_left_world)
@@ -275,7 +277,7 @@ func change_world(info: Dictionary) -> void:
 	world = WorldScreen.new()
 	add_child(world)
 	world.left_world.connect(_on_left_world)
-	world.start(self, info)
+	world.start(self, info, true)
 
 func _on_left_world() -> void:
 	if state == State.IN_WORLD:

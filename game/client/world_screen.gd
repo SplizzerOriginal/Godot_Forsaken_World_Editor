@@ -2,8 +2,8 @@ extends Node3D
 
 # ====================================================
 # Spielwelt des Clients (Fahrplan Schritt 6): Map laden, eigene Figur, andere Spieler.
-# Laden mit dem Ladebildschirm des Spiels (LoadingGame.xml: Bild login\<1-4>.dds wie DlgLoading,
-# beide Fortschrittsbalken):
+# Laden mit dem Ladebildschirm des Spiels (loading_screen.gd, Video-Fahrplan V12: Dialog je Eintritt / Weltwechsel und Skin,
+# Bild des Zielgebiets mit farbiger Einblendung, Tipp aus LoadingTips.lua, beide Fortschrittsbalken):
 #   1. Map-Szene aus dem Import des Plugins (Leiste ECM-GFX-MAP): <maps_root>/<map>/<map>.tscn;
 #      fehlt ihr das Licht (Import vor dem 2.11.), kommt es aus den Spieldaten (angelica_world.gd
 #      build_light), sonst ein Standardlicht - ohne Licht wären Figuren und NPCs schwarz;
@@ -137,8 +137,7 @@ const CAMERA_FAR = 1000.0 # Kamera-Weite aller Spiel-Sichtstufen (SetProjectionP
 const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "release_pool",
 	"res://addons/PWE-Manager/GFX/gfx_model_160.gd": "release_kept_materials",
 	"res://addons/PWE-Manager/GFX/gfx_data_node.gd": "release_material_owners"}
-const LOADING = "LoadingGame.xml"
-const LOADING_IMAGE = "login\\%d.dds"
+const LoadingScreen = preload("loading_screen.gd")
 const SEND_IDLE = 1.0 # Sekunden: ohne Änderung trotzdem senden
 const BUILD_BUDGET_US = 12000 # Mikrosekunden je Bild für Modelle, die zur Laufzeit gebaut werden
 const NPC_WAIT_MS = 30000 # Ladebildschirm wartet höchstens so lange auf die NPCs
@@ -279,7 +278,8 @@ var light_added = "" # "" = Licht aus dem Import, sonst "Spieldaten" bzw. "Stand
 var factory # angelica_player.gd, baut alle Figuren (liest .smd / .ski einmal)
 var ready_in_world = false
 var warnings: Array = []
-var _loading
+var _loading # Dialog des Ladebildschirms (loading_screen.gd)
+var _load_screen # loading_screen.gd
 var _send_t = 0.0
 var _last_sent = []
 var _thread: Thread
@@ -348,20 +348,18 @@ var _buildings: StaticBody3D # Gebäude-Kollision (für die Geländehöhe ausgen
 var collision_info = {} # Herkunft der Gebäude-Kollision: {source ("Gebäude" / "map.bht"), buildings, hulls, errors}
 
 
-func start(p_login, p_info: Dictionary) -> void:
+# changing = Weltwechsel (sonst Eintritt aus der Figurenauswahl)
+func start(p_login, p_info: Dictionary, changing: bool = false) -> void:
 	login = p_login
 	aui = login.aui
 	session = login.session
 	info = p_info
 	map_name = str(info["map"])
 	name = "Welt"
-	_loading = aui.dialog(LOADING)
-	if _loading != null:
-		_loading.fill_screen = true # gestreckt wie CDlgLoading (B8: skalierte nicht mit der Fenstergröße)
-		_loading.set_image("Img_Loading1", aui.texture(LOADING_IMAGE % randi_range(1, 4)))
-		_loading.show_item("Img_Loading2", false)
-		_progress(0.0)
-		aui.show_dialog(_loading)
+	_load_screen = LoadingScreen.new()
+	_load_screen.show_for(aui, str(login.settings.value("data_root")), login.language, info, changing,
+		int(login.settings.value("ui_skin")), login.get("first_session") == true)
+	_loading = _load_screen.dlg
 	aui.clear_background()
 	_load_mark = Time.get_ticks_msec()
 	load_times = {}
@@ -624,8 +622,8 @@ func _prewarm_shaders() -> void:
 	print("Welt: Vorwärmen (GL): %d GFX-Szenen in %d ms" % [scenes.size(), Time.get_ticks_msec() - t0])
 
 func _hide_loading() -> void:
-	if _loading != null:
-		aui.hide_dialog(_loading)
+	if _load_screen != null:
+		_load_screen.hide_from(aui)
 
 # Ladebildschirm bis die gemeldeten NPCs da und ihre Modelle gebaut sind (dazu veraltete Karten-Effekte neu, B10)
 func _wait_npcs(expected: int) -> void:
@@ -648,9 +646,8 @@ func _texts() -> Dictionary:
 	return TEXTS.get(login.language, TEXTS["Deu"])
 
 func _progress(f: float) -> void:
-	if _loading != null:
-		for bar in ["Prgs_Loading1", "Prgs_loading2"]:
-			_loading.set_progress(bar, f * 100.0)
+	if _load_screen != null:
+		_load_screen.progress(f)
 
 
 # ====================================================
