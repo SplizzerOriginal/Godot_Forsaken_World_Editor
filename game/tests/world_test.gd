@@ -282,6 +282,9 @@ func _run(game: Node) -> void:
 		await _prayer(ls.world) # erst hier: vorher würde der Testbefehl Gebet vor der Quest-Belohnung lehren
 		await _market(ls.world)
 		await _potion(ls.world)
+		_swim_done = false
+		await _swim(ls.world, other)
+		_check("Schwimm-Test lief bis zum Ende (kein Skriptfehler)", _swim_done)
 		_transfer_done = false
 		await _transfer(ls.world) # zuletzt: hebt die Stufe (debug_char) und versetzt die Figur
 		_check("Teleport-Test lief bis zum Ende (kein Skriptfehler)", _transfer_done)
@@ -3780,6 +3783,122 @@ func _end(code: int) -> void:
 var _transfer_done = false
 const GORDON = 15958
 const HELGA = 20475
+# Schwimmen: See östlich vom Start in s9 (Wasserspiegel 79,7 m, Grund ~68,5 m - Server-Geländehöhen)
+const SWIM_AT = Vector2(-35.0, 18.0)
+var _swim_done = false
+
+# Schwimmen (CECHostPlayer::EstimateMoveEnv / CheckWaterMoveEnv, CECHPWorkMove::Tick_FlySwim): die Figur in den See versetzen
+# (Testbefehl debug_pos -> pos_correct: bleibt im Wasser, nicht auf dem Grund), treiben, schwimmen (3 m/s, 游泳前进),
+# der Kamera nach abtauchen, X / Leertaste, an der Oberfläche aus dem Wasser springen; Wellen an der Oberfläche, Nebel unter
+# Wasser, der zweite Spieler sieht MOVE_SWIM / MOVE_FLOAT, eine schwimmende andere Figur; zurück an Land
+func _swim(w, other) -> void:
+	var p = w.player
+	var back = p.global_position
+	var wh: float = w.water.height_at(Vector3(SWIM_AT.x, 0.0, SWIM_AT.y))
+	_check("Wasser der Map: %d Bereiche, Spiegel am See %.2f m" % [w.water.areas.size(), wh], w.water.areas.size() == 1
+		and absf(wh - 79.70) < 0.05 and w.water.height_at(back) == w.Water.NONE)
+	if wh == w.Water.NONE:
+		_swim_done = true
+		return
+	var top = wh - p._surf # Lage der Füße an der Oberfläche (Mensch: 1,3 m eingetaucht)
+	var at = Vector3(SWIM_AT.x, top - 2.0, SWIM_AT.y)
+	var states = []
+	var me = w.my_id
+	var watch = func(entries): states.append_array(entries.filter(func(e): return int(e[0]) == me))
+	other.net.state_received.connect(watch) # am Ende wieder ab (das Weltbild wird beim Weltwechsel frei)
+	var r = await ls.session.debug_pos(at)
+	await _until(func(): return p.global_position.distance_to(at) < 0.5, 5.0)
+	await _physics(10)
+	var ground = p._ground_below()
+	var still_anim = p.anim.current_animation if p.anim != null else ""
+	_check("im See (debug_pos %s): schwimmt %s, treibt (Zustand %d, %s) 2 m unter der Oberfläche statt auf dem Grund (%.2f, Grund %.2f)" % [
+		Proto.text(int(r["code"])), str(p.swimming), p.state, still_anim, p.global_position.y, ground], r["code"] == Proto.Code.OK
+		and p.swimming and p.state == Proto.MOVE_FLOAT and still_anim.begins_with("游泳站立_") and absf(p.global_position.y - at.y) < 0.3
+		and ground < at.y - 1.0)
+	_check("Welle an der Oberfläche um die treibende Figur (人物游动水圈)", w.waves.waves_of(p).has("still"))
+	# waagrecht geradeaus: 3 m/s, Tiefe bleibt
+	p.cam_pitch.rotation.x = 0.0
+	await _physics(3)
+	var a = p.global_position
+	var t0 = Time.get_ticks_msec()
+	_key(KEY_W, true)
+	await create_timer(1.0).timeout
+	var swim_state = p.state
+	var swim_anim = p.anim.current_animation if p.anim != null else ""
+	var wave_move = w.waves.waves_of(p).has("move")
+	_key(KEY_W, false)
+	var secs = (Time.get_ticks_msec() - t0) / 1000.0
+	await _physics(3)
+	var b = p.global_position
+	var flat = Vector2(b.x - a.x, b.z - a.z).length()
+	_check("W schwimmt (Zustand %d, %s): %.2f m in %.2f s (höchstens 3 m/s), Tiefe %.2f -> %.2f, Welle 人物游动水波 %s" % [swim_state,
+		swim_anim, flat, secs, a.y, b.y, str(wave_move)], swim_state == Proto.MOVE_SWIM and swim_anim.begins_with("游泳前进_")
+		and flat > 1.5 and flat <= Proto.SWIM_SPEED * secs + 0.2 and absf(b.y - a.y) < 0.2 and wave_move)
+	_check("losgelassen: treibt wieder (Zustand %d)" % p.state, p.state == Proto.MOVE_FLOAT)
+	# Blick nach unten: taucht ab (DEST_PUSH: der Neigung der Kamera nach), die Figur neigt sich
+	p.cam_pitch.rotation.x = -0.6
+	await _physics(2)
+	_key(KEY_W, true)
+	await create_timer(0.8).timeout
+	var pitch = p.model.rotation.x
+	_key(KEY_W, false)
+	await _physics(3)
+	var c = p.global_position
+	_check("Blick nach unten + W taucht ab (%.2f -> %.2f), Figur geneigt %.2f rad" % [b.y, c.y, pitch], c.y < b.y - 0.5 and pitch > 0.2)
+	# Kamera unter Wasser: Nebel unter Wasser der Gegend
+	p.cam_pitch.rotation.x = 0.5
+	await _frames(4)
+	var cam_under = w.water.under(p.camera.global_position)
+	_check("Kamera unter dem Spiegel (%.2f): Nebel unter Wasser %s" % [p.camera.global_position.y, str(w.fog._under if w.fog != null else "-")],
+		cam_under and w.fog != null and w.fog._under)
+	p.cam_pitch.rotation.x = -0.3
+	# X hinab, Leertaste hinauf - bis knapp unter die Oberfläche (CanTakeOffWater: dort springt die Leertaste)
+	var d0 = p.global_position.y
+	_key(KEY_X, true)
+	await create_timer(0.5).timeout
+	_key(KEY_X, false)
+	await _physics(3)
+	var d1 = p.global_position.y
+	_key(KEY_SPACE, true)
+	await create_timer(4.0).timeout
+	_key(KEY_SPACE, false)
+	await _physics(3)
+	var d2 = p.global_position.y
+	_check("X taucht ab (%.2f -> %.2f), Leertaste steigt bis knapp unter die Oberfläche (%.2f, Oberfläche %.2f)" % [d0, d1, d2, top],
+		d1 < d0 - 0.5 and d2 <= top + 0.01 and d2 >= top - p.SWIM_ENTER - 0.4 and p.swimming)
+	# an der Oberfläche: Leertaste springt aus dem Wasser, danach schwimmt sie wieder
+	_key(KEY_SPACE, true)
+	await _physics(3)
+	var jumped = p.state == Proto.MOVE_JUMP and not p.swimming
+	_key(KEY_SPACE, false)
+	await _until(func(): return p.swimming, 4.0)
+	await create_timer(0.8).timeout
+	_check("Leertaste an der Oberfläche springt aus dem Wasser (%s), zurück im Wasser %s (%.2f, höchstens %.2f)" % [str(jumped),
+		str(p.swimming), p.global_position.y, top], jumped and p.swimming and p.global_position.y <= top + 0.01)
+	await _until(func(): return states.any(func(e): return int(e[5]) == Proto.MOVE_SWIM) and states.any(func(e): return int(e[5]) == Proto.MOVE_FLOAT), 3.0)
+	_check("der zweite Spieler sieht Schwimmen und Treiben (STATE %s)" % str(states.map(func(e): return int(e[5])).slice(-6)),
+		states.any(func(e): return int(e[5]) == Proto.MOVE_SWIM) and states.any(func(e): return int(e[5]) == Proto.MOVE_FLOAT))
+	# eine andere Figur schwimmt (Zustand vom Server): 游泳前进, dann wieder Stehen
+	var rp = w.remotes.values()[0] if not w.remotes.is_empty() else null
+	var opos: Vector3 = other.get_meta("pos")
+	other.send_move(opos, 0.0, Proto.MOVE_SWIM)
+	await _until(func(): return rp != null and rp.state == Proto.MOVE_SWIM, 3.0)
+	await _frames(3)
+	var r_anim = rp.anim.current_animation if rp != null and rp.anim != null else ""
+	other.send_move(opos, 0.0, Proto.MOVE_STAND)
+	await _until(func(): return rp != null and rp.state == Proto.MOVE_STAND, 3.0)
+	_check("andere Figur schwimmt: %s" % r_anim, r_anim.begins_with("游泳前进_"))
+	# zurück an Land: läuft wieder, aufrecht, keine Wellen
+	await ls.session.debug_pos(back)
+	await _until(func(): return p.global_position.distance_to(back) < 1.0, 5.0)
+	await _physics(10)
+	await _frames(2)
+	_check("zurück an Land: läuft (schwimmt %s, Zustand %d), aufrecht (%.2f), keine Wellen %s" % [str(p.swimming), p.state,
+		p.model.rotation.x, str(w.waves.waves_of(p).keys())], not p.swimming and p.state == Proto.MOVE_STAND
+		and absf(p.model.rotation.x) < 0.01 and w.waves.waves_of(p).is_empty() and w.fog != null and not w.fog._under)
+	other.net.state_received.disconnect(watch)
+	_swim_done = true
+
 const SVC_MORGENROT = 41153
 const SVC_GLUT = 41154
 const SVC_OSLOK = 41155 # Welt 10
