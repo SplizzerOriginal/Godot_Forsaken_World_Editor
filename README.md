@@ -11,13 +11,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering, stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, stealthed assassins keep their daggers in hand</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
   world), in the frame of the selected interface style.
-- Nine area names of the Winterhöhen map that the game data had left in Chinese (Knight Encampment, Tusk Plain, …) now
-  appear in the game's language (German, English or French), also in the minimap tooltip and on the area map.
+- Area names appear in the game's language, on the banner, in the minimap tooltip and on the area map. The game data has
+  only German names; the French ones come from a French copy of the game, the English ones from the English game texts
+  (own translations where those have no match). Nine names of the Winterhöhen map that the data had left in Chinese
+  (Knight Encampment, Tusk Plain, …) now have names in all three languages.
 
 **Stealth**
 - Stealthed assassins keep their daggers in their hands. They used to put them away six seconds after casting
