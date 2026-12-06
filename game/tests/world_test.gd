@@ -559,6 +559,49 @@ func _hud(w, other) -> void:
 		vestry != null and w.target_id == vestry.id and w.target_kind == "npc" and h.dlg("TargetNPC").visible
 		and not h.dlg("TargetMonster").visible)
 	_check("Klick auf eine Figur läuft nicht", w.player.target == null)
+	# B3: Mauszeiger des Spiels (cursors\, CECHostPlayer::EstimateCursor) - NPC talk, Monster attack, Sammelpunkt dig, sonst normal
+	var gc = ls.cursor
+	var gmine = null
+	for n in w.npcs.values():
+		if w.npc_data.info(n.tid).get("mine", false) and int(w.npc_data.info(n.tid).get("task", 0)) == 0:
+			gmine = n
+	var gmine_kind = LoginScreen.GameCursor.DIG_0 + clampi(int(w.npc_data.info(gmine.tid).get("cursor", 0)), 0, 5) if gmine != null else -1
+	_check("Mauszeiger: %d Zeiger gelesen, über Lady Vestry %d (talk), Monster %d (attack), Sammelpunkt %d (%d), Boden %d, jetzt %d" % [
+		gc.loaded if gc != null else 0, w.cursor_kind(vestry.id) if vestry != null else -1, w.cursor_kind(monster.id) if monster != null else -1,
+		w.cursor_kind(gmine.id) if gmine != null else -1, gmine_kind, w.cursor_kind(0), gc.kind if gc != null else -1], gc != null
+		and gc.loaded >= 20 and vestry != null and w.cursor_kind(vestry.id) == LoginScreen.GameCursor.TALK and monster != null
+		and w.cursor_kind(monster.id) == LoginScreen.GameCursor.ATTACK and w.cursor_kind(0) == LoginScreen.GameCursor.NORMAL
+		and (gmine == null or w.cursor_kind(gmine.id) == gmine_kind) and gc.current_image() != null and gc.current_image().get_width() == 32)
+	# B3: Linksklick auf den Boden -> Pfeil 程序联入\指向标.gfx am Ziel (0,2 m über dem Boden), mit den gekreuzten Flächen der
+	# Billboard-Decals (ID 102), weg bei der Ankunft
+	# Kamera von Lady Vestry weg drehen, dann 3 m vor die Figur auf den Boden klicken
+	var yaw_keep = w.player.cam_yaw.rotation.y
+	w.player.cam_yaw.rotation.y += PI * 0.5
+	await _frames(3)
+	var fwd = -w.player.camera.global_basis.z.slide(Vector3.UP).normalized()
+	_click(w.player.camera.unproject_position(w.player.global_position + fwd * 3.0))
+	await _frames(3)
+	var mark = w.move_mark
+	var crosses = mark.find_children("Sprite3D_GFX_Kreuz", "", true, false).size() if mark != null else 0
+	var mark_up = mark.global_position.y - (w.player.target as Vector3).y if mark != null and w.player.target is Vector3 else -1.0
+	var had_mark = mark != null # nach der Ankunft ist der Knoten freigegeben
+	await _until(func(): return w.player.target == null, 8.0)
+	await _frames(3)
+	w.player.cam_yaw.rotation.y = yaw_keep
+	_check("Klick auf den Boden: Pfeil %s, %.2f m über dem Ziel, %d gekreuzte Flächen (ID 102), nach der Ankunft weg %s" % [
+		str(had_mark), mark_up, crosses, str(w.move_mark == null)], had_mark and absf(mark_up - 0.2) < 0.05
+		and crosses >= 1 and w.move_mark == null)
+	# Kopf-Texte wie das Original (pate.gd): Spielschrift fzxh1jw, 12 Punkt, feste Bildschirmgröße; Chat-Schatten hart (1 Pixel)
+	var cam_px = 2.0 * tan(deg_to_rad(w.player.camera.fov) / 2.0) / w.get_viewport().get_visible_rect().size.y
+	var vl: Label3D = vestry.label if vestry != null else null
+	var chat_text = h.dlg("ChatInfo").item("Txt_Content") if h.dlg("ChatInfo") != null else null
+	_check("Namen: Schrift %s, %d px (12 pt), feste Größe %s, Pixel %.5f (Kamera %.5f), Quest-Symbol fest %s; Chat-Schatten gedehnt %s" % [
+		str(vl.font.resource_name if vl != null and vl.font != null else "-"), vl.font_size if vl != null else 0, str(vl.fixed_size if vl != null else false),
+		vl.pixel_size if vl != null else 0.0, cam_px, str(vestry.quest_icon.fixed_size if vestry != null and vestry.quest_icon != null else "-"),
+		str(chat_text.get_theme_constant("shadow_outline_size") if chat_text != null else "-")], vl != null and vl.font is FontFile
+		and vl.font_size == maxi(8, roundi(16.0 * h.aui.ui_scale())) and vl.fixed_size and absf(vl.pixel_size - cam_px) < 0.00001
+		and (vestry.quest_icon == null or vestry.quest_icon.fixed_size) and chat_text != null
+		and chat_text.get_theme_constant("shadow_outline_size") == 0)
 	_key(KEY_F1, true)
 	_key(KEY_F1, false)
 	await _until(func(): return w.target_id == w.my_id, 3.0)
@@ -3632,9 +3675,11 @@ func _capture() -> Image:
 # Bildschirm-Rechteck eines Billboard-Labels (zur Kamera gedreht: Breite / Höhe entlang der Kamera-Achsen)
 func _label_rect(cam: Camera3D, l: Label3D, size: Vector2) -> Rect2i:
 	var ab = l.get_aabb()
-	var c = l.global_transform * ab.get_center()
-	var right = cam.global_basis.x.normalized() * ab.size.x * 0.5
-	var up = cam.global_basis.y.normalized() * ab.size.y * 0.5
+	# feste Bildschirmgröße (fixed_size, pate.gd): der Shader vergrößert die Fläche um die Tiefe vor der Kamera
+	var k = -(cam.global_transform.affine_inverse() * l.global_position).z if l.fixed_size else 1.0
+	var c = l.global_position + l.global_basis * (ab.get_center() * k)
+	var right = cam.global_basis.x.normalized() * ab.size.x * 0.5 * k
+	var up = cam.global_basis.y.normalized() * ab.size.y * 0.5 * k
 	var lo = Vector2(INF, INF)
 	var hi = Vector2(-INF, -INF)
 	for corner in [c - right - up, c + right - up, c - right + up, c + right + up]:
