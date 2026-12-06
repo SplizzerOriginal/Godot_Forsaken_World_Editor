@@ -151,7 +151,7 @@ func move(peer: int, pos: Vector3, dir: float, state: int) -> void:
 		p["t"] = now
 		return
 	var ok = flat <= (Proto.RUN_SPEED + maxf(0.0, float(p.get("speed_add", 0.0)))) * SPEED_TOLERANCE * dt + SLACK and absf(d.y) <= MAX_FALL_SPEED * dt + SLACK \
-		and absf(pos.x) <= MAP_LIMIT and absf(pos.z) <= MAP_LIMIT and state >= Proto.MOVE_STAND and state <= Proto.MOVE_JUMP
+		and absf(pos.x) <= MAP_LIMIT and absf(pos.z) <= MAP_LIMIT and state >= Proto.MOVE_STAND and state <= Proto.MOVE_FLOAT
 	if not ok:
 		net.push(peer, "pos_correct", {"pos": [p["pos"].x, p["pos"].y, p["pos"].z], "dir": p["dir"]})
 		p["t"] = now
@@ -482,6 +482,17 @@ func debug_world(peer: int, dest_world: int, pos: Vector3) -> Array:
 	leave(peer)
 	log_line.call("Test: %s von %s nach %s (Welt %d) %s" % [p["name"], old_map, dest_map, dest_world, _fmt(pos)])
 	return [Proto.Code.OK, {"change": true, "map": dest_map, "world": dest_world, "pos": [pos.x, pos.y, pos.z]}]
+
+# Test: in derselben Map versetzen (Schwimmen) -> pos_correct an den Client
+func debug_pos(peer: int, pos: Vector3) -> Array:
+	var p = players.get(peer)
+	if p == null:
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	p["pos"] = pos
+	p["t"] = Time.get_ticks_msec()
+	net.push(peer, "pos_correct", {"pos": [pos.x, pos.y, pos.z], "dir": p["dir"]})
+	log_line.call("Test: %s nach %s" % [p["name"], _fmt(pos)])
+	return [Proto.Code.OK, {}]
 
 # Teleport-Netz für die Autoroute über Teleporter (B31d): alle Teleport-Dienste, die NPCs der geladenen Maps anbieten, samt
 # ihrer Ziele (services: ID -> Dienst wie npc_services, mit targets), und diese NPCs (stones: Map, Vorlage, Dienst, Ort);

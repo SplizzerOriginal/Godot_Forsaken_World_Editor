@@ -219,6 +219,10 @@ func debug_item(id: int, count: int = 1) -> Dictionary:
 	return await net.request("debug_item", {"id": id, "count": count})
 
 # Test: Weltwechsel ohne Teleporter (nur Testserver mit debug_commands, P5-A) -> wie transmit mit change
+# Test: in derselben Map versetzen (nur Testserver mit debug_commands) -> pos_correct
+func debug_pos(pos: Vector3) -> Dictionary:
+	return await net.request("debug_pos", {"pos": [pos.x, pos.y, pos.z]})
+
 func debug_world(world: int, pos: Vector3) -> Dictionary:
 	return await net.request("debug_world", {"world": world, "pos": [pos.x, pos.y, pos.z]})
 

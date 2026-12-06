@@ -124,7 +124,7 @@ func _ready() -> void:
 		"skill_cast": _skill_cast, "skill_cancel": _skill_cancel, "debug_state": _debug_state,
 		"debug_skill": _debug_skill, "skill_learn": _skill_learn, "debug_char": _debug_char, "quest_where": _quest_where,
 		"debug_item": _debug_item, "transmit": _transmit, "npc_services": _npc_services, "transmit_graph": _transmit_graph,
-		"debug_world": _debug_world, "free_item": _free_item}
+		"debug_world": _debug_world, "free_item": _free_item, "debug_pos": _debug_pos}
 	log_line("%s startet (Port %d, Protokoll %d, Prozess %d)" % [SERVER_NAME, port, Proto.VERSION, OS.get_process_id()])
 	var tz_text = str(settings.value("tageszeit")).strip_edges()
 	if tz_text != "":
@@ -792,6 +792,17 @@ func _debug_world(id: int, _p: Dictionary, args: Dictionary) -> Array:
 			return e
 		r[1]["enter"] = e[1]
 	return r
+
+# Test (nur mit debug_commands, Schwimmen): Figur in derselben Map an einen Ort {pos} versetzen -> pos_correct dorthin
+func _debug_pos(id: int, _p: Dictionary, args: Dictionary) -> Array:
+	if not debug_commands:
+		return [Proto.Code.NOT_ALLOWED, {}]
+	if not game_world.has(id):
+		return [Proto.Code.NOT_IN_WORLD, {}]
+	var at = args.get("pos")
+	if not at is Array or at.size() != 3:
+		return [Proto.Code.BAD_REQUEST, {}]
+	return game_world.debug_pos(id, Vector3(float(at[0]), float(at[1]), float(at[2])))
 
 func _quest_abandon(id: int, _p: Dictionary, args: Dictionary) -> Array:
 	var task = args.get("id")

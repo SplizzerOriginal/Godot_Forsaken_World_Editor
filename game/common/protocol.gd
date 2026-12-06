@@ -146,6 +146,7 @@ extends RefCounted
 #                                       debug_commands, sonst NOT_ALLOWED); target 0 = die eigene Figur
 #   debug_world {world, pos} (Tests, nur mit debug_commands; Performance-Fahrplan P5-A): Weltwechsel ohne Teleporter wie
 #   transmit mit change (Antwort change, map, world, pos, enter)
+#   debug_pos {pos} (Tests, nur mit debug_commands; Schwimmen): in derselben Map versetzen -> pos_correct dorthin
 # Welt (nach world_ready):
 #   MOVE   Client -> Server, unzuverlässig, 10 / s: Position x, y, z, Richtung (Bogenmaß), Zustand
 #   STATE  Server -> Client, unzuverlässig, bis 10 / s: [[id, x, y, z, Richtung, Zustand], ...] der
@@ -168,17 +169,18 @@ extends RefCounted
 #   npc_move  {id, pos, to, speed}  läuft von pos nach to und bleibt dort stehen
 #   npc_leave {ids, die, info}      aus der Sicht bzw. gestorben (die = true); info (nur Tode mit Rückstoß / Kugeln): {"ID":
 #             {knock: [x, y, z] Ziel des Rückstoßes der Leiche, soul: {to: Spieler-ID, n: [grün, gelb]} Seelen-Kugeln}}
-# Zustand: MOVE_STAND, MOVE_WALK, MOVE_RUN, MOVE_JUMP
+# Zustand: MOVE_STAND, MOVE_WALK, MOVE_RUN, MOVE_JUMP, MOVE_SWIM (schwimmt), MOVE_FLOAT (treibt im Wasser)
 # Version 26 (Himmel-Fahrplan, eigene Gegenstände): clock / world_ready moon (feste Mondphase 0 .. 1 von Hand, -1 =
 #   Mondkalender); free_item {id} -> {pos} eigener Gegenstand gratis in die Tasche (custom_items.gd free, z.B. Trank der
 #   Vollendung aus Shylias Markt; BAD_REQUEST, BAG_FULL); item_use auf einen eigenen Gegenstand mit Wirkung (Trank der
 #   Vollendung: nach 2 s Höchststufe wie ein Aufstieg, stats) bzw. LEVEL_MAX, wenn die Figur sie schon hat
 # Version 27 (Video-Fahrplan V5): npc_leave mit info (Rückstoß der Leiche, Seelen-Kugeln zum Spieler)
+# Version 28 (Schwimmen): Zustände MOVE_SWIM / MOVE_FLOAT (wie GP_MOVE_WATER des Originals) in MOVE und STATE
 # VERSION bei jeder Änderung erhöhen, die ältere Clients nicht verstehen.
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 27
+const VERSION = 28
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach
@@ -194,6 +196,9 @@ const MOVE_STAND = 0
 const MOVE_WALK = 1
 const MOVE_RUN = 2
 const MOVE_JUMP = 3
+const MOVE_SWIM = 4 # im Wasser unterwegs (游泳前进)
+const MOVE_FLOAT = 5 # im Wasser auf der Stelle (游泳站立)
+const SWIM_SPEED = 3.0 # m/s, CECHostPlayer::GetSwimSpeed (fest, ohne Tempo-Effekte)
 const WALK_SPEED = 1.35 # m/s, elements.data CHARRACTER_CLASS_CONFIG (alle Klassen gleich)
 const RUN_SPEED = 4.0
 const MOVE_RATE = 10.0 # Positionen je Sekunde (MOVE und STATE)
