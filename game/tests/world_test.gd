@@ -3441,14 +3441,20 @@ func _zone(w) -> void:
 	_check("Gebietsname beim Betreten: '%s' nach %d ms (Gebiet am Ort '%s'), fängt keine Maus %s, weg nach %d ms, bleibt weg %s" % [
 		text, shown_ms, want, str(no_mouse), gone_ms, str(w.hud.zone_text() == "")],
 		want != "" and text == want and no_mouse and gone_ms >= 4500 and gone_ms <= 6500 and w.hud.zone_text() == "")
-	# chinesisch gebliebene Namen der Map (s9: 9 Stück) in der Sprache des Spiels (angelica_precinct.gd NAMES)
+	# Gebietsnamen in der Sprache des Spiels (angelica_precinct_names.gd): keiner chinesisch (s9 hat 9 in den Daten), in s9
+	# Ritterlager (in den Daten chinesisch) und Winterhöhen (deutsch) übersetzt
 	var cjk = RegEx.create_from_string("[\\x{4e00}-\\x{9fff}]")
 	var left = w.precinct.precincts.filter(func(p): return cjk.search(str(p["name"])) != null).map(func(p): return p["name"])
 	var lang = str(w.login.language) if w.login != null else "Deu"
-	var knight = {"Deu": "Ritterlager", "Eng": "Knight Encampment", "Franz": "Camp des Chevaliers"}
-	_check("Gebietsnamen der Map %s in %s: chinesisch geblieben %s, Ritterlager heißt '%s'" % [w.map_name, lang, str(left),
-		", ".join(w.precinct.precincts.filter(func(p): return int(p["id"]) == 905).map(func(p): return p["name"]))],
-		left.is_empty() and (w.map_name != "s9" or w.precinct.precincts.any(func(p): return int(p["id"]) == 905 and p["name"] == knight.get(lang, ""))))
+	var want_names = {905: {"Deu": "Ritterlager", "Eng": "Knight Encampment", "Franz": "Camp des Chevaliers"},
+		901: {"Deu": "Winterhöhen", "Eng": "Winter Heights", "Franz": "Pic Polaire"}}
+	var got = {}
+	for p in w.precinct.precincts:
+		if want_names.has(int(p["id"])):
+			got[int(p["id"])] = str(p["name"])
+	_check("Gebietsnamen der Map %s in %s: chinesisch geblieben %s, Ritterlager / Winterhöhen heißen %s" % [w.map_name, lang,
+		str(left), str(got.values())],
+		left.is_empty() and (w.map_name != "s9" or want_names.keys().all(func(id): return got.get(id, "") == want_names[id].get(lang, ""))))
 
 # Materialien eines Elements: material_override, sonst die Oberflächen (Modelle, gfx_model_160.gd)
 func _element_materials(el: Node) -> Array:
