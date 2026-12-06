@@ -110,6 +110,7 @@ const SkyScript = preload("sky.gd")
 const LensFlare = preload("lens_flare.gd") # Linsenreflex der Sonne (Video-Fahrplan V8)
 const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9)
 const MirrorView = preload("mirror_view.gd")
+const Pate = preload("pate.gd") # Kopf-Texte (Schrift, feste Bildschirmgröße)
 const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
 const TELEPORT_TILE_RADIUS = 48.0 # m: nach einem Teleport hält die Figur, bis die Kacheln so weit um das Ziel da sind
@@ -138,6 +139,7 @@ const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "rele
 	"res://addons/PWE-Manager/GFX/gfx_model_160.gd": "release_kept_materials",
 	"res://addons/PWE-Manager/GFX/gfx_data_node.gd": "release_material_owners"}
 const LoadingScreen = preload("loading_screen.gd")
+const GameCursor = preload("cursor.gd") # Zeigerarten (RES_CUR_*)
 const SEND_IDLE = 1.0 # Sekunden: ohne Änderung trotzdem senden
 const BUILD_BUDGET_US = 12000 # Mikrosekunden je Bild für Modelle, die zur Laufzeit gebaut werden
 const NPC_WAIT_MS = 30000 # Ladebildschirm wartet höchstens so lange auf die NPCs
@@ -183,6 +185,10 @@ const SHAPE_GFX_MAX = 3.0 # s höchstens
 const LEVELUP_SFX = "程序联入/升级音效.wav"
 const LEVELUP_MAX = 8.0 # s, höchstens so lange (das GFX wiederholt sich sonst)
 const TASK_MINE_GFX = "程序联入/任务矿光效.gfx"
+# Pfeil am Klickziel (RES_GFX_MOVETARGET, CECHPWorkMove::PlayMoveTargetGFX): am Treffpunkt 0,2 m über dem Boden entlang der
+# Bodennormale, nach oben die Normale; weg, wenn die Figur ankommt oder das Laufen abbricht (Finish / Cancel)
+const MOVE_TARGET_GFX = "程序联入/指向标.gfx"
+const MOVE_TARGET_UP = 0.2
 # Sammel-Aktion (B10) wie CECHPWorkGather -> CECPlayer::PlayVocationAction: vocation_action_type -> mehrteilige Aktion
 # (PlayerUtil player_vocation_act), Name der Schleife aus action der Vorlage, sonst <Art>循环; dazu <Art>开始 / <Art>结束,
 # je in der Waffen-Variante (_<Waffenart>, sonst _空手)
@@ -279,6 +285,7 @@ var factory # angelica_player.gd, baut alle Figuren (liest .smd / .ski einmal)
 var ready_in_world = false
 var warnings: Array = []
 var _loading # Dialog des Ladebildschirms (loading_screen.gd)
+var move_mark: Node3D # Pfeil am Klickziel (MOVE_TARGET_GFX)
 var _load_screen # loading_screen.gd
 var _send_t = 0.0
 var _last_sent = []
@@ -356,6 +363,8 @@ func start(p_login, p_info: Dictionary, changing: bool = false) -> void:
 	info = p_info
 	map_name = str(info["map"])
 	name = "Welt"
+	if Pate.font == null and aui.builder != null:
+		Pate.font = aui.builder._font({"font": Pate.FACE}) # Schrift der Kopf-Texte (AUIManager::GetPateFont)
 	_load_screen = LoadingScreen.new()
 	_load_screen.show_for(aui, str(login.settings.value("data_root")), login.language, info, changing,
 		int(login.settings.value("ui_skin")), login.get("first_session") == true)
@@ -448,7 +457,7 @@ func start(p_login, p_info: Dictionary, changing: bool = false) -> void:
 func _preload_fx() -> void:
 	if attack_fx == null or attack_fx.importer == null:
 		return
-	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX] + RING_GFX + SOUL_GFX)
+	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX, MOVE_TARGET_GFX] + RING_GFX + SOUL_GFX)
 	attack_fx.prewarm_sounds([LEVELUP_SFX])
 
 # Musik und Umgebungsklänge der Gebiete dieser Map vorab (B28, B12): der Wechsel beim Betreten eines Gebiets lädt sonst mitten
@@ -797,6 +806,7 @@ func _load() -> String:
 		_scan_map_gfx()
 	_lt("Angriffs-GFX")
 	player.manual_move.connect(_on_manual_move)
+	player.move_marked.connect(_on_move_marked)
 	var pos: Array = info["pos"]
 	player.place(Vector3(pos[0], pos[1] + 0.05, pos[2]), float(info.get("dir", 0.0)))
 	if tiles != null:
@@ -1448,8 +1458,12 @@ func _process(delta: float) -> void:
 	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values() + corpses)
 	_update_ring()
 	_update_head_info()
+	_update_cursor()
+	_update_move_mark()
 	_update_day_night(delta)
 	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)
+	if player != null:
+		Pate.update(get_tree(), player.camera, get_viewport().get_visible_rect().size.y, aui.ui_scale())
 	_water_t -= delta
 	if _water_t <= 0.0:
 		_water_t = WATER_CHECK
@@ -1822,6 +1836,30 @@ func _update_ring() -> void:
 		at = hit["position"]
 	var b = Basis(Quaternion(Vector3.UP, up)).scaled(Vector3.ONE * _ring_def * sc)
 	_ring.global_transform = Transform3D(b, at + up * RING_UP)
+
+# Mauszeiger über der Welt (Bug-Fahrplan B3) wie CECHostPlayer::EstimateCursor: unter dem Zeiger ein Sammelpunkt -> dig0 +
+# cursor_type, wenn er sammelbar ist (ohne task_in oder mit dieser Quest, CanGatherMatter), ein Dienst-NPC -> talk, ein
+# lebendes Monster -> attack (AttackableJudge; Figuren sind ohne PK nicht angreifbar), sonst normal; über der Oberfläche
+# (hover_id 0, player.hover_screen außerhalb) ebenso normal. Gedrückte Maustaste über der Welt: Zeiger weg (local_player.gd)
+func _update_cursor() -> void:
+	var c = login.get("cursor") if login != null else null
+	if c == null:
+		return
+	c.set_kind(cursor_kind(hover_id))
+
+func cursor_kind(id: int) -> int:
+	var n = npcs.get(id) if id != 0 else null
+	if n == null or not is_instance_valid(n) or npc_data == null:
+		return GameCursor.NORMAL
+	var i: Dictionary = npc_data.info(n.tid)
+	if i.get("mine", false):
+		var task = int(i.get("task", 0))
+		if task == 0 or (quest_data != null and quest_data.is_active(task)):
+			return GameCursor.DIG_0 + clampi(int(i.get("cursor", 0)), 0, 5)
+		return GameCursor.NORMAL
+	if i.get("npc", false):
+		return GameCursor.TALK
+	return GameCursor.NORMAL if n.dead else GameCursor.ATTACK
 
 # Kopf-Anzeigen wie ObjectUtil::GetRenderNameFlag mit den Standard-Einstellungen (EC_Configs): Monster-Namen nur am gewählten
 # Monster oder dem unter dem Mauszeiger (cMonsterName = HEAD_INFO_SHOW_HINT), ihr Lebensbalken nur am gewählten (cMonsterHP,
@@ -3031,6 +3069,25 @@ func stop_attack() -> void:
 func _on_manual_move() -> void:
 	stop_attack()
 
+func _on_move_marked(at: Vector3, normal: Vector3) -> void:
+	if move_mark != null and is_instance_valid(move_mark):
+		move_mark.queue_free() # Start(true): von vorn
+	move_mark = null
+	var scene = attack_fx._scene(MOVE_TARGET_GFX) if attack_fx != null else null
+	if scene == null:
+		return
+	move_mark = scene.instantiate()
+	move_mark.name = "Klickziel"
+	add_child(move_mark)
+	var up = normal.normalized() if normal.length() > 0.1 else Vector3.UP
+	move_mark.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, up)) * move_mark.basis, at + up * MOVE_TARGET_UP)
+
+func _update_move_mark() -> void:
+	if move_mark != null and (not is_instance_valid(move_mark) or player == null or player.target == null):
+		if is_instance_valid(move_mark):
+			move_mark.queue_free()
+		move_mark = null
+
 # Reichweite des Normalangriffs (Waffe, sonst 4 m wie CHARRACTER_CLASS_CONFIG)
 func _my_range() -> float:
 	var w = int(hud.inventory["equip"].get(0, 0)) if hud != null else 0
@@ -3890,6 +3947,9 @@ func stop_sounds() -> void:
 
 func _exit_tree() -> void:
 	stop_sounds()
+	var c = login.get("cursor") if login != null else null
+	if c != null:
+		c.set_kind(GameCursor.NORMAL) # Figurenauswahl / Login: normaler Zeiger
 	get_viewport().use_occlusion_culling = false # Figurenauswahl / Login ohne Verdecker
 	if _gfx_parser != null:
 		_gfx_parser.set_fog(0.0, 0.0, false) # kein Weltnebel mehr für die additiven GFX (Figurenauswahl, Login)

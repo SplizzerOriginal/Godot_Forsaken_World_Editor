@@ -84,6 +84,8 @@ func info(tid: int) -> Dictionary:
 		out["dist"] = float(r.get("max_distance", 3.0))
 		out["desc"] = _clean(r.get("progress_desc", ""))
 		out["task"] = int(r.get("task_in", 0))
+		out["cursor"] = int(r.get("cursor_type", 0)) # Zeiger dig0 + cursor_type (CECHostPlayer::CanGatherMatter, cursor.gd)
+		out["fly"] = int(r.get("can_use_in_fly_state", 1)) != 0
 		# Sammel-Aktion (B10, CECHPWorkGather -> PlayVocationAction): vocation_action_type 1 Bergbau, 2 Pflücken ... und action
 		# (GBK, z.B. 采矿循环 / 开锁循环 / 祈福循环) = Name der Schleife
 		out["act_type"] = int(r.get("vocation_action_type", 0))

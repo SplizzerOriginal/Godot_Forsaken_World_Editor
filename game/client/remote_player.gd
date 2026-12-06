@@ -12,6 +12,7 @@ extends Node3D
 const Proto = preload("../common/protocol.gd")
 const WorldNpc = preload("world_npc.gd")
 const MirrorView = preload("mirror_view.gd")
+const Pate = preload("pate.gd") # Kopf-Texte wie das Original (Schrift, feste Bildschirmgröße)
 const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9): unsichtbar für andere
 const LocalPlayer = preload("local_player.gd") # with_suffix (Aktionen der Verwandlung)
 const FOLLOW = 12.0 # je größer, desto schneller holt die Figur die gemeldete Position ein
@@ -69,9 +70,7 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 	label.text = p_name
 	MirrorView.setup_label(label) # lesbar trotz gespiegeltem Bild (mirror_view.gd)
 	label.position.y = height + 0.35
-	label.pixel_size = 0.004
-	label.font_size = 40
-	label.outline_size = 10
+	Pate.setup_label(label) # Schrift und feste Bildschirmgröße wie das Original (pate.gd)
 	label.modulate = Color(1.0, 0.95, 0.75) # mit Tiefentest wie die NPC-Namen (B11)
 	label.visibility_range_end = WorldNpc.NAME_RANGE # bis 25 m wie das Original (cElsePlayerName, nShowHeadInfoDist)
 	label.visibility_range_end_margin = WorldNpc.NAME_FADE

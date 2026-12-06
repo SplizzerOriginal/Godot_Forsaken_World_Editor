@@ -54,6 +54,7 @@ const FALLBACK_HEIGHT = 1.8
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl (local_player.gd)
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const MirrorView = preload("mirror_view.gd")
+const Pate = preload("pate.gd") # Kopf-Texte wie das Original (Schrift, feste Bildschirmgröße)
 const PICK_RADIUS = 0.5
 
 var id = 0
@@ -96,9 +97,7 @@ func setup(entry: Array, info: Dictionary, scene: PackedScene, display_name: Str
 	MirrorView.setup_label(label) # lesbar trotz gespiegeltem Bild (mirror_view.gd)
 	label.position.y = height + LABEL_GAP
 	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	label.pixel_size = 0.004
-	label.font_size = 36
-	label.outline_size = 10
+	Pate.setup_label(label) # Schrift und feste Bildschirmgröße wie das Original (pate.gd)
 	label.modulate = color
 	label.visibility_range_end = 0.0 if monster else NAME_RANGE
 	label.visibility_range_end_margin = NAME_FADE
@@ -163,7 +162,7 @@ func set_quest_icon(tex: Texture2D) -> void:
 		quest_icon = Sprite3D.new()
 		quest_icon.name = "QuestSymbol"
 		MirrorView.setup_sprite(quest_icon) # Billboard, gespiegelt wie das Bild (mirror_view.gd)
-		quest_icon.pixel_size = 0.012
+		Pate.setup_icon(quest_icon) # in Bildschirmpixeln über dem Namen (pate.gd)
 		quest_icon.render_priority = 1
 		quest_icon.visibility_range_end = NAME_RANGE
 		quest_icon.visibility_range_end_margin = NAME_FADE
@@ -174,9 +173,7 @@ func set_quest_icon(tex: Texture2D) -> void:
 	_place_icon()
 
 func _place_icon() -> void:
-	if quest_icon != null and label != null:
-		var lines = label.text.count("\n") + 1
-		quest_icon.position.y = label.position.y + lines * label.font_size * label.pixel_size * 1.1 + 0.25
+	Pate.place_icon(quest_icon, label)
 
 # Auswahl-Kapsel (neu, wenn sich die Höhe ändert)
 func _make_pick() -> void:

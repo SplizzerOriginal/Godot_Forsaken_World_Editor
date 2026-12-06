@@ -66,6 +66,7 @@ signal picked(id: int)
 signal route_finished(arrived: bool)
 signal route_stuck
 signal manual_move
+signal move_marked(at: Vector3, normal: Vector3) # Linksklick auf den Boden: Ziel und Bodennormale (Pfeil, world_screen.gd)
 
 var model: Node3D # Figur aus angelica_player.gd
 var sneak = SneakFade.new() # getarnt (Meldung look des Servers, world_screen.gd)
@@ -100,7 +101,9 @@ var _stuck_t = 0.0
 var _stuck_from = Vector3.ZERO
 var _jump = false
 var _airborne = false
-var _turning = false
+var _turning = false # rechte Maustaste gedrückt: Kamera drehen (Zeiger eingefangen)
+var _turn_from = Vector2.ZERO # Stelle des Zeigers beim Drücken
+var _left_hidden = false # linke Taste über der Welt gedrückt: Zeiger bis zum Loslassen weg
 var _last_floor = Vector3.ZERO
 
 
@@ -549,6 +552,18 @@ var hover_screen = Vector2(-1, -1) # Bildschirmpunkt, (-1, -1) = über der Oberf
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		hover_screen = Vector2(-1, -1) # nimmt ein Steuerelement die Bewegung, bleibt es so
+	# Rechts gedrückt (Kamera drehen): Bewegung und Loslassen gehören der Kamera, auch über einem Fenster der Oberfläche
+	var mb = event as InputEventMouseButton
+	if _turning:
+		if event is InputEventMouseMotion:
+			_turn((event as InputEventMouseMotion).relative)
+			get_viewport().set_input_as_handled()
+		elif mb != null and mb.button_index == MOUSE_BUTTON_RIGHT and not mb.pressed:
+			_end_turn()
+			get_viewport().set_input_as_handled()
+	if _left_hidden and mb != null and mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+		_left_hidden = false
+		_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_MOUSE_EXIT:
@@ -582,22 +597,61 @@ func _unhandled_input(event: InputEvent) -> void:
 	var mb = event as InputEventMouseButton
 	if mb != null:
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_turning = mb.pressed
+			if mb.pressed:
+				_begin_turn(mb.position)
+			else:
+				_end_turn()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			arm.spring_length = maxf(CAM_MIN, arm.spring_length * 0.9)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = minf(CAM_MAX, arm.spring_length * 1.1)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			if not _turning:
+				_left_hidden = true # bis zum Loslassen ohne Zeiger (CECGameRun::DealWindowsMessage)
+				_mouse_mode(Input.MOUSE_MODE_HIDDEN)
 			_click_move(mb.position)
 		return
 	var mm = event as InputEventMouseMotion
 	if mm != null and _turning:
-		cam_yaw.rotation.y += mm.relative.x * MOUSE_TURN * (1.0 if MIRROR_VIEW else -1.0)
-		cam_pitch.rotation.x = clampf(cam_pitch.rotation.x - mm.relative.y * MOUSE_TURN, PITCH_MIN, PITCH_MAX)
+		_turn(mm.relative)
 		return
 	var k = event as InputEventKey
 	if k != null and k.pressed and not k.echo and k.physical_keycode == KEY_SPACE:
 		_jump = true
+
+# Kamera mit gedrückter rechter Taste (Bug-Fahrplan B3, CECHostInputFilter::OnMouseMove): der Zeiger verschwindet und bleibt,
+# wo er gedrückt wurde (RestoreCursorToCapPos; hier eingefangen, Bewegung relativ), beim Loslassen erscheint er dort wieder
+func _begin_turn(at: Vector2) -> void:
+	if _turning:
+		return
+	_turning = true
+	_turn_from = at
+	_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func _end_turn() -> void:
+	if not _turning:
+		return
+	_turning = false
+	_mouse_mode(Input.MOUSE_MODE_HIDDEN if _left_hidden else Input.MOUSE_MODE_VISIBLE)
+	if DisplayServer.get_name() != "headless":
+		Input.warp_mouse(_turn_from)
+
+func _turn(rel: Vector2) -> void:
+	cam_yaw.rotation.y += rel.x * MOUSE_TURN * (1.0 if MIRROR_VIEW else -1.0)
+	cam_pitch.rotation.x = clampf(cam_pitch.rotation.x - rel.y * MOUSE_TURN, PITCH_MIN, PITCH_MAX)
+
+static func _mouse_mode(mode: Input.MouseMode) -> void:
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode != mode:
+		Input.mouse_mode = mode
+
+# Zeiger wieder normal (Welt verlassen)
+func release_mouse() -> void:
+	_turning = false
+	_left_hidden = false
+	_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+func _exit_tree() -> void:
+	release_mouse()
 
 # Linksklick: Figur unter dem Mauszeiger auswählen, sonst den Boden als Ziel
 func _click_move(screen: Vector2) -> void:
@@ -612,6 +666,11 @@ func _click_move(screen: Vector2) -> void:
 	q.exclude = [get_rid()]
 	var hit = get_world_3d().direct_space_state.intersect_ray(q)
 	if not hit.is_empty():
+		var moving = target != null
 		stop_route(false)
 		target = hit["position"]
 		manual_move.emit()
+		# Pfeil am Ziel (CECHostPlayer: PlayMoveTargetGFX), außer für ein Ziel unter 0,5 m bei stehender Figur
+		var d: Vector3 = hit["position"] - global_position
+		if moving or Vector2(d.x, d.z).length() > 0.5:
+			move_marked.emit(hit["position"], hit["normal"])

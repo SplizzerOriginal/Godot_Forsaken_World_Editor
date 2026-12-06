@@ -28,6 +28,7 @@ const AuiManager = preload("ui/aui_manager.gd")
 const CharSelect = preload("char_select.gd")
 const WorldScreen = preload("world_screen.gd")
 const Music = preload("music.gd")
+const GameCursor = preload("cursor.gd")
 const BACKGROUND = "LoginWorld\\LoginBack.dds"
 const HIDDEN = {
 	"Win_Login": ["Btn_Link", "Chk_Third"],
@@ -82,6 +83,7 @@ var aui: AuiManager
 var session: Session
 var settings: Settings
 var music: Music # Hintergrundmusik und Umgebungsklang (auch für world_screen.gd)
+var cursor: GameCursor # Mauszeiger des Spiels (B3; world_screen.gd wählt ihn über der Welt)
 var language = "Deu"
 var first_session = false # die gewählte Figur war vor diesem Eintritt nie in der Welt (Tipps des Ladebildschirms, V12)
 var state = State.LOGIN
@@ -112,6 +114,12 @@ func _ready() -> void:
 		return
 	aui.load_layout("loginui")
 	aui.set_background(BACKGROUND)
+	cursor = GameCursor.new() # Mauszeiger des Spiels (B3), schon in der Anmeldung (CECGameRun::StartLogin: normal)
+	cursor.name = "Mauszeiger"
+	add_child(cursor)
+	var cerr = cursor.setup(settings.value("data_root"))
+	if cerr != "":
+		push_warning("Login: " + cerr)
 	music = Music.new()
 	music.name = "Musik"
 	add_child(music)

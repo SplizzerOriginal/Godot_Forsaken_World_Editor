@@ -139,6 +139,10 @@ func load_layout(layout_name: String) -> int:
 		strings.merge(ui.read_string_table(base), true)
 	return _layout.size()
 
+# Maßstab der Oberfläche (1 ab 1024 x 768, darunter kleiner; AUIManager::GetWindowScale)
+func ui_scale() -> float:
+	return _scale
+
 func text(id: int) -> String:
 	return str(strings.get(id, ""))
 
