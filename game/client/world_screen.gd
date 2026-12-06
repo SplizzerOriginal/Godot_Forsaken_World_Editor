@@ -395,7 +395,7 @@ func start(p_login, p_info: Dictionary) -> void:
 	_skills_state = r["data"].get("skills", {})
 	if skill_data != null:
 		precinct = load(PRECINCT).new()
-		var perr = precinct.read(skill_data.files, map_name)
+		var perr = precinct.read(skill_data.files, map_name, login.language if login != null else "Deu")
 		if perr != "":
 			warnings.append(perr)
 		if hud != null:
