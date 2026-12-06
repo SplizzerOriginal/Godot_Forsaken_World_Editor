@@ -11,6 +11,7 @@ extends RefCounted
 #   sonst GBK), table -> Dictionary (Schlüssel 1, 2 ... als int; Lua-Referenzen bleiben geteilt),
 #   function -> LuaClosure bzw. Callable (eingebaute)
 #   run_file(Pfad) -> "" oder Fehlertext    globals / value("Instance.Str.name_9")
+#   call_function("LoadingTips.GetRandomTips", [Tabelle, ...]) -> Rückgabewerte (Funktion des Skripts aufrufen)
 #   close() nach Gebrauch: entfernt die Funktionen aus allen Tabellen und Selbstbezüge
 #   (M.__index = M) - sonst halten Kreise alles im Speicher; herausgeholte Daten bleiben gültig
 # Chunk (lundump.c 5.1): Kopf 12 Bytes (Version 0x51, little endian, int / size_t / Befehl 4 Byte,
@@ -21,7 +22,7 @@ extends RefCounted
 # der Funktion erfasst - für Datenskripte genügt das). Eingebaut: LuaInclude (Skript aus demselben
 # Ordner, einmal), pairs / ipairs / next, type, tostring / tonumber, select, unpack, setmetatable
 # (ohne Wirkung), rawget / rawset, assert, print / error (nur gemerkt), module (package.seeall), table.insert / remove /
-# getn / concat, math.floor / ceil / max / min / abs / huge, string.format / len / sub / upper /
+# getn / concat, math.floor / ceil / max / min / abs / huge / random, g_GetTableSize, string.format / len / sub / upper /
 # lower / rep / gsub (nur wörtliche Muster). Unbekannte Aufrufe liefern nil (in errors gemerkt). Abbruch nach MAX_STEPS Befehlen.
 # ====================================================
 
@@ -83,7 +84,8 @@ func _init(p_files = null) -> void:
 	g["math"] = {"floor": func(a): return [_num(floor(float(_arg(a, 0))))], "ceil": func(a): return [_num(ceil(float(_arg(a, 0))))],
 		"max": func(a): return [_num(a.reduce(func(m, x): return maxf(m, float(x)), -INF))],
 		"min": func(a): return [_num(a.reduce(func(m, x): return minf(m, float(x)), INF))],
-		"abs": func(a): return [_num(absf(float(_arg(a, 0))))], "huge": INF}
+		"abs": func(a): return [_num(absf(float(_arg(a, 0))))], "huge": INF, "random": _math_random}
+	g["g_GetTableSize"] = func(a): return [_arg(a, 0).size() if _arg(a, 0) is Dictionary else 0] # Hilfe des Clients (alle Einträge)
 	g["string"] = {"format": _string_format, "len": func(a): return [str(_arg(a, 0)).to_utf8_buffer().size()],
 		"sub": _string_sub, "gsub": _string_gsub, "upper": func(a): return [str(_arg(a, 0)).to_upper()],
 		"lower": func(a): return [str(_arg(a, 0)).to_lower()], "rep": func(a): return [str(_arg(a, 0)).repeat(int(_arg(a, 1)))]}
@@ -126,6 +128,24 @@ func close() -> void:
 	globals.clear()
 	_dirs.clear()
 	_included.clear()
+
+# Funktion des Skripts aufrufen (Punkt-Pfad wie value; Methoden bekommen ihre Tabelle als erstes Argument, z.B.
+# call("LoadingTips.GetRandomTips", [value("LoadingTips"), 20, false])) -> Rückgabewerte; vor close()
+func call_function(dotted: String, args: Array) -> Array:
+	var fn = value(dotted)
+	if not (fn is LuaClosure or fn is Callable):
+		errors.append("%s ist keine Funktion" % dotted)
+		return []
+	_steps = 0
+	return _call(fn, args)
+
+# math.random wie Lua 5.1: () -> [0, 1), (n) -> 1..n, (m, n) -> m..n
+func _math_random(a: Array) -> Array:
+	if a.is_empty():
+		return [randf()]
+	var lo = 1 if a.size() == 1 else int(_arg(a, 0))
+	var hi = int(_arg(a, 0)) if a.size() == 1 else int(_arg(a, 1))
+	return [randi_range(lo, hi)]
 
 # Wert über einen Punkt-Pfad ("Instance.Str.name_9"); Zahlen als Schlüssel ("Instance.9.path")
 func value(dotted: String) -> Variant:
