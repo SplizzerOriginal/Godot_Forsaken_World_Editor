@@ -187,8 +187,9 @@ In der Welt
   Kamera drehen, Mausrad = Abstand.
   Schwimmen und Tauchen (wie das Original): steht das Wasser tiefer als die Eintauchtiefe der Rasse (Mensch 1,3 m, Elf
   1,7 / 1,55, Zwerg 0,95 / 0,9, Riese 2,2 / 1,35, Vampir und Werwolf 1,6 / 1,45 m), schwimmt die Figur mit 3 m/s. W / S
-  folgen der Neigung der Kamera (Blick nach unten taucht ab, höchstens 45°), Leertaste hinauf, X hinab; dicht unter der
-  Oberfläche springt die Leertaste aus dem Wasser, am seichten Ufer läuft die Figur wieder. Animationen Schwimmen /
+  folgen der Neigung der Kamera (erst ab 25° nach unten bzw. oben, darunter geradeaus; höchstens 45°), Leertaste hinauf,
+  X hinab; dicht unter der Oberfläche springt die Leertaste aus dem Wasser, am seichten Ufer läuft die Figur wieder.
+  Animationen Schwimmen /
   Treiben / Tod im Wasser des Originals, Wellen auf der Oberfläche; taucht die Kamera unter, gilt der feste Nebel unter
   Wasser des Originals (1 - 50 m, türkis) und die Oberfläche erscheint von unten als türkise Decke. Keine Atemluft (auch
   im Original nicht).
@@ -558,6 +559,8 @@ In der Welt
   wippenden Pfeil des Originals (指向标.gfx), bis die Figur ankommt.
   Namen über NPCs und Figuren in der Schrift des Originals (方正细黑一简体, 12 Punkt) in fester Bildschirmgröße mit dünnem
   Schatten statt groß, fett und mit dickem Umriss; Schatten der Oberflächen-Texte (z.B. Chat) hart wie im Original.
+  Nachhall von Fertigkeiten (z.B. Kehlenschnitt): nach dem Ende der Aktion bleibt er beim Ausblenden in der Welt stehen und
+  dreht nicht mehr mit der Figur (wie die Ausblend-Liste des Originals).
   Kampf-Regeln (Bug-Fahrplan B5): ohne angelegte Waffe gehen nur Fertigkeiten, die das Original mit leeren Händen erlaubt
   (meist Segen und Hilfszauber; Angriffs-Fertigkeiten brauchen eine Waffe) - die anderen sind abgedunkelt, Meldung "Ihr müsst
   bewaffnet sein ..."; der Normalangriff geht immer. Grundaktionen (Normalangriff, Zaubern abbrechen ...) lassen sich aus dem

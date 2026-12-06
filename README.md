@@ -38,10 +38,10 @@ an editor plugin that reads the original game data, plus a playable client/serve
 
 **Swimming**
 - Characters swim and dive like in the original: as soon as the water is deeper than the character's wading depth (1.3 m
-  for humans, per race and gender), they swim at 3 m/s with the original swimming and treading-water animations. W/S follow
-  the camera's tilt (looking down dives, up to 45°), Space rises, X sinks; near the surface Space jumps out of the water,
-  and in shallow water the character walks ashore again. Characters lean into the direction they dive or surface, and
-  dying in the water plays the original water death.
+  for humans, per race and gender), they swim at 3 m/s with the original swimming and treading-water animations. W/S
+  follow the camera's tilt once it exceeds 25° (so the default view swims straight; up to 45°), Space rises, X sinks;
+  near the surface Space jumps out of the water, and in shallow water the character walks ashore again. Characters lean
+  into the direction they dive or surface, and dying in the water plays the original water death.
 - Other players are seen swimming, the original ripples appear on the water surface around swimmers and waders (still and
   moving). With the camera under water the original's fixed underwater fog (1–50 m, teal) applies and the water surface
   shows from below as a teal ceiling, as the original draws it. Seen from above, the ground under the water now fades with
@@ -57,6 +57,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
   stands still until its attack animation has ended.
 
 **Effects**
+- Lingering skill effects (e.g. the afterglow of *Kehlenschnitt*) stay where they are while they fade out instead of turning
+  with the character, as in the original; the still ripple rings around a character in the water keep their orientation.
 - Billboard decals (two crossed planes, used in 167 effects such as the click arrow) were missing entirely and now show.
 
 **Stealth**
