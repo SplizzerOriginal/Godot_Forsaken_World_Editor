@@ -7,6 +7,9 @@
 // Das Original rendert die Szene gespiegelt in ein eigenes Bild; hier spiegelt sich die Farbe von Himmel / Nebel der Gegend
 // (sky_color, setzt der Client mit dem Nebel für Tag und Nacht, world_screen.gd) - so wird das Wasser nachts dunkel wie die
 // Umgebung, statt in festen Farben zu leuchten (B11, vorher wie ps\water_simple.txt: festes Türkis).
+// Von unten (Kamera unter dem Wasserspiegel, Schwimmen) zeichnet das Original das Wasser ohne Spiegelung wie das einfache
+// Wasser (A3DTerrainWaterRender: vecCamPos.y < GetWaterHeight -> wie m_bSimpleWater; ps\water_simple.txt): Fresnel (1 - cos)^4
+// mischt Tiefe und Oberfläche, Alpha (1 - cos)^5 von 0,8 bis 1 - eine türkise Decke statt eines unsichtbaren Spiegels.
 // Die Normalen kommen aus der Normalmap des Spiels (r = x, g = oben, b = z), zwei Lagen gegeneinander verschoben.
 // Farben der Daten sind Gamma-Werte (to_output); die Bildschirm-Textur ist schon in der Ausgabe (Forward+ linear,
 // Compatibility unverändert).
@@ -45,6 +48,11 @@ uniform vec3 specular_color = vec3(1.0, 0.95, 0.85);
 uniform float specular_power = 96.0;
 uniform float specular_strength = 0.8;
 uniform float brightness = 1.0;
+// von unten (ps\water_simple.txt): Tiefe, Oberfläche, Alpha frontal / flach
+uniform vec3 deep_color = vec3(0.0, 0.25, 0.35);
+uniform vec3 surface_color = vec3(0.2, 0.65, 0.65);
+uniform float alpha_facing = 0.8;
+uniform float alpha_grazing = 1.0;
 
 varying vec3 v_world;
 
@@ -84,28 +92,35 @@ void fragment() {
 	}
 	float c = clamp(dot(view, n), 0.0, 1.0);
 	float f5 = pow(1.0 - c, 5.0);
-
-	// Rand-Alpha: Wassertiefe an dieser Stelle (Abstand des Grundes hinter der Oberfläche)
-	float here = -VERTEX.z;
-	float edge = clamp((scene_depth(SCREEN_UV, INV_PROJECTION_MATRIX) - here) / edge_depth, 0.0, 1.0);
-
-	// Brechung: Grund um die Normalen verschoben, nicht von Dingen vor dem Wasser
-	vec2 ruv = SCREEN_UV + n.xz * refract_shift * edge * edge;
-	if (scene_depth(ruv, INV_PROJECTION_MATRIX) < here) {
-		ruv = SCREEN_UV;
-	}
-	vec3 refr = textureLod(screen_tex, ruv, 0.0).rgb * refract_tint;
-	// Nebel unter Wasser auf dem Weg von der Oberfläche zum Grund (Tiefenunterschied entlang des Blickstrahls)
-	float path = max(scene_depth(ruv, INV_PROJECTION_MATRIX) - here, 0.0) * length(VERTEX) / max(here, 0.001);
-	refr = mix(refr, to_output(uw_color), clamp((path - uw_start) / max(uw_end - uw_start, 0.1), 0.0, 1.0));
-
-	// Spiegelung: mindestens reflect_min_* je nach Höhe über dem Wasser, flach hin bis ganz
-	float dh = abs(CAMERA_POSITION_WORLD.y - v_world.y);
-	float rmin = clamp(dh * reflect_min_high / reflect_height, reflect_min_low, reflect_min_high);
-	vec3 col = mix(refr, to_output(sky_color * brightness), mix(rmin, 1.0, f5));
-
 	vec3 r = reflect(-view, n);
-	col += to_output(specular_color) * pow(max(dot(r, -normalize(sun_direction)), 0.0), specular_power) * specular_strength;
-	ALBEDO = col;
-	ALPHA = edge;
+	float spec = pow(max(dot(r, -normalize(sun_direction)), 0.0), specular_power) * specular_strength;
+
+	if (view.y < 0.0) {
+		// von unten: wie das einfache Wasser (in Gamma gerechnet, am Ende umgerechnet)
+		vec3 simple = mix(deep_color, surface_color, pow(1.0 - c, 4.0)) + specular_color * spec;
+		ALBEDO = to_output(clamp(simple * brightness, 0.0, 1.0));
+		ALPHA = mix(alpha_facing, alpha_grazing, f5);
+	} else {
+		// Rand-Alpha: Wassertiefe an dieser Stelle (Abstand des Grundes hinter der Oberfläche)
+		float here = -VERTEX.z;
+		float edge = clamp((scene_depth(SCREEN_UV, INV_PROJECTION_MATRIX) - here) / edge_depth, 0.0, 1.0);
+
+		// Brechung: Grund um die Normalen verschoben, nicht von Dingen vor dem Wasser
+		vec2 ruv = SCREEN_UV + n.xz * refract_shift * edge * edge;
+		if (scene_depth(ruv, INV_PROJECTION_MATRIX) < here) {
+			ruv = SCREEN_UV;
+		}
+		vec3 refr = textureLod(screen_tex, ruv, 0.0).rgb * refract_tint;
+		// Nebel unter Wasser auf dem Weg von der Oberfläche zum Grund (Tiefenunterschied entlang des Blickstrahls)
+		float path = max(scene_depth(ruv, INV_PROJECTION_MATRIX) - here, 0.0) * length(VERTEX) / max(here, 0.001);
+		refr = mix(refr, to_output(uw_color), clamp((path - uw_start) / max(uw_end - uw_start, 0.1), 0.0, 1.0));
+
+		// Spiegelung: mindestens reflect_min_* je nach Höhe über dem Wasser, flach hin bis ganz
+		float dh = abs(CAMERA_POSITION_WORLD.y - v_world.y);
+		float rmin = clamp(dh * reflect_min_high / reflect_height, reflect_min_low, reflect_min_high);
+		vec3 col = mix(refr, to_output(sky_color * brightness), mix(rmin, 1.0, f5));
+		col += to_output(specular_color) * spec;
+		ALBEDO = col;
+		ALPHA = edge;
+	}
 }

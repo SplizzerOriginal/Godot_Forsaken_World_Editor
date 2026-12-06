@@ -10,6 +10,8 @@ extends RefCounted
 #   Nacht stetig, ohne neuen Übergang. Luft / Wasser wechselt sofort.
 # - Linearer Tiefennebel von Start bis Ende. Start mal min(Sichtfaktor, 1), Ende mal Sichtfaktor (CECSceneBlock m_fFogTimes,
 #   0,5 - 1,0 je Sichtstufe). Hintergrund = Nebelfarbe (SetClearColor).
+# - Kamera unter dem Wasserspiegel (Schwimmen, update underwater): fester Nebel UW_CAMERA wie das Original (CECScnBoxArea::Load
+#   überschreibt die Unterwasser-Werte der Datei ab .ecbsd-Version 6), ohne Sichtfaktor.
 # Das Licht (light()) setzt world_screen.gd auf Sonne, Umgebung und die Figuren-Shader.
 # Nachgebildete Nacht (Licht-Fahrplan L5): Gegenden, deren Daten nachts dieselben Werte wie am Tag haben (z.B. s9, s10 - das
 # Original zeigt dort immer Tag), bekommen mit synth_night eigene Nachtwerte: Umgebung und Nebel dunkler und bläulich, die
@@ -18,6 +20,10 @@ extends RefCounted
 
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd"
 const FOG_KEYS = ["day", "night", "uw", "uw_night"]
+# Nebel, wenn die Kamera unter dem Wasserspiegel ist (Schwimmen): CECScnBoxArea::Load nimmt ab .ecbsd-Version 6 nicht die
+# Werte der Datei, sondern fest 1 - 50 m (nachts 1 - 40 m) in RGB(24, 62, 54); ohne Sichtfaktor
+const UW_CAMERA = [1.0, 50.0, Color8(24, 62, 54)]
+const UW_CAMERA_NIGHT = [1.0, 40.0, Color8(24, 62, 54)]
 const LIGHT_KEYS = ["ambient", "sun", "ambient_n", "sun_n"]
 const SYNTH_AMBIENT = Color(0.55, 0.6, 0.78) # Umgebung nachts = Tag mal diesem Faktor
 const SYNTH_MOON = Color(0.42, 0.5, 0.72) # Mondlicht
@@ -130,7 +136,7 @@ func update(env: Environment, delta: float, pos: Vector3, dn: float, underwater:
 			_cur[key] = _lerp(_from[key], _to[key], _t)
 	_under = underwater
 	_dn = clampf(dn, 0.0, 1.0)
-	_mix = _blend(_cur["uw"], _cur["uw_night"], _dn) if underwater else _blend(_cur["day"], _cur["night"], _dn)
+	_mix = _blend(UW_CAMERA, UW_CAMERA_NIGHT, _dn) if underwater else _blend(_cur["day"], _cur["night"], _dn)
 	apply(env)
 	return true
 
@@ -172,8 +178,9 @@ func apply(env: Environment, force: bool = false) -> void:
 	if env == null or _mix.is_empty():
 		return
 	# Beginn und Ende mal Sichtfaktor (bis 1,0 wie das Original; die weiteren Stufen schieben beides nach hinten)
-	var start = float(_mix[0]) * fog_times
-	var end = float(_mix[1]) * fog_times
+	var times = 1.0 if _under else fog_times # unter Wasser fest (UW_CAMERA)
+	var start = float(_mix[0]) * times
+	var end = float(_mix[1]) * times
 	if fog_cap > 0.0 and end > fog_cap:
 		start = start * fog_cap / end # Verlauf wie ohne Grenze, nur kürzer
 		end = fog_cap

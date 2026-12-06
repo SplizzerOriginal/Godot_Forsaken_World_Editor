@@ -506,8 +506,8 @@ func _update_day_night(delta: float) -> void:
 	if day_night.moon < 0.0:
 		day_night.moon = 1.0 if in_moon else 0.0
 	dn = day_night.update(delta, in_moon)
-	if fog != null:
-		fog.update(_environment(), delta, player.global_position, dn)
+	if fog != null: # Kamera unter dem Wasserspiegel: Nebel unter Wasser der Gegend (A3DTerrainWater::IsUnderWater)
+		fog.update(_environment(), delta, player.global_position, dn, water.under(player.camera.global_position))
 	var l: Dictionary = fog.light() if fog != null else {}
 	if l.is_empty():
 		l = _meta_light(dn)
