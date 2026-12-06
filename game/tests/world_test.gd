@@ -100,6 +100,8 @@ const Proto = preload("../common/protocol.gd")
 const Net = preload("../common/net.gd")
 const Session = preload("../client/session.gd")
 const LoginScreen = preload("../client/login_screen.gd")
+const LoadingScreen = preload("../client/loading_screen.gd") # Ladebildschirm (Video-Fahrplan V12)
+const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
 const NpcData = preload("../client/npc_data.gd")
 const Audio = preload("../client/audio.gd")
 const Music = preload("../client/music.gd")
@@ -488,6 +490,19 @@ func _hud(w, other) -> void:
 	_check("Ladebildschirm gestreckt: Dialog %s, Bild %s, Oberfläche %s" % [str(ld.size) if ld != null else "-",
 		str(ld.item("Img_Loading1").size) if ld != null else "-", str(room)], ld != null and ld.fill_screen
 		and ld.size.is_equal_approx(room) and ld.item("Img_Loading1").size.is_equal_approx(room))
+	# V12: Eintritt -> Win_LoadingGame mit dem Bild des Gebiets am Start (Ritterlager: Instance[9][901] s9human), farbiges
+	# Bild "_alpha" am Ende voll deckend, Ersteintritts-Tipp aus LoadingTips.lua, Königreichskrieg-Zeile versteckt
+	var lsc = w._load_screen
+	var first_tip: Array = LoadingScreen.random_tips(load(FILES).new(str(ls.settings.value("data_root"))),
+		LoadingScreen._script_dir(load(FILES).new(str(ls.settings.value("data_root"))), ls.language), 1, true)
+	var color = ld.item("Img_Loading2") if ld != null else null
+	_check("Ladebildschirm beim Eintritt: %s, Bild %s, farbig %s (Deckkraft %.2f), Tipp '%s' / '%s', erster Eintritt %s" % [
+		str(ld.name) if ld != null else "-", lsc.image if lsc != null else "-", str(color != null and color.visible),
+		color.modulate.a if color != null else -1.0, ld.get_text("Txt_Tips") if ld != null else "", ld.get_text("Txt_Tip") if ld != null else "",
+		str(ls.first_session)], ld != null and str(ld.name) == "Win_LoadingGame" and lsc.image == "maploading\\s9human.dds"
+		and color.visible and color.texture != null and is_equal_approx(color.modulate.a, 1.0) and first_tip.size() == 2
+		and ls.first_session and ld.get_text("Txt_Tips") == first_tip[0] and ld.get_text("Txt_Tip") == first_tip[1]
+		and not ld.item("Txt_Kingdom_Battle").visible)
 	var head = h.dlg("CharHead")
 	_check("Kopf: Name, Stufe 1, 1500/1500 HP, 500/500 MP (%s, %s, %s, %s)" % [head.get_text("Txt_Name"), head.get_text("Txt_Lv0"),
 		head.get_text("Txt_HP"), head.get_text("Txt_MP")], head.get_text("Txt_Name") == w.info["char"]["name"]
@@ -3871,6 +3886,23 @@ func _world_change(ls) -> void:
 			and nw.hud != null and int(nw.hud.stats.get("level", 0)) == 20)
 		if not changed:
 			return
+		# V12: Weltwechsel mit Skin 1 / 2 -> Win_LoadingGame1 (Kompass), Bild des Zielgebiets, rote Marken (PosImage) mittig
+		# am Ende der Füllung beider Balken (Prgs_loading2 füllt von rechts); Abweichung in Pixeln
+		var ld = nw._loading
+		var marks = []
+		for bar in ["Prgs_Loading1", "Prgs_loading2"]:
+			var b = ld.item(bar) if ld != null else null
+			var m = b.get_node_or_null("PosImage") if b != null else null
+			var fill = floorf(b.size.x * b.value / b.max_value) if b != null else 0.0
+			var end = (fill if bar == "Prgs_Loading1" else b.size.x - fill) if b != null else 0.0
+			marks.append(m.position.x + m.size.x / 2.0 - end if m != null else INF)
+		var want_img = LoadingScreen.image_for(load(FILES).new(str(ls.settings.value("data_root"))), LoadingScreen._script_dir(
+			load(FILES).new(str(ls.settings.value("data_root"))), ls.language), int(nw.info.get("world", -1)), hop[3], hop[4])
+		_check("Ladebildschirm beim Wechsel nach %s: %s, Bild %s (erwartet %s), Marken am Balkenende %s" % [hop[3],
+			str(ld.name) if ld != null else "-", nw._load_screen.image, want_img, str(marks)], ld != null
+			and str(ld.name) == "Win_LoadingGame1" and nw._load_screen.image == want_img and want_img.to_lower().begins_with("maploading")
+			and ld.item("Img_Center") != null and marks.all(func(d): return absf(d) <= 1.0)
+			and ld.item("Prgs_Loading1").value > 50.0)
 		if hop[3] == "s31":
 			# B11: das Wasser spiegelt Himmel / Nebel der Gegend (Tag / Nacht), statt fest türkis zu leuchten
 			await _frames(2)
