@@ -44,7 +44,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
   dying in the water plays the original water death.
 - Other players are seen swimming, the original ripples appear on the water surface around swimmers and waders (still and
   moving). With the camera under water the original's fixed underwater fog (1–50 m, teal) applies and the water surface
-  shows from below as a teal ceiling, as the original draws it. Water levels come from the imported water meshes, so maps
+  shows from below as a teal ceiling, as the original draws it. Seen from above, the ground under the water now fades with
+  the same fixed underwater fog (murky teal instead of the blue of the map data), as in the original. Water levels come from the imported water meshes, so maps
   imported earlier work without a new import.
 
 **Combat**

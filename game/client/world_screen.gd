@@ -506,7 +506,7 @@ func _update_day_night(delta: float) -> void:
 	if day_night.moon < 0.0:
 		day_night.moon = 1.0 if in_moon else 0.0
 	dn = day_night.update(delta, in_moon)
-	if fog != null: # Kamera unter dem Wasserspiegel: Nebel unter Wasser der Gegend (A3DTerrainWater::IsUnderWater)
+	if fog != null: # Kamera unter dem Wasserspiegel: Nebel unter Wasser (fest wie das Original, A3DTerrainWater::IsUnderWater)
 		fog.update(_environment(), delta, player.global_position, dn, water.under(player.camera.global_position))
 	var l: Dictionary = fog.light() if fog != null else {}
 	if l.is_empty():
@@ -1082,8 +1082,8 @@ func apply_shadow(level: int) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(int(s[2]), true)
 
 # Wasser (B11): das Original spiegelt die Szene im Wasser - hier die Farbe von Nebel / Himmel der Gegend (Tag / Nacht, sonst
-# leuchtete es nachts türkis); den Grund sieht man durch den Nebel unter Wasser der Gegend (daher das Türkis im Hafen), dazu
-# Farbe und Richtung der Sonne für das Glanzlicht; gesetzt nur bei Änderung
+# leuchtete es nachts türkis); den Grund sieht man durch den Nebel unter Wasser (fest wie das Original: 1 - 50 m türkis,
+# fog.gd UW_CAMERA), dazu Farbe und Richtung der Sonne für das Glanzlicht; gesetzt nur bei Änderung
 func _collect_water() -> void:
 	water.setup(map_root) # Wasserspiegel zum Schwimmen (water.gd)
 	if player != null:

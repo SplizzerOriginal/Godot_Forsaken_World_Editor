@@ -20,8 +20,9 @@ extends RefCounted
 
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd"
 const FOG_KEYS = ["day", "night", "uw", "uw_night"]
-# Nebel, wenn die Kamera unter dem Wasserspiegel ist (Schwimmen): CECScnBoxArea::Load nimmt ab .ecbsd-Version 6 nicht die
-# Werte der Datei, sondern fest 1 - 50 m (nachts 1 - 40 m) in RGB(24, 62, 54); ohne Sichtfaktor
+# Nebel unter Wasser: CECScnBoxArea::Load nimmt ab .ecbsd-Version 6 nicht die Werte der Datei, sondern fest 1 - 50 m (nachts
+# 1 - 40 m) in RGB(24, 62, 54) - für die Kamera unter dem Wasserspiegel (Schwimmen, ohne Sichtfaktor) und für den Grund, den
+# man von oben durch das Wasser sieht (underwater_at, Wasser-Shader)
 const UW_CAMERA = [1.0, 50.0, Color8(24, 62, 54)]
 const UW_CAMERA_NIGHT = [1.0, 40.0, Color8(24, 62, 54)]
 const LIGHT_KEYS = ["ambient", "sun", "ambient_n", "sun_n"]
@@ -100,13 +101,12 @@ func area_at(pos: Vector3) -> Dictionary:
 			best = a
 	return best if not best.is_empty() else def
 
-# Nebel unter Wasser des Bereichs am Ort pos nach dem Tag-Nacht-Faktor: [Start, Ende, Farbe] oder [] (Wasser-Shader: der
-# Grund durch das Wasser, B11)
+# Nebel unter Wasser am Ort pos nach dem Tag-Nacht-Faktor: [Start, Ende, Farbe] oder [] ohne Bereich (Wasser-Shader: der Grund
+# durch das Wasser, B11). Fest wie das Original (UW_CAMERA), nicht die Werte der Datei (uw / uw_night der Bereiche)
 func underwater_at(pos: Vector3, dn: float) -> Array:
-	var a = area_at(pos)
-	if a.is_empty():
+	if area_at(pos).is_empty():
 		return []
-	return _blend(a["uw"], a["uw_night"], dn)
+	return _blend(UW_CAMERA, UW_CAMERA_NIGHT, dn)
 
 # Jedes Bild: Ziel nach dem Ort pos bestimmen, Spuren nachführen, nach dem Tag-Nacht-Faktor dn mischen und auf env anwenden.
 # -> false ohne Bereich (dann bleibt alles)

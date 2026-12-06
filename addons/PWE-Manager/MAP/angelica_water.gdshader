@@ -27,7 +27,8 @@ uniform float reflect_min_low = 0.11;
 uniform float reflect_min_high = 0.23;
 uniform float reflect_height = 30.0;
 // Brechung: Farbe des Grundes mal (c4), Verschiebung um die Normalen (c1.y, mal Rand-Alpha²); das Original zeichnet den
-// Grund mit dem Nebel unter Wasser der Gegend (Start / Ende in m auf dem Weg durch das Wasser, Gamma-Farbe; setzt der Client)
+// Grund mit dem Nebel unter Wasser (Start / Ende in m auf dem Weg durch das Wasser, Gamma-Farbe; setzt der Client - fest wie das
+// Original: CECScnBoxArea nimmt ab .ecbsd-Version 6 immer 1 - 50 m / nachts 1 - 40 m in RGB(24, 62, 54), fog.gd UW_CAMERA)
 uniform float refract_tint = 0.95;
 uniform vec3 uw_color = vec3(0.1, 0.45, 0.5);
 uniform float uw_start = 0.0;
