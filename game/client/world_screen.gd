@@ -821,6 +821,7 @@ func _load() -> String:
 		_scan_map_gfx()
 	_lt("Angriffs-GFX")
 	player.manual_move.connect(_on_manual_move)
+	player.action_cut.connect(_on_action_cut)
 	player.move_marked.connect(_on_move_marked)
 	var pos: Array = info["pos"]
 	player.place(Vector3(pos[0], pos[1] + 0.05, pos[2]), float(info.get("dir", 0.0)))
@@ -1478,6 +1479,8 @@ func _process(delta: float) -> void:
 	_update_head_info()
 	_update_cursor()
 	_update_move_mark()
+	if player != null:
+		player.move_locked = _move_locked()
 	_update_waves()
 	_update_day_night(delta)
 	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)
@@ -3088,6 +3091,12 @@ func stop_attack() -> void:
 func _on_manual_move() -> void:
 	stop_attack()
 
+# Laufen schneidet eine noch laufende eigene Aktion ab: ihre Effekte enden wie im Original (eine neue Aktion beendet die
+# kombinierte: A3DCombActDynData::RemoveAllActiveFx -> ausblenden, in der Welt stehen gelassen)
+func _on_action_cut() -> void:
+	if attack_fx != null:
+		attack_fx.stop_events(player)
+
 func _on_move_marked(at: Vector3, normal: Vector3) -> void:
 	if move_mark != null and is_instance_valid(move_mark):
 		move_mark.queue_free() # Start(true): von vorn
@@ -3289,7 +3298,16 @@ func _item_cast(d: Dictionary) -> void:
 	if t > 0:
 		hud.set_progress(casting["name"], 0.0)
 
-# Jedes Bild: Zauberbalken; bewegt sich die Figur, bricht das Zaubern ab (der Server entscheidet)
+# Während des Zauberns steht die Figur (CECHostPlayer::CanDo CANDO_MOVETO, IsSpellingMagic mit bSkillInterruptByMove aus wie
+# im Original voreingestellt; Gegenstand mit Zauberzeit: IsUsingItem): von der Anfrage bis skill_end, außer bei Sofort-
+# Fertigkeiten (time_type 2, CAST_INSTANT_SKILL ohne CECHPWorkSpell)
+func _move_locked() -> bool:
+	if casting.is_empty():
+		return false
+	var id = int(casting.get("id", casting.get("pending", 0)))
+	return casting.has("item") or not skill_info.get(str(id), {}).get("instant", false)
+
+# Jedes Bild: Zauberbalken; bewegt sich die Figur doch (Rückstoß, Korrektur), bricht das Zaubern ab (der Server entscheidet)
 func _update_cast() -> void:
 	if not casting.has("end"):
 		return

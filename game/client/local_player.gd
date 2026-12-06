@@ -28,7 +28,10 @@ extends CharacterBody3D
 # Leertaste aus dem Wasser. Berührt sie den Grund (seichtes Ufer), läuft sie wieder. Zustand MOVE_SWIM / MOVE_FLOAT,
 # Aktionen 游泳前进 / 游泳站立, Tod im Wasser 游泳死亡 (dann 游泳死亡循环, die Figur treibt).
 # Gewurzelt / betäubt (rooted, Siegel root vom Server wie LIES_ROOT): keine Bewegung, kein Sprung; Klickziel und
-# Autoroute enden (route_finished(false)). Ansturm: dash(Ziel, s) gleitet in der Zeit dorthin (Eingaben ruhen).
+# Autoroute enden (route_finished(false)). Ebenso beim Zaubern (move_locked, setzt world_screen.gd): das Original lässt
+# Bewegung das Zaubern nicht abbrechen (bSkillInterruptByMove aus), solange gezaubert wird, laufen die Tasten ins Leere
+# (CanDo CANDO_MOVETO, CECHPWorkSpell ohne MASK_MOVETOPOS). Bewegungstasten melden manual_move in jedem Bild, solange
+# sie gedrückt sind (OnMsgHstPushMove je Takt: ein Normalangriff weicht dem Laufen, CECHPWorkMelee -> MASK_MOVETOPOS). Ansturm: dash(Ziel, s) gleitet in der Zeit dorthin (Eingaben ruhen).
 # Schleifen-Aktionen einer Fertigkeit (Name mit 循环, z.B. das Stadtportal) laufen bis stop_once; mehrteilige Aktionen
 # (Sammeln: Start, Schleife, Ende) über play_segment / end_segment.
 # Kampfzustand (wie CECPlayer::SetIsFighting(true, 6000)): mark_fight() bei Angriff und Treffer, bis
@@ -88,6 +91,7 @@ signal picked(id: int)
 signal route_finished(arrived: bool)
 signal route_stuck
 signal manual_move
+signal action_cut # eine noch laufende Einmal-Aktion (Fertigkeit, Angriff) weicht der Bewegung: ihre Effekte enden (world_screen.gd)
 signal move_marked(at: Vector3, normal: Vector3) # Linksklick auf den Boden: Ziel und Bodennormale (Pfeil, world_screen.gd)
 
 var model: Node3D # Figur aus angelica_player.gd
@@ -110,12 +114,12 @@ var suffix = "空手" # Endung der Kampf-Aktionen (Waffenart)
 var fighting = false
 var speed_add = 0.0 # m/s aus Tempo-Effekten (stats speed_add)
 var rooted = false # Siegel root (Meldung seal): stehen bleiben
+var move_locked = false # zaubert (world_screen.gd): Tasten und Klick auf den Boden bewegen nicht
 var _dash = {} # Ansturm: {from, to, t, time}
 var _fight_until = 0 # ms
 var _once = "" # laufende Einmal-Aktion (Angriff, Treffer)
 var _seg_loop = "" # Schleife einer mehrteiligen Aktion (Sammeln: Start, Schleife, Ende), die auf ihren Start folgt
 var _attack_seq = 1
-var _was_moving = false
 var path = PackedVector3Array() # Autoroute: Wegpunkte (x, z zählen)
 var path_index = 0
 var path_stop = 0.0 # m vor dem letzten Punkt anhalten
@@ -450,12 +454,12 @@ func _physics_process(delta: float) -> void:
 		_animate()
 		return
 	var wish = Vector2.ZERO
-	if input_enabled and not rooted:
+	if input_enabled and not rooted and not move_locked:
 		wish.x = _axis(KEY_D, KEY_RIGHT) - _axis(KEY_A, KEY_LEFT)
 		if MIRROR_VIEW:
 			wish.x = -wish.x # Bildschirm-Rechts = -X der gespiegelten Kamera
 		wish.y = _axis(KEY_S, KEY_DOWN) - _axis(KEY_W, KEY_UP)
-	if rooted:
+	if rooted or move_locked:
 		stop_route(false)
 		target = null
 		_jump = false
@@ -467,11 +471,9 @@ func _physics_process(delta: float) -> void:
 		stop_route(false)
 		target = null
 		move = forward * -wish.y + right * wish.x
-		if not _was_moving:
-			manual_move.emit()
+		manual_move.emit() # je Bild, solange gedrückt (beendet einen Normalangriff)
 	elif not path.is_empty():
 		_follow(delta)
-	_was_moving = wish != Vector2.ZERO
 	if wish == Vector2.ZERO and target != null:
 		var to: Vector3 = target - global_position
 		to.y = 0
@@ -553,6 +555,8 @@ func _animate() -> void:
 			_once = _seg_loop # Start fertig, die Schleife läuft
 		if anim.current_animation == _once and anim.is_playing() and _still():
 			return
+		if anim.current_animation == _once and anim.is_playing():
+			action_cut.emit() # Laufen schneidet sie ab (wie eine neue Aktion im Original: RemoveAllActiveFx, Effekte blenden aus)
 		_once = ""
 		_seg_loop = ""
 	var current = anim.current_animation
@@ -597,7 +601,7 @@ func _swim(delta: float, wish: Vector2, move: Vector3, forward: Vector3, right: 
 		_swim_vel = velocity # Schwung vom Sprung / Fall ins Wasser
 		_airborne = false
 	var top = wh - _surf
-	var keys = input_enabled and not rooted and not dead
+	var keys = input_enabled and not rooted and not dead and not move_locked
 	var take_off = global_position.y >= wh - _shore # CanTakeOffWater
 	if _jump and keys and take_off: # an der Oberfläche: aus dem Wasser springen
 		_jump = false
@@ -806,7 +810,7 @@ func _click_move(screen: Vector2) -> void:
 	var q = PhysicsRayQueryParameters3D.create(from, to)
 	q.exclude = [get_rid()]
 	var hit = get_world_3d().direct_space_state.intersect_ray(q)
-	if not hit.is_empty():
+	if not hit.is_empty() and not move_locked:
 		var moving = target != null
 		stop_route(false)
 		target = hit["position"]

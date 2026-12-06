@@ -1113,9 +1113,17 @@ func _combat(w) -> void:
 			await _shot("15_attack")
 			_key(KEY_W, true)
 			await _physics(2)
+			# solange W gedrückt bleibt, weicht ein neuer Normalangriff gleich wieder dem Laufen (OnMsgHstPushMove je Takt)
+			var again = 0
+			if w.npcs.has(bid) and not w.npcs[bid].dead:
+				w._start_attack(bid)
+				for i in 10:
+					await physics_frame
+					again = again + (1 if w.attacking != 0 else 0)
 			_key(KEY_W, false)
 			await _physics(2)
-			_check("W beendet den Angriff", w.attacking == 0)
+			_check("W beendet den Angriff, mit gedrückter W-Taste greift die Figur nicht an (%d von 10 Bildern angreifend)" % again,
+				w.attacking == 0 and again <= 2)
 			if w.npcs.has(bid) and not w.npcs[bid].dead:
 				await _until(func(): return hits_on_me[0] > 0, 6.0)
 				_check("das Wildschwein schlägt zurück (%d Treffer, Leben %s)" % [hits_on_me[0], h.stats.get("hp")], hits_on_me[0] > 0)
@@ -2145,6 +2153,15 @@ func _skill_cast(w) -> void:
 	_check("Taste 2: hinlaufen und Hieb zaubern (Aktion %s, Zauberbalken '%s'%s)" % [act, bar_text,
 		"" if w.casting.has("end") else ", Chat: " + (h.chat_lines[-1] if not h.chat_lines.is_empty() else "-")],
 		w.casting.has("end") and act == "战士_斩击" and bar_text.contains(skill_name))
+	# Zaubern sperrt die Bewegung (CanDo CANDO_MOVETO, bSkillInterruptByMove aus wie im Original): W bewegt nicht, es läuft weiter
+	var cast_at = w.player.global_position
+	_key(KEY_W, true)
+	await create_timer(0.4).timeout
+	var cast_moved = Vector2(w.player.global_position.x - cast_at.x, w.player.global_position.z - cast_at.z).length()
+	var still_casting = w.casting.has("end")
+	_key(KEY_W, false)
+	_check("W während des Zauberns: die Figur steht (%.2f m), das Zaubern läuft weiter %s" % [cast_moved, str(still_casting)],
+		cast_moved < 0.05 and still_casting and w.player.move_locked)
 	await _shot("18_skill")
 	await _until(func(): return not hit.is_empty() and w.casting.is_empty(), 5.0)
 	await _until(func(): return _sk_mp[1] >= 0, 2.0)
