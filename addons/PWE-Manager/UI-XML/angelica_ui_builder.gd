@@ -687,6 +687,7 @@ func _text_style(node: Control, t: Dictionary, color_name: String, font_name: St
 		node.add_theme_color_override("font_shadow_color", shadow)
 		node.add_theme_constant_override("shadow_offset_x", SHADOW_OFFSET)
 		node.add_theme_constant_override("shadow_offset_y", SHADOW_OFFSET)
+		node.add_theme_constant_override("shadow_outline_size", 0) # harter 1-Pixel-Schatten wie AUI (Godot dehnt ihn sonst um 1 Pixel)
 	if t.get("outline", 0) > 0:
 		node.add_theme_constant_override("outline_size", t["outline"] * 2)
 		node.add_theme_color_override("font_outline_color", t.get("outline_color", Color.BLACK))
