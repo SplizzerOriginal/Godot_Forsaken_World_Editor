@@ -140,6 +140,8 @@ const GFX_CACHES = {"res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd": "rele
 	"res://addons/PWE-Manager/GFX/gfx_data_node.gd": "release_material_owners"}
 const LoadingScreen = preload("loading_screen.gd")
 const GameCursor = preload("cursor.gd") # Zeigerarten (RES_CUR_*)
+const Water = preload("water.gd") # Wasserspiegel der Map (Schwimmen, Nebel unter Wasser)
+const WaterWaves = preload("water_waves.gd") # Wellen an der Oberfläche um Figuren im Wasser
 const SEND_IDLE = 1.0 # Sekunden: ohne Änderung trotzdem senden
 const BUILD_BUDGET_US = 12000 # Mikrosekunden je Bild für Modelle, die zur Laufzeit gebaut werden
 const NPC_WAIT_MS = 30000 # Ladebildschirm wartet höchstens so lange auf die NPCs
@@ -270,6 +272,8 @@ var npc_data: NpcData
 var quest_data: QuestData
 var item_data: ItemData
 var attack_fx: AttackFx # Angriffs-Effekte: Flug- und Treffer-GFX, Wirkung beim Einschlag
+var water = Water.new() # Wasserspiegel der Map (water.gd): Schwimmen, Nebel unter Wasser, Wellen
+var waves: WaterWaves # Wellen an der Wasseroberfläche (water_waves.gd)
 var gathering = {} # laufendes Sammeln: {id, end, time, desc, pos}
 var using = {} # laufendes Benutzen eines Gegenstands (Z5): {slot, end, time, desc, pos}
 var attacking = 0 # Monster des laufenden Normalangriffs
@@ -460,7 +464,8 @@ func start(p_login, p_info: Dictionary, changing: bool = false) -> void:
 func _preload_fx() -> void:
 	if attack_fx == null or attack_fx.importer == null:
 		return
-	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX, MOVE_TARGET_GFX] + RING_GFX + SOUL_GFX)
+	attack_fx.prewarm_gfx([LEVELUP_GFX, TASK_MINE_GFX, MOVE_TARGET_GFX, WaterWaves.STILL_GFX, WaterWaves.MOVE_GFX] + RING_GFX
+		+ SOUL_GFX)
 	attack_fx.prewarm_sounds([LEVELUP_SFX])
 
 # Musik und Umgebungsklänge der Gebiete dieser Map vorab (B28, B12): der Wechsel beim Betreten eines Gebiets lädt sonst mitten
@@ -773,6 +778,8 @@ func _load() -> String:
 	player.name = "Spieler"
 	add_child(player)
 	player.setup(factory.detach(), height)
+	player.water = water
+	player.set_body(int(c["race"]), int(c["gender"]))
 	player.suffix = _suffix(own_equip)
 	player.thief = int(c["class"]) == SneakFade.THIEF_CLASS
 	apply_sight(int(login.settings.value("sight")))
@@ -780,6 +787,11 @@ func _load() -> String:
 	attack_fx = AttackFx.new()
 	attack_fx.name = "Angriffe"
 	add_child(attack_fx)
+	waves = WaterWaves.new()
+	waves.name = "Wasserwellen"
+	waves.attack_fx = attack_fx
+	waves.water = water
+	add_child(waves)
 	soul_fx = SoulFx.new()
 	soul_fx.name = "Seelen-Kugeln"
 	soul_fx.attack_fx = attack_fx
@@ -1073,6 +1085,9 @@ func apply_shadow(level: int) -> void:
 # leuchtete es nachts türkis); den Grund sieht man durch den Nebel unter Wasser der Gegend (daher das Türkis im Hafen), dazu
 # Farbe und Richtung der Sonne für das Glanzlicht; gesetzt nur bei Änderung
 func _collect_water() -> void:
+	water.setup(map_root) # Wasserspiegel zum Schwimmen (water.gd)
+	if player != null:
+		player.water = water
 	_water_mats.clear()
 	_water_key = []
 	_water_t = 0.0
@@ -1463,6 +1478,7 @@ func _process(delta: float) -> void:
 	_update_head_info()
 	_update_cursor()
 	_update_move_mark()
+	_update_waves()
 	_update_day_night(delta)
 	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)
 	if player != null:
@@ -3084,6 +3100,16 @@ func _on_move_marked(at: Vector3, normal: Vector3) -> void:
 	add_child(move_mark)
 	var up = normal.normalized() if normal.length() > 0.1 else Vector3.UP
 	move_mark.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, up)) * move_mark.basis, at + up * MOVE_TARGET_UP)
+
+# Wellen an der Oberfläche um die eigene und die anderen Figuren im Wasser (water_waves.gd)
+func _update_waves() -> void:
+	if waves == null or player == null or water.areas.is_empty():
+		return
+	var moving = [Proto.MOVE_WALK, Proto.MOVE_RUN, Proto.MOVE_SWIM]
+	var figs = [[player, player.model, player.state in moving]]
+	for r in remotes.values():
+		figs.append([r, r.model, r.state in moving and not r.dead])
+	waves.update(figs, player.camera)
 
 func _update_move_mark() -> void:
 	if move_mark != null and (not is_instance_valid(move_mark) or player == null or player.target == null):

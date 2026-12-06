@@ -17,7 +17,15 @@ extends CharacterBody3D
 # Schwerkraft und Kollision (Terrain und Gebäude, world_screen.gd), Stufen bis STEP_HEIGHT werden beim Laufen hinauf
 # genommen (CECPlayer fStepHei 0,8 m, CDR FullGroundMove: hoch, vor, auf den Boden dahinter), die Kamera weicht Wänden aus
 # (SpringArm3D). Position = Füße wie im Spiel; Richtung = Drehung der Figur um Y (0 = Blick +Z).
-# Animationen: Stehen, Gehen, Rennen, Springen (Start, Schleife, Landen).
+# Animationen: Stehen, Gehen, Rennen, Springen (Start, Schleife, Landen), Schwimmen und Treiben.
+# Schwimmen (CECHostPlayer::EstimateMoveEnv / CheckWaterMoveEnv, CECHPWorkMove::Tick_FlySwim): reicht das Wasser (water.gd,
+# Wasserspiegel der Map) an den Füßen tiefer als die Eintauchtiefe der Rasse (l_PlayerSurfDepth, Mensch 1,3 m), schwimmt die
+# Figur - ohne Schwerkraft mit SWIM_SPEED 3 m/s; W / S / A / D wie an Land, vor- und rückwärts der Neigung der Kamera nach
+# (DEST_PUSH: höchstens 45°, Blick nach unten taucht ab), Leertaste hinauf, X hinab (LKEY_HP_DOWN); höher als die
+# Eintauchtiefe unter dem Spiegel kommt sie nicht (an der Oberfläche), dem Grund bleibt sie fMinWaterHei (15 % der Größe)
+# fern. Nah an der Oberfläche (CanTakeOffWater: höchstens fShoreDepth = Eintauchtiefe + 0,3 m unter dem Spiegel) springt die
+# Leertaste aus dem Wasser. Berührt sie den Grund (seichtes Ufer), läuft sie wieder. Zustand MOVE_SWIM / MOVE_FLOAT,
+# Aktionen 游泳前进 / 游泳站立, Tod im Wasser 游泳死亡 (dann 游泳死亡循环, die Figur treibt).
 # Gewurzelt / betäubt (rooted, Siegel root vom Server wie LIES_ROOT): keine Bewegung, kein Sprung; Klickziel und
 # Autoroute enden (route_finished(false)). Ansturm: dash(Ziel, s) gleitet in der Zeit dorthin (Eingaben ruhen).
 # Schleifen-Aktionen einer Fertigkeit (Name mit 循环, z.B. das Stadtportal) laufen bis stop_once; mehrteilige Aktionen
@@ -56,9 +64,19 @@ const ROUTE_STUCK_MOVE = 0.3 # m in dieser Zeit
 const STEP_HEIGHT = 0.8 # m: höchste Stufe, die die Figur beim Laufen nimmt (m_MoveConst.fStepHei)
 const COLLISION_EXTENTS = Vector3(0.3, 0.76, 0.3) # halbe Maße der Kollisionsbox (PlayerUtil::vPlayerAABBOrgExts)
 const ANIM = {"stand": "站立_通用", "walk": "行走_通用", "run": "奔跑_通用", "jump_start": "跳跃起_通用",
-	"jump_loop": "跳跃循环_通用", "land": "跳跃落地_通用"}
+	"jump_loop": "跳跃循环_通用", "land": "跳跃落地_通用", "swim": "游泳前进_通用", "float": "游泳站立_通用"}
 const FIGHT_ANIM = {"stand": "战斗站立_%s", "run": "战斗奔跑_%s"} # Waffenart
 const FIGHT_TIME = 6.0 # s
+const Water = preload("water.gd")
+# Eintauchtiefe an der Oberfläche und Körpergröße je Rasse [Mann, Frau] (EC_PlayerUtil.cpp l_PlayerSurfDepth / l_PlayerHeight;
+# Rasse 1 Mensch, 2 Elf, 3 Zwerg, 4 Riese, 5 Vampir, 6 Werwolf)
+const SURF_DEPTH = {1: [1.30, 1.30], 2: [1.7, 1.55], 3: [0.95, 0.90], 4: [2.2, 1.35], 5: [1.6, 1.45], 6: [1.6, 1.45]}
+const BODY_HEIGHT = {1: [1.8, 1.65], 2: [2.1, 1.9], 3: [1.3, 1.3], 4: [2.7, 1.8], 5: [2.15, 1.95], 6: [2.15, 1.95]}
+const SWIM_LEAN = 0.7854 # 45°: fMaxFlyLeanAngle - so weit folgt das Schwimmen der Neigung der Kamera
+const SWIM_ACCEL = 20.0 # m/s²: EC_PUSH_ACCE 30 gegen den Widerstand EC_NACCE_WATER -10
+const WATER_DRAG = 20.0 # m/s²: Schwung aus einem Sprung / Fall bremst das Wasser doppelt (CalcFlySwimVertSpeed)
+const SWIM_PITCH_MAX = 1.05 # rad (60°): so weit neigt sich die Figur beim Auf- und Abtauchen
+const SWIM_ENTER = 0.05 # m: so weit unter der Oberflächen-Lage beginnt das Schwimmen (gegen Flackern am Ufer)
 const PLAYER_MODEL = "res://addons/PWE-Manager/ECM/angelica_player.gd"
 const MIRROR_VIEW = true # Kamera gespiegelt = Ansicht wie das Original (auch char_preview.gd, Minimap in hud.gd)
 
@@ -105,6 +123,12 @@ var _turning = false # rechte Maustaste gedrückt: Kamera drehen (Zeiger eingefa
 var _turn_from = Vector2.ZERO # Stelle des Zeigers beim Drücken
 var _left_hidden = false # linke Taste über der Welt gedrückt: Zeiger bis zum Loslassen weg
 var _last_floor = Vector3.ZERO
+var water = null # water.gd der Map (world_screen.gd), null = kein Wasser
+var swimming = false
+var _swim_vel = Vector3.ZERO
+var _surf = 1.3 # m: Eintauchtiefe an der Oberfläche (set_body)
+var _shore = 1.6 # m: fShoreDepth, bis hierher springt die Leertaste aus dem Wasser
+var _min_water = 0.27 # m: fMinWaterHei, Abstand zum Grund
 
 
 func setup(p_model: Node3D, p_height: float) -> void:
@@ -153,6 +177,13 @@ func setup(p_model: Node3D, p_height: float) -> void:
 		add_child(MirrorView.layer())
 		MirrorView.listener(camera)
 	_play("stand")
+
+# Rasse und Geschlecht (0 Mann, 1 Frau): Eintauchtiefe und Größe fürs Schwimmen (CECPlayer::CalcPlayerAABB)
+func set_body(p_race: int, p_gender: int) -> void:
+	var g = clampi(p_gender, 0, 1)
+	_surf = float(SURF_DEPTH.get(p_race, [1.3, 1.3])[g])
+	_shore = _surf + 0.3
+	_min_water = 0.15 * float(BODY_HEIGHT.get(p_race, [1.8, 1.8])[g])
 
 # -> gespielte Aktion (für die Angriffs-Effekte)
 func play_attack() -> String:
@@ -213,16 +244,18 @@ func die() -> void:
 	stop_route(false)
 	target = null
 	_once = ""
-	if anim != null and anim.has_animation("死亡_通用"):
-		anim.play("死亡_通用", 0.1)
-		if anim.has_animation("死亡循环_通用"):
-			anim.queue("死亡循环_通用")
+	var act = with_suffix(anim, "游泳死亡_通用", suffix) if swimming else "死亡_通用" # CECHPWorkDead: im Wasser ACT_WATERDIE
+	var loop = with_suffix(anim, "游泳死亡循环_通用", suffix) if swimming else "死亡循环_通用"
+	if anim != null and anim.has_animation(act):
+		anim.play(act, 0.1)
+		if anim.has_animation(loop):
+			anim.queue(loop)
 
 func revive() -> void:
 	dead = false
 	_once = ""
 	set_fighting(false)
-	_play("stand")
+	_play("float" if swimming else "stand")
 
 # Angriff / Treffer: FIGHT_TIME s im Kampf
 func mark_fight() -> void:
@@ -360,7 +393,11 @@ func _follow(delta: float) -> void:
 
 # Server setzt die Figur zurück (pos_correct) oder an den Start
 func place(pos: Vector3, dir: float) -> void:
-	global_position = on_floor(pos)
+	var at = on_floor(pos)
+	var wh = water.height_at(pos) if water != null else Water.NONE
+	if wh != Water.NONE and pos.y > at.y + 0.01 and pos.y <= wh - _surf + 0.01:
+		at = pos # schwimmt: im Wasser bleiben, nicht auf den Grund
+	global_position = at
 	velocity = Vector3.ZERO
 	stop_route(false)
 	target = null
@@ -438,6 +475,14 @@ func _physics_process(delta: float) -> void:
 			target = null
 		elif to.length() >= 0.05:
 			move = to
+	var wh = water.height_at(global_position) if water != null else Water.NONE
+	if _water_env(wh):
+		_swim(delta, wish, move, forward, right, wh)
+		return
+	if swimming:
+		swimming = false
+		if model != null:
+			model.rotation.x = 0.0
 	var walking = input_enabled and Input.is_physical_key_pressed(KEY_SHIFT) and path.is_empty()
 	var speed = Proto.WALK_SPEED if walking else maxf(0.5, Proto.RUN_SPEED + speed_add)
 	if move != Vector3.ZERO:
@@ -500,9 +545,9 @@ func _animate() -> void:
 	if anim == null or dead:
 		return
 	if _once != "":
-		if _seg_loop != "" and _once != _seg_loop and anim.current_animation == _seg_loop and state == Proto.MOVE_STAND:
+		if _seg_loop != "" and _once != _seg_loop and anim.current_animation == _seg_loop and _still():
 			_once = _seg_loop # Start fertig, die Schleife läuft
-		if anim.current_animation == _once and anim.is_playing() and state == Proto.MOVE_STAND:
+		if anim.current_animation == _once and anim.is_playing() and _still():
 			return
 		_once = ""
 		_seg_loop = ""
@@ -513,7 +558,98 @@ func _animate() -> void:
 	elif current == ANIM["land"] and anim.is_playing() and state == Proto.MOVE_STAND:
 		return
 	else:
-		_play({Proto.MOVE_STAND: "stand", Proto.MOVE_WALK: "walk", Proto.MOVE_RUN: "run"}[state])
+		_play({Proto.MOVE_STAND: "stand", Proto.MOVE_WALK: "walk", Proto.MOVE_RUN: "run", Proto.MOVE_SWIM: "swim",
+			Proto.MOVE_FLOAT: "float"}[state])
+
+# Steht oder treibt (Einmal-Aktionen wie Angriffe laufen zu Ende)
+func _still() -> bool:
+	return state == Proto.MOVE_STAND or state == Proto.MOVE_FLOAT
+
+# Im Wasser? (CheckWaterMoveEnv: die Füße tiefer als die Oberflächen-Lage = Spiegel - Eintauchtiefe, oder genau dort und
+# über dem Grund); vom Land aus erst SWIM_ENTER tiefer, sonst flackerte es am Ufer zwischen Laufen und Schwimmen
+func _water_env(wh: float) -> bool:
+	if wh == Water.NONE or (_airborne and velocity.y > 0.0): # steigt aus einem Sprung (bJumpInWater: wie an Land)
+		return false
+	var top = wh - _surf
+	var feet = global_position.y
+	if feet < top - (0.001 if swimming else SWIM_ENTER):
+		return true
+	return swimming and feet < top + 0.002 and feet - _ground_below() >= 0.01
+
+# Boden unter der Figur (Strahl von der Mitte der Kollisionsbox), -INF = keiner
+func _ground_below() -> float:
+	var c = global_position + Vector3(0, COLLISION_EXTENTS.y, 0)
+	var q = PhysicsRayQueryParameters3D.create(c, c - Vector3(0, SNAP_DOWN, 0), 1)
+	q.exclude = [get_rid()]
+	q.hit_back_faces = false
+	var hit = get_world_3d().direct_space_state.intersect_ray(q)
+	return hit["position"].y if not hit.is_empty() else -INF
+
+# Ein Bild im Wasser (CECHPWorkMove::Tick_FlySwim DEST_PUSH / DEST_2D, CECHPWorkStand::Tick_FlySwim): move = Richtung zu
+# Klickziel / Wegpunkt (waagrecht), wish = Tasten
+func _swim(delta: float, wish: Vector2, move: Vector3, forward: Vector3, right: Vector3, wh: float) -> void:
+	if not swimming:
+		swimming = true
+		_swim_vel = velocity # Schwung vom Sprung / Fall ins Wasser
+		_airborne = false
+	var top = wh - _surf
+	var keys = input_enabled and not rooted and not dead
+	var take_off = global_position.y >= wh - _shore # CanTakeOffWater
+	if _jump and keys and take_off: # an der Oberfläche: aus dem Wasser springen
+		_jump = false
+		swimming = false
+		if model != null:
+			model.rotation.x = 0.0
+		velocity = Vector3(_swim_vel.x, JUMP_SPEED, _swim_vel.z)
+		_airborne = true
+		_play("jump_start")
+		move_and_slide()
+		state = Proto.MOVE_JUMP
+		_animate()
+		return
+	_jump = false
+	var up = keys and Input.is_physical_key_pressed(KEY_SPACE) and not take_off
+	var down = keys and Input.is_physical_key_pressed(KEY_X)
+	var push = Vector3.ZERO
+	if wish != Vector2.ZERO:
+		var look = -camera.global_basis.z if camera != null else forward
+		var lean = clampf(asin(clampf(look.y, -1.0, 1.0)), -SWIM_LEAN, SWIM_LEAN)
+		push = ((forward * cos(lean) + Vector3.UP * sin(lean)) * -wish.y + right * wish.x).normalized()
+	elif move != Vector3.ZERO:
+		push = Vector3(move.x, 0.0, move.z).normalized()
+	var flat_push = Vector2(push.x, push.z).length() > 0.01
+	if down:
+		push = (push + Vector3.DOWN).normalized()
+	elif up:
+		push = (push + Vector3.UP).normalized()
+	if push != Vector3.ZERO:
+		_swim_vel = push * minf(_swim_vel.length() + SWIM_ACCEL * delta, Proto.SWIM_SPEED)
+	else:
+		_swim_vel = Vector3(0.0, move_toward(_swim_vel.y, 0.0, WATER_DRAG * delta), 0.0)
+	if model != null:
+		var w = clampf(TURN_RATE * delta, 0.0, 1.0)
+		var pitch = 0.0
+		if flat_push:
+			model.rotation.y = lerp_angle(model.rotation.y, atan2(push.x, push.z), w)
+			pitch = clampf(-asin(clampf(push.y, -1.0, 1.0)), -SWIM_PITCH_MAX, SWIM_PITCH_MAX)
+		model.rotation.x = lerpf(model.rotation.x, pitch, w)
+	velocity = _swim_vel
+	move_and_slide()
+	# höchstens an der Oberfläche, dem Grund fMinWaterHei fern (seicht: die Oberfläche geht vor)
+	var p = global_position
+	var low = minf(_ground_below() + _min_water, top)
+	if p.y > top:
+		p.y = top
+		_swim_vel.y = minf(_swim_vel.y, 0.0)
+	elif p.y < low:
+		p.y = low
+		_swim_vel.y = maxf(_swim_vel.y, 0.0)
+	global_position = p
+	_last_floor = p
+	state = Proto.MOVE_SWIM if _swim_vel.length() > 0.1 else Proto.MOVE_FLOAT
+	if fighting and Time.get_ticks_msec() > _fight_until and not dead:
+		set_fighting(false)
+	_animate()
 
 func _play(key: String) -> void:
 	var a = _anim_name(key)

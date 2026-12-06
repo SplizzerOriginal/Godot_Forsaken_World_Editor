@@ -50,7 +50,7 @@ const SKIN_SLOTS = ["head", "body", "leg", "foot", "wrist"] # Hautfarbe
 const IDLE_ACTIONS = ["站立_通用", "休闲_通用"]
 const MOVE_ACTIONS = ["站立_通用", "休闲_通用", "行走_通用", "奔跑_通用", "跳跃起_通用", "跳跃循环_通用", "跳跃落地_通用"]
 const ONCE_ACTIONS = ["跳跃起_通用", "跳跃落地_通用"] # laufen nicht in Schleife
-const ONCE_PREFIXES = ["普通攻击", "受伤", "死亡_"] # ebenso: Angriffe, Treffer, Sterben (死亡循环 = liegen, Schleife)
+const ONCE_PREFIXES = ["普通攻击", "受伤", "死亡_", "游泳死亡_"] # ebenso: Angriffe, Treffer, Sterben (死亡循环 = liegen, Schleife)
 # Kampf-Aktionen (combat_actions): Endung je Waffenart action_type wie configs\actions_player.txt ("suffix")
 const ACTION_SUFFIXES = ["空手", "巨剑", "巨锤", "匕首", "火枪", "法杖", "权杖", "竖琴", "十字", "镰刀", "三叉"]
 const FASHION_SLOT = {"body": "upper", "leg": "lower", "foot": "shoe"}
@@ -484,7 +484,9 @@ static func combat_actions(action_type: int) -> Array:
 	var out = MOVE_ACTIONS.duplicate()
 	out.append_array(["受伤_通用", "死亡_通用", "死亡循环_通用"])
 	for suffix in ["空手", suffix_of(action_type)]:
-		for a in ["普通攻击1_%s", "普通攻击2_%s", "普通攻击3_%s", "战斗站立_%s", "战斗奔跑_%s"]:
+		# Schwimmen (ACT_SWIM 游泳前进, ACT_HANGINWATER 游泳站立, ACT_WATERDIE 游泳死亡 + Schleife): nur je Waffenart in der .ecm
+		for a in ["普通攻击1_%s", "普通攻击2_%s", "普通攻击3_%s", "战斗站立_%s", "战斗奔跑_%s", "游泳前进_%s", "游泳站立_%s",
+				"游泳死亡_%s", "游泳死亡循环_%s"]:
 			if not (a % suffix) in out:
 				out.append(a % suffix)
 	return out

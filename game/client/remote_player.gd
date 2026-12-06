@@ -3,7 +3,8 @@ extends Node3D
 # ====================================================
 # Andere Spielfigur in der Welt: Modell (angelica_player.gd), Name darüber, Position / Richtung
 # vom Server (STATE, 10 / s) weich nachgeführt, Animation nach dem Zustand (Stehen, Gehen, Rennen,
-# Springen). Klick-Auswahl: Kapsel auf Ebene PICK_LAYER (Meta "pick_id" = ID, local_player.gd).
+# Springen, Schwimmen und Treiben - beim Schwimmen neigt sich die Figur in die Richtung, in die sie auf- oder abtaucht; Tod
+# im Wasser 游泳死亡 wie local_player.gd). Klick-Auswahl: Kapsel auf Ebene PICK_LAYER (Meta "pick_id" = ID, local_player.gd).
 # Ausrüstung (player_enter equip, player_equip): world_screen.gd baut das Modell neu, replace_model().
 # Kampf: play_attack(Endung), play_skill(Aktion einer Fertigkeit), face, die / revive, Kampfzustand
 # (mark_fight, Waffen in der Hand, Kampf-Stehen / -Rennen) wie local_player.gd.
@@ -20,7 +21,7 @@ const SNAP = 15.0 # weiter weg: springen statt gleiten
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl
 const PICK_RADIUS = 0.45
 const ANIM = {Proto.MOVE_STAND: "站立_通用", Proto.MOVE_WALK: "行走_通用", Proto.MOVE_RUN: "奔跑_通用",
-	Proto.MOVE_JUMP: "跳跃循环_通用"}
+	Proto.MOVE_JUMP: "跳跃循环_通用", Proto.MOVE_SWIM: "游泳前进_通用", Proto.MOVE_FLOAT: "游泳站立_通用"}
 const FIGHT_ANIM = {Proto.MOVE_STAND: "战斗站立_%s", Proto.MOVE_RUN: "战斗奔跑_%s"} # Waffenart
 const FIGHT_TIME = 6.0 # s
 const PLAYER_MODEL = "res://addons/PWE-Manager/ECM/angelica_player.gd"
@@ -218,10 +219,13 @@ func stop_once() -> void:
 
 func die() -> void:
 	dead = true
-	if anim != null and anim.has_animation("死亡_通用"):
-		anim.play("死亡_通用", 0.1)
-		if anim.has_animation("死亡循环_通用"):
-			anim.queue("死亡循环_通用")
+	var wet = state == Proto.MOVE_SWIM or state == Proto.MOVE_FLOAT
+	var act = LocalPlayer.with_suffix(anim, "游泳死亡_通用", suffix) if wet else "死亡_通用"
+	var loop = LocalPlayer.with_suffix(anim, "游泳死亡循环_通用", suffix) if wet else "死亡循环_通用"
+	if anim != null and anim.has_animation(act):
+		anim.play(act, 0.1)
+		if anim.has_animation(loop):
+			anim.queue(loop)
 
 func revive(pos: Vector3) -> void:
 	dead = false
@@ -261,17 +265,24 @@ func _process(delta: float) -> void:
 		set_fighting(false)
 	if _once != "" and anim != null and not anim.is_playing():
 		_animate()
+	var step = target_pos - position
 	if position.distance_to(target_pos) > SNAP:
 		position = target_pos
 	else:
 		position = position.lerp(target_pos, clampf(FOLLOW * delta, 0.0, 1.0))
 	if model != null:
-		model.rotation.y = lerp_angle(model.rotation.y, target_dir, clampf(FOLLOW * delta, 0.0, 1.0))
+		var w = clampf(FOLLOW * delta, 0.0, 1.0)
+		model.rotation.y = lerp_angle(model.rotation.y, target_dir, w)
+		var pitch = 0.0 # beim Schwimmen in die Richtung des Auf- / Abtauchens (wie local_player.gd)
+		if state == Proto.MOVE_SWIM and not dead and Vector2(step.x, step.z).length() > 0.02:
+			pitch = clampf(-asin(clampf(step.normalized().y, -1.0, 1.0)), -LocalPlayer.SWIM_PITCH_MAX, LocalPlayer.SWIM_PITCH_MAX)
+		model.rotation.x = lerpf(model.rotation.x, pitch, w)
 
 func _animate() -> void:
 	if dead:
 		return
-	if _once != "" and anim != null and anim.current_animation == _once and anim.is_playing() and state == Proto.MOVE_STAND:
+	if _once != "" and anim != null and anim.current_animation == _once and anim.is_playing() \
+			and (state == Proto.MOVE_STAND or state == Proto.MOVE_FLOAT):
 		return
 	_once = ""
 	var a = ANIM.get(state, ANIM[Proto.MOVE_STAND])
