@@ -61,6 +61,9 @@ const START_QUESTS = {"1_1": 5678, "1_3": 5963, "1_5": 5964, "1_6": 5965, "2_1":
 	"3_4": 5686, "4_2": 5768, "5_3": 6914, "5_5": 6914, "5_7": 6914, "6_3": 15356, "6_6": 15356}
 const SWORD = 15612
 const ARMOR = 15613
+# Waffe für Fertigkeiten ohne handfree_usable (B5): Sternenfänger, Stufe 1, jede Klasse, ohne Schaden - der Server rechnet
+# den Waffenschaden auch in Zauber ein, und schon 2 - 4 mehr ließen den Feuerball jedes Wildschwein töten (kein Brennen)
+const PRACTICE_WEAPON = 14240
 const BOAR = 14563 # Wildschwein (Quest 5680, Beute 14533)
 const BOAR_LOOT = 14533
 const HEAL_STATE = 979 # 通用-治疗: heilt sofort um den Wert (Testbefehl debug_state)
@@ -368,6 +371,13 @@ func _burn() -> void:
 	var me = int(r["data"].get("id", 0))
 	_check_true("Feuerball (154) einsetzbar (%s)" % str(r["data"].get("skills", {}).get("info", {}).get("154", {}).get("usable")),
 		r["data"].get("skills", {}).get("info", {}).get("154", {}).get("usable") == true)
+	# B5: ohne Waffe nur Fertigkeiten mit handfree_usable (Feuerball 0 - CheckCastCondition 11), danach Übungswaffe anlegen
+	_check_true("Feuerball handfree %s" % str(r["data"].get("skills", {}).get("info", {}).get("154", {}).get("handfree")),
+		r["data"].get("skills", {}).get("info", {}).get("154", {}).get("handfree") == false)
+	_check("Feuerball ohne Waffe", await m.skill_cast(154, 0), Proto.Code.NEED_WEAPON)
+	var given = await m.debug_item(PRACTICE_WEAPON, 1)
+	var armed = given.get("code") == Proto.Code.OK and (await m.equip(int(given["data"].get("pos", -1)))).get("code") == Proto.Code.OK
+	_check_true("Übungswaffe %d angelegt" % PRACTICE_WEAPON, armed)
 	await _until(func(): return _npcs(pushes).values().any(func(n): return n["tid"] == BOAR), 5.0)
 	var burned = 0
 	var tries = 0
@@ -748,6 +758,11 @@ func _cast(c: Session, pushes: Array, me: int, at: Vector3) -> Vector3:
 	if boar == 0:
 		return at
 	_check("Feuerball (unbekannt) einsetzen", await c.skill_cast(154, boar), Proto.Code.SKILL_UNKNOWN)
+	# B5: Hieb braucht eine Waffe (handfree_usable 0): Schwert ab -> NEED_WEAPON, wieder an
+	var off = await c.unequip(0)
+	_check("Hieb ohne Waffe", await c.skill_cast(122, boar), Proto.Code.NEED_WEAPON)
+	if off.get("code") == Proto.Code.OK:
+		_check("Schwert wieder anlegen (Hieb)", await c.equip(int(off["data"].get("pos", -1))), Proto.Code.OK)
 	_check("Hieb auf Lady Vestry", await c.skill_cast(122, vestry), Proto.Code.NO_TARGET)
 	if _npc_at(pushes, boar).distance_to(at) > 8.0:
 		_check("Hieb aus %d m" % int(_npc_at(pushes, boar).distance_to(at)), await c.skill_cast(122, boar), Proto.Code.OUT_OF_RANGE)

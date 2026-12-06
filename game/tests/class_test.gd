@@ -50,6 +50,7 @@ const MAPS = "s9,s10,s11,s31"
 const PASSWORD = "geheim-123"
 const LOOK = {"face": 1, "mask": 2, "hair": 3, "skin": 4, "hair_color": 0xD25720}
 const PORTAL = 120
+const WEAPON = 14240 # Sternenfänger (Stufe 1, jede Klasse, ohne Schaden): ohne Waffe nur handfree_usable-Fertigkeiten (B5)
 const CHARGE_AT = 12.0 # m: von hier stürmt der Krieger (Ansturm: mindestens 8, höchstens 21 m)
 const TRIES = 4
 const SKILLS_JSON = PLUGIN_SERVER + "skill_templates.json"
@@ -191,6 +192,10 @@ func _bot(b: Dictionary) -> void:
 		"Rassen-Segen %d erst ab Stufe %d: auf Stufe 1 unbekannt (Quest %d nicht vergeben), K-Liste Rasse beginnt mit ihm %s" % [
 		bless[1], BLESS_LEVEL, bless[0], str(race_ids)]])
 	await create_timer(1.5).timeout # NPCs in Sicht
+	# B5 (CheckCastCondition 11): Angriffs-Fertigkeiten brauchen eine Waffe - neue Figuren haben keine
+	var given = await s.debug_item(WEAPON, 1)
+	var armed = given.get("code") == Proto.Code.OK and (await s.equip(int(given["data"].get("pos", -1)))).get("code") == Proto.Code.OK
+	b["done"].append([armed, "Waffe %d angelegt (Fertigkeiten ohne handfree_usable)" % WEAPON])
 	var wr = await s.quest_where("npc", EDWARD, 0)
 	var wd: Dictionary = wr.get("data", {})
 	var at: Array = wd.get("pos", [])

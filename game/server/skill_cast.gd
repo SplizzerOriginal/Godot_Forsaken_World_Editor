@@ -195,6 +195,10 @@ func cast(peer: int, p: Dictionary, id, target) -> Array:
 	if (Buffs.sealed(p, "silent") and not _flag(sk, "dizzy_usable", ctx, 0)) \
 			or (Buffs.sealed(p, "disarm") and not _flag(sk, "handfree_usable", ctx, 1)):
 		return [Proto.Code.SKILL_SEALED, {}]
+	# ohne Waffe nur Fertigkeiten, die mit leeren Händen gehen (ElementSkill::CheckCastCondition 11: !HandFreeUsable() &&
+	# !has_weapon; Angriffs-Fertigkeiten meist 0, Segen 1, Assassinen-Angriffe nur in Buff 2414); der Normalangriff ist frei
+	if p.has("equip") and int(p["equip"].get(0, 0)) == 0 and not _flag(sk, "handfree_usable", ctx, 1):
+		return [Proto.Code.NEED_WEAPON, {}]
 	if p.has("cast"):
 		return [Proto.Code.SKILL_BUSY, {}]
 	var now = Time.get_ticks_msec()

@@ -465,7 +465,7 @@ class CoolOverlay extends Control:
 		if on != _on:
 			_on = on
 			queue_redraw()
-		var dim = id != 0 and (not hud.mana_ok(id) or hud.skill_sealed(id))
+		var dim = id != 0 and (not hud.mana_ok(id) or hud.skill_sealed(id) or hud.needs_weapon(id)) # Bedingung nicht erfüllt: phase4-Abdeckung
 		if dim != _dim:
 			_dim = dim
 			var sym = get_parent().get_node_or_null("Symbol")
@@ -3228,6 +3228,14 @@ func cool_fraction(id: int) -> float:
 func skill_sealed(id: int) -> bool:
 	var i: Dictionary = skill_info.get(str(id), {})
 	return (seals.get("silent", false) and not i.get("dizzy", false)) or (seals.get("disarm", false) and not i.get("handfree", true))
+
+# Waffe angelegt (Ausrüstungsplatz 0, EQUIP_INDEX_WEAPON)?
+func armed() -> bool:
+	return int(inventory["equip"].get(0, 0)) != 0
+
+# Ohne Waffe gesperrt (CECHostPlayer::CheckSkillCastCondition -> 11): Fertigkeit ohne handfree_usable und keine Waffe
+func needs_weapon(id: int) -> bool:
+	return not skill_info.get(str(id), {}).get("handfree", true) and not armed()
 
 # Schalter an / aus (Meldung skill_switch, world_ready skills.switched)
 func set_switched(id: int, on: bool) -> void:

@@ -3131,6 +3131,8 @@ func use_skill(id: int, tries: int = 0) -> void:
 		code = Proto.Code.SKILL_NOT_YET
 	elif hud.skill_sealed(id):
 		code = Proto.Code.SKILL_SEALED
+	elif hud.needs_weapon(id):
+		code = Proto.Code.NEED_WEAPON
 	elif not casting.is_empty() or not gathering.is_empty():
 		code = Proto.Code.SKILL_BUSY
 	elif hud.cool_fraction(id) > 0.0:
@@ -3139,6 +3141,10 @@ func use_skill(id: int, tries: int = 0) -> void:
 		code = Proto.Code.NO_MANA
 	elif not i.get("bless", false) and (target_kind != "monster" or not npcs.has(target_id) or npcs[target_id].dead):
 		code = Proto.Code.NO_TARGET
+	if code == Proto.Code.NEED_WEAPON: # Text des Originals (global_string.lua CHECK_SKILL_CAST_CONDITION11, ohne "#C")
+		var t = hud.game_text("CHECK_SKILL_CAST_CONDITION11").trim_prefix("#C")
+		hud.add_system(t if t != "" else Proto.text(code, login.language))
+		return
 	if code != Proto.Code.OK:
 		hud.add_system(Proto.text(code, login.language))
 		return

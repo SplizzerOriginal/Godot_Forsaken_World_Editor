@@ -294,6 +294,7 @@ enum Code {
 	SKILL_PREREQ = 86,
 	NOT_ENOUGH_MONEY = 87,
 	NOT_ENOUGH_BIND_MONEY = 88,
+	NEED_WEAPON = 89, # Fertigkeit ohne angelegte Waffe (CheckCastCondition 11, nur handfree_usable geht)
 	# Teleport
 	TRANSMIT_INVALID = 90,
 	TRANSMIT_TOO_FAR = 91,
@@ -366,6 +367,7 @@ const TEXTS = {
 	Code.SKILL_NOT_YET: "Diese Fertigkeit lässt sich noch nicht einsetzen.",
 	Code.NO_TARGET: "Kein gültiges Ziel ausgewählt.",
 	Code.SKILL_SEALED: "Diese Fertigkeit könnt Ihr gerade nicht einsetzen.",
+	Code.NEED_WEAPON: "Ihr müsst bewaffnet sein, um diese Fähigkeit zu verwenden.",
 	Code.ATTACK_SEALED: "Ihr könnt gerade nicht angreifen.",
 	Code.NOT_ALLOWED: "Das ist auf diesem Server nicht erlaubt.",
 	Code.SKILL_PASSIVE: "Passive Fertigkeiten wirken von selbst.",
@@ -448,6 +450,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.SKILL_NOT_YET: "This skill cannot be used yet.",
 		Code.NO_TARGET: "No valid target selected.",
 		Code.SKILL_SEALED: "You cannot use this skill right now.",
+		Code.NEED_WEAPON: "You must be armed to use this skill.",
 		Code.ATTACK_SEALED: "You cannot attack right now.",
 		Code.NOT_ALLOWED: "This is not allowed on this server.",
 		Code.SKILL_PASSIVE: "Passive skills take effect on their own.",
@@ -527,6 +530,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.SKILL_NOT_YET: "Cette compétence ne peut pas encore être utilisée.",
 		Code.NO_TARGET: "Aucune cible valide sélectionnée.",
 		Code.SKILL_SEALED: "Vous ne pouvez pas utiliser cette compétence pour le moment.",
+		Code.NEED_WEAPON: "Vous devez être armé pour utiliser cette compétence.",
 		Code.ATTACK_SEALED: "Vous ne pouvez pas attaquer pour le moment.",
 		Code.NOT_ALLOWED: "Ce n'est pas autorisé sur ce serveur.",
 		Code.SKILL_PASSIVE: "Les compétences passives agissent d'elles-mêmes.",
