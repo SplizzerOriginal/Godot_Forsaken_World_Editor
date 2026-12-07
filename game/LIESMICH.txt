@@ -605,9 +605,12 @@ In der Welt
   der Client ergänzt es aus den Spieldaten (sonst wären Figuren und NPCs schwarz). Neu
   importieren bringt Licht, Spawns und NPC-Modelle mit Effekten in die Map-Szene selbst.
   NPCs und Monster: der Server erzeugt sie beim Start (Plugin Server/npc_templates.json und
-  Server/data/<Ordner>/); Monster laufen umher, solange ein Spieler in der Nähe ist. Höhen auf
-  dem Server gibt es für die Startmaps (Server/data/s9, s10, s11, s31: terrain.cfg, map/1.hmap);
-  auf den übrigen Maps bleibt die Höhe des Spawn-Gebiets.
+  Server/data/<Ordner>/); Monster laufen umher, solange ein Spieler in der Nähe ist. Höhen und
+  Wegekarte hat der Server für alle 20 Maps (Server/data/<Ordner>: terrain.cfg, map/<n>.hmap, movemaps/;
+  tools/server_data/server_files.py, für die übrigen 16 Maps seit 07.12. mit --no-bht); fehlen sie, geht ein
+  Monster beim Verfolgen von seiner Höhe zu der des Spielers. Start dadurch ~7 s, ~800 MB.
+  Rückstoß der Leiche: nur wenn der tödliche Treffer von vorne kommt (nicht von hinten, nicht durch Brennen
+  und andere Effekte, nicht durch Fertigkeiten um das Ziel wie Eisfurie) und dann bei etwa jedem dritten Tod.
 
 Dateien des Servers (user://server/ = ~/.local/share/godot/app_userdata/<Projekt>/server/)
   game.db      Spielstände (SQLite, WAL); Sicherung: Server stoppen, game.db* kopieren

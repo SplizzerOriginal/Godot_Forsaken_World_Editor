@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars, skill-book skills in the skill window, potions for main-quest and skill-book skills</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars, skill-book skills in the skill window, potions for main-quest and skill-book skills, monsters stay on the ground, fewer corpse knock-backs</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -95,6 +95,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Holding a movement key ends a normal attack at once, and while a skill is being cast (except instant skills) the movement
   keys and ground clicks do nothing, as in the original, where moving does not cancel casting by default. Effects of an
   action that walking cuts short fade out in place.
+- Monsters no longer sink into the ground while chasing a character. The server now knows the terrain heights and walkable
+  floors of all 20 maps instead of only the four starting maps; elsewhere (e.g. around Port Kalaires with its Rattenwolf
+  camp) a chase used to break off with an error and the monster ran on at its spawn height, under rising ground. Monsters
+  that stop are now also put onto the ground like walking ones.
+- Corpses are no longer knocked back on every kill: only when the killing blow comes from the front (the attacker in front
+  of the monster), not from skills that strike around the target from above (e.g. *Eisfurie*) or from damage over time,
+  and then only about one time in three. Knock-back skill effects stop at walls like the corpse knock-back.
 - Skills can be used back to back: a skill pressed while another one is being cast starts right after it, with no normal
   attack in between. As in the original, casting a skill ends a running normal attack, and a normal attack winds up for
   0.7 seconds before its first strike, so a skill pressed in that time comes first.
