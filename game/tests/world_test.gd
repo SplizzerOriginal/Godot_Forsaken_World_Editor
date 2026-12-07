@@ -281,6 +281,7 @@ func _run(game: Node) -> void:
 	if h2 != null and h2.new_skills_shown():
 		h2.dlg(h2.NEW_SKILLS).send("Btn_Close")
 	if ls.world != null and h2 != null:
+		_fx_store(ls)
 		await _prayer(ls.world) # erst hier: vorher würde der Testbefehl Gebet vor der Quest-Belohnung lehren
 		await _market(ls.world)
 		await _free_potions(ls.world)
@@ -292,8 +293,13 @@ func _run(game: Node) -> void:
 		await _transfer(ls.world) # zuletzt: hebt die Stufe (debug_char) und versetzt die Figur
 		_check("Teleport-Test lief bis zum Ende (kein Skriptfehler)", _transfer_done)
 		_world_done = false
+		var store_before = ls.fx_store
 		await _world_change(ls)
 		_check("Weltwechsel-Test lief bis zum Ende (kein Skriptfehler)", _world_done)
+		_check("Effekt-Vorrat übersteht den Weltwechsel (derselbe, %d GFX, an den Angriffs-Effekten der neuen Welt %s)" % [
+			ls.fx_store.scenes.size() if ls.fx_store != null else -1, str(ls.world != null and ls.world.attack_fx != null
+			and ls.world.attack_fx.store == store_before)], ls.fx_store != null and ls.fx_store == store_before and ls.fx_store.done
+			and ls.world != null and ls.world.attack_fx.store == store_before)
 		_travel_done = false
 		await _travel(ls)
 		_check("Teleport-Autoroute-Test lief bis zum Ende (kein Skriptfehler)", _travel_done)
@@ -3301,6 +3307,33 @@ func _market(w) -> void:
 	_check("Rechtsklick: Leiste '%s' (%s), danach Cocktail weg, Chat %s" % [desc, str(bar), str(gained.map(func(l): return Hud_plain(l)))],
 		bar and desc != "" and not h.progress_shown() and count.call(9056) == 0 and not gained.is_empty() and not h.lvup_open())
 	await _items(w)
+
+# Effekt-Vorrat (fx_store.gd, 07.12.): seit dem Programmstart im Hintergrund geladen, beim ersten Betreten fertig (der
+# Ladebildschirm wartet darauf); ein GFX einer fremden Klasse kommt beim Abspielen aus dem Vorrat - ohne Nachladen
+func _fx_store(ls_node) -> void:
+	var store = ls_node.fx_store
+	var w = ls_node.world
+	if store == null or w == null or w.attack_fx == null:
+		_check("Effekt-Vorrat vorhanden", false)
+		return
+	var c: Dictionary = store.counts
+	if store.mode == "aus": # ohne Fenster / OpenGL: kein Vorrat (Platzhalter-Renderer nicht thread-sicher), alles wie bisher
+		_check("Effekt-Vorrat ohne Fenster bzw. mit OpenGL aus (%s), fertig, leer, an den Angriffs-Effekten" % DisplayServer.get_name(),
+			store.done and store.scenes.is_empty() and w.attack_fx.store == store and not store.threads_ok())
+		return
+	var other = ""
+	for k in store.scenes:
+		if not w.attack_fx._gfx.has(k):
+			other = k
+			break
+	var late0 = w.attack_fx.late_loads.size()
+	var built0 = w.attack_fx.built
+	var got = w.attack_fx._scene(other) if other != "" else null
+	_check("Effekt-Vorrat beim Betreten fertig: %d GFX, %d Klänge in %d ms (VRAM %d MB, Grenze %d; nicht umgewandelt %d, veraltet %d, Fehler %d); '%s' ohne Nachladen %s" % [
+		int(c["gfx"]), int(c["sounds"]), store.ms, store.vram_mb, store.BUDGET_MB, int(c["missing"]), int(c["outdated"]), int(c["failed"]),
+		other.get_file(), str(got == store.scene(other))], store.done and int(c["gfx"]) > 0 and int(c["failed"]) == 0 and other != ""
+		and got != null and got == store.scene(other) and w.attack_fx.late_loads.size() == late0 and w.attack_fx.built == built0
+		and w.attack_fx.store == store)
 
 # Gratis-Tränke (custom_items.gd FREE_POTIONS, 07.12.): im Reiter "Erhalten" ein Lebens- und ein Manatrank nach der Stufe der
 # Figur ("Gratis", Knopf frei); Knopf -> 100 Stück in der Tasche; Rechtsklick trinkt (ein Stück weg, keine Meldung), sofort

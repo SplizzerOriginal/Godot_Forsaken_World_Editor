@@ -85,6 +85,7 @@ const QuestData = preload("quest_data.gd")
 const RouteEscape = preload("route_escape.gd") # Ausweichschritt der Autoroute an Gebäudewänden (B2)
 const ItemData = preload("item_data.gd")
 const AttackFx = preload("attack_fx.gd")
+const FX_STORE_WAIT_MS = 90000 # länger wartet der erste Ladebildschirm nicht auf den Effekt-Vorrat (er lädt danach weiter)
 const SoulFx = preload("soul_fx.gd") # Seelen-Kugeln nach einem Kill (Video-Fahrplan V5)
 const BubbleText = preload("bubble_text.gd") # schwebende Zahlen und Kopfbalken wie das Original (Video-Fahrplan V6)
 const PLAYER = "res://addons/PWE-Manager/ECM/angelica_player.gd"
@@ -430,6 +431,7 @@ func start(p_login, p_info: Dictionary, changing: bool = false) -> void:
 	_lt("Anmelden + Fertigkeiten")
 	_preload_fx()
 	_lt("Effekte vorladen")
+	await _wait_fx_store()
 	await _wait_npcs(int(r["data"].get("npcs", 0)))
 	_lt("Modelle")
 	await _prewarm_shaders()
@@ -602,6 +604,18 @@ func _update_music() -> void:
 	var night = _night()
 	var snd = precinct.sound_at(pos.x, pos.z, night)
 	login.music.play_ambience(str(snd.get("sound_n" if night else "sound", "")))
+
+# Erster Ladebildschirm des Programms: bis der Vorrat aller Fertigkeits-Effekte (fx_store.gd, seit dem Programmstart im
+# Hintergrund) fertig ist - danach ist er da, jeder weitere Ladebildschirm wartet nicht mehr
+func _wait_fx_store() -> void:
+	var store = attack_fx.store if attack_fx != null else null
+	if store == null or store.done:
+		return
+	var end = Time.get_ticks_msec() + FX_STORE_WAIT_MS
+	while not store.done and is_inside_tree() and Time.get_ticks_msec() < end:
+		_progress(0.9 + 0.1 * store.progress())
+		await get_tree().process_frame
+	_lt("Effekt-Vorrat (%d GFX)" % int(store.counts["gfx"]))
 
 func _prewarm_shaders() -> void:
 	if RenderingServer.get_current_rendering_method() != "gl_compatibility" or map_root == null:
@@ -787,6 +801,7 @@ func _load() -> String:
 	apply_shadow(int(login.settings.value("shadow")))
 	attack_fx = AttackFx.new()
 	attack_fx.name = "Angriffe"
+	attack_fx.store = login.get("fx_store") if login != null else null # Vorrat aller Fertigkeits-Effekte (fx_store.gd)
 	add_child(attack_fx)
 	waves = WaterWaves.new()
 	waves.name = "Wasserwellen"

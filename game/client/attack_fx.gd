@@ -58,6 +58,7 @@ var importer = null # ecm_importer.gd (runtime)
 var _att_script: Script = null
 var _att = {} # .att -> Dictionary
 var _gfx = {} # GfxPath -> PackedScene oder null
+var store = null # fx_store.gd (setzt world_screen.gd): Vorrat aller Fertigkeits-Effekte, wird zuerst gefragt
 var _points = {} # .ecm -> attack_points
 var _flying: Array = [] # {node, att, attacker, target, key, impact, from, t, mode, speed, max, total, vel, vy}
 var _pending = {} # Instanz-ID des Ziels -> Anzahl ausstehender Wirkungen
@@ -587,6 +588,8 @@ func _att_of(path: String) -> Dictionary:
 func _scene(gfx_path: String) -> PackedScene:
 	if gfx_path == "" or importer == null:
 		return null
+	if not _gfx.has(gfx_path) and store != null and store.scene(gfx_path) != null:
+		_gfx[gfx_path] = store.scene(gfx_path) # aus dem Vorrat: schon geladen, nichts zu bauen
 	if not _gfx.has(gfx_path):
 		var t0 = Time.get_ticks_usec()
 		_gfx[gfx_path] = importer.gfx_scene(gfx_path)
@@ -598,6 +601,8 @@ func _scene(gfx_path: String) -> PackedScene:
 func _sound(path: String) -> AudioStream:
 	if path == "" or importer == null:
 		return null
+	if not _snd.has(path) and store != null and store.sound(path) != null:
+		_snd[path] = store.sound(path)
 	if not _snd.has(path):
 		var t0 = Time.get_ticks_usec()
 		_snd[path] = importer.source_sound(path)

@@ -29,6 +29,7 @@ const CharSelect = preload("char_select.gd")
 const WorldScreen = preload("world_screen.gd")
 const Music = preload("music.gd")
 const GameCursor = preload("cursor.gd")
+const FxStore = preload("fx_store.gd")
 const BACKGROUND = "LoginWorld\\LoginBack.dds"
 const HIDDEN = {
 	"Win_Login": ["Btn_Link", "Chk_Third"],
@@ -83,6 +84,7 @@ var aui: AuiManager
 var session: Session
 var settings: Settings
 var music: Music # Hintergrundmusik und Umgebungsklang (auch für world_screen.gd)
+var fx_store: FxStore # Vorrat aller Fertigkeits-Effekte: einmal beim Programmstart geladen, bis zum Beenden (fx_store.gd)
 var cursor: GameCursor # Mauszeiger des Spiels (B3; world_screen.gd wählt ihn über der Welt)
 var language = "Deu"
 var first_session = false # die gewählte Figur war vor diesem Eintritt nie in der Welt (Tipps des Ladebildschirms, V12)
@@ -126,6 +128,12 @@ func _ready() -> void:
 	var merr = music.setup(settings.value("data_root"))
 	if merr != "":
 		push_warning("Login: " + merr)
+	fx_store = FxStore.new() # lädt im Hintergrund, während Anmeldung und Figurenauswahl laufen
+	fx_store.name = "Effekt-Vorrat"
+	add_child(fx_store)
+	var ferr = fx_store.start(str(settings.value("data_root")))
+	if ferr != "":
+		push_warning("Login: " + ferr)
 	var ui_dir = get_script().resource_path.get_base_dir().path_join("ui")
 	dlg_login = aui.dialog("Login.xml")
 	dlg_control = aui.dialog("LoginControl.xml")
