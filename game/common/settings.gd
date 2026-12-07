@@ -34,6 +34,8 @@ const DEFAULTS = {
 		"sight": 3, # Sichtweite 0 - 4 wie der Regler des Originals (Sight, Standard 3), darüber weiter (world_screen.gd SIGHT)
 		"shadow": 2, # Echte Schatten der Sonne 0 (aus) - 4 (world_screen.gd SHADOW, Licht-Fahrplan L4)
 		"sunflare": true, # Linsenreflex der Sonne (Chk_Sunflare, client/lens_flare.gd; im Original Standard an)
+		"ui_scale": 100, # Größe der Oberfläche in Prozent (50 - 150) zum Maßstab aus der Fenstergröße (GUI-Fahrplan G5)
+		"equip_compare": true, # Ausrüstungsvergleich im Tooltip (Chk_EquipCompare, bShowEquipCompare; GUI-Fahrplan G10)
 		"quickbar_lock": false, # Schloss der Schnellleisten (Chk_Lock, bLockQuickBar): nichts herausziehen, nichts überschreiben
 	},
 	"server": {

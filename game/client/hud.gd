@@ -126,6 +126,17 @@ const NPC = "NPC"
 const QUEST = "Quest"
 const QUEST_DES = "QuestMinionDes"
 const SETTINGS = "setting_system" # Win_SettingSystem (Datei <Skin>setting_system.xml): Einstellungen Grafik und Audio (B28)
+# Win_SettingVideo (Reiter "UI", <Skin>setting_video.xml; GUI-Fahrplan G5 / G10): Ausrüstungsvergleich (Chk_EquipCompare) und
+# ein eigener Regler "Oberflächengröße" (die Original-XML hat keinen; rechts in der Zeile "Top-Nachrichten anzeigen"), die
+# übrigen Felder grau. Die Reiter Btn_System / Btn_Video wechseln zwischen beiden Fenstern an derselben Stelle; Übernehmen /
+# Bestätigen / Verwerfen gelten für beide.
+const SETTINGS_VIDEO = "setting_video"
+const VIDEO_ON = ["Chk_EquipCompare"]
+const UI_SCALE_MIN = 50 # Prozent; Regler in Schritten von UI_SCALE_STEP
+const UI_SCALE_MAX = 150
+const UI_SCALE_STEP = 5
+const SETTINGS_KEYS = ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync",
+	"sunflare", "ui_scale", "equip_compare"]
 # noch nicht umgesetzte Grafik-Einstellungen im Fenster (ausgegraut)
 const SETTINGS_OFF = ["Slider_Total", "Slider_Bright", "Slider_Texture", "Slider_Tree", "Slider_Grass", "Slider_Cloud",
 	"Slider_Terrain", "Slider_RenderFocus", "Slider_Water", "Slider_Sample", "Combo_Res", "Combo_Full", "Lst_Res",
@@ -334,7 +345,7 @@ const TEXTS = {
 		"basic_attack": "Normaler Angriff", "basic_walk": "Gehen / Laufen", "basic_assist": "Unterstützen",
 		"basic_pickup": "Aufheben", "basic_invite": "Einladen", "basic_leave": "Gruppe verlassen", "basic_trade": "Handeln",
 		"basic_stall": "Verkaufsstand", "basic_interrupt": "Zaubern abbrechen",
-		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "resmon": "Ressourcenmonitor", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
+		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "resmon": "Ressourcenmonitor", "ui_scale": "Oberflächengröße", "equipped": "Aktuell angelegt:", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
 		"quest_new": "Neue Quest: %s", "quest_done": "Quest erfüllt: %s", "quest_failed": "Quest gescheitert: %s", "abandon_ask": "Wollt Ihr den ausgewählten Quest wirklich aufgeben?",
 		"gain_exp": "Ihr erhaltet %d EXP.", "gain_item": "Ihr erhaltet: %s x%d", "gain_gold": "Goldmünzen erhalten: %s.", "gain_bind": "Seelenmünzen erhalten: %s.",
 		"level_up": "Ihr habt Stufe %d erreicht!", "done_mark": "(erfüllt)", "quests_title": "Quests",
@@ -361,7 +372,7 @@ const TEXTS = {
 		"basic_attack": "Normal attack", "basic_walk": "Walk / Run", "basic_assist": "Assist",
 		"basic_pickup": "Pick up", "basic_invite": "Invite", "basic_leave": "Leave group", "basic_trade": "Trade",
 		"basic_stall": "Stall", "basic_interrupt": "Interrupt casting",
-		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "resmon": "Resource monitor", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
+		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "resmon": "Resource monitor", "ui_scale": "Interface size", "equipped": "Currently equipped:", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
 		"quest_new": "New quest: %s", "quest_done": "Quest completed: %s", "quest_failed": "Quest failed: %s", "abandon_ask": "Do you really want to abandon the selected quest?",
 		"gain_exp": "You receive %d EXP.", "gain_item": "You receive: %s x%d", "gain_gold": "Gold Coins received: %s.", "gain_bind": "Soul Coins received: %s.",
 		"level_up": "You have reached level %d!", "done_mark": "(done)", "quests_title": "Quests",
@@ -388,7 +399,7 @@ const TEXTS = {
 		"basic_attack": "Attaque normale", "basic_walk": "Marcher / Courir", "basic_assist": "Assister",
 		"basic_pickup": "Ramasser", "basic_invite": "Inviter", "basic_leave": "Quitter le groupe", "basic_trade": "Échanger",
 		"basic_stall": "Échoppe", "basic_interrupt": "Interrompre le sort",
-		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "resmon": "Moniteur de ressources", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
+		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "resmon": "Moniteur de ressources", "ui_scale": "Taille de l'interface", "equipped": "Équipement actuel :", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
 		"talk_to": "Parlez à %s", "return_to": "Retournez voir %s", "quest_new": "Nouvelle quête : %s", "quest_done": "Quête accomplie : %s",
 		"quest_failed": "Quête échouée : %s", "abandon_ask": "Voulez-vous vraiment abandonner la quête sélectionnée ?", "gain_exp": "Vous recevez %d EXP.", "gain_item": "Vous recevez : %s x%d",
 		"gain_gold": "Écus d'or reçus : %s.", "gain_bind": "Écus psy reçus : %s.", "level_up": "Vous avez atteint le niveau %d !", "done_mark": "(accomplie)",
@@ -749,6 +760,9 @@ var _data_root = ""
 var _login_strings = {}
 var _tooltip: PanelContainer
 var _tooltip_text: RichTextLabel
+var _tooltip2: PanelContainer # zweiter Kasten rechts daneben (Ausrüstungsvergleich: "\t" im Hint des Originals)
+var _tooltip2_text: RichTextLabel
+var equip_compare = true # Einstellung equip_compare (Reiter UI), wirkt sofort, Verwerfen stellt sie zurück
 
 
 # -> "" oder Fehlertext
@@ -771,8 +785,8 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 		if aui.load_layout("%dgameui" % skin) == 0:
 			return "Dialog-Liste gameui fehlt"
 	for short in SHOWN + TARGETS.values() + [MENU, NPC, QUEST, QUEST_DES, INVENTORY, CHARACTER, PROGRESS, REVIVE, SKILLS, NEW_SKILLS,
-			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, MIDMAP, TRANSFER,
-			ZONE] + BAR_DIALOGS.slice(2):
+			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, SETTINGS_VIDEO,
+			MIDMAP, TRANSFER, ZONE] + BAR_DIALOGS.slice(2):
 		var d = aui.dialog(_dialog_file(short))
 		if d == null:
 			warnings.append("Dialog %s fehlt" % _dialog_file(short))
@@ -792,6 +806,9 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	close_chat.call_deferred() # DEFAULT_Txt_Speech bekäme sonst beim Zeigen den Fokus
 	_setup_menu()
 	_setup_settings()
+	_setup_settings_video()
+	aui.set_size_factor(ui_scale_percent() / 100.0) # Einstellung ui_scale (world_screen.gd setzt settings erst danach: neu
+	_apply_ui_scale.call_deferred()                 # mit dessen Werten)
 	_setup_npc()
 	_setup_quest()
 	_setup_trace()
@@ -1466,7 +1483,96 @@ func _setup_settings() -> void:
 					c3.button_pressed = not c3.button_pressed)
 
 func settings_open() -> bool:
-	return dialogs.has(SETTINGS) and dialogs[SETTINGS].visible
+	return (dialogs.has(SETTINGS) and dialogs[SETTINGS].visible) or video_settings_open()
+
+func video_settings_open() -> bool:
+	return dialogs.has(SETTINGS_VIDEO) and dialogs[SETTINGS_VIDEO].visible
+
+func ui_scale_percent() -> int:
+	return clampi(int(_settings().value("ui_scale")), UI_SCALE_MIN, UI_SCALE_MAX)
+
+func _apply_ui_scale() -> void:
+	if aui != null:
+		aui.set_size_factor(ui_scale_percent() / 100.0)
+	equip_compare = bool(_settings().value("equip_compare"))
+
+# Reiter "UI": nur Ausrüstungsvergleich und Oberflächengröße (eigene Zeile aus Kopien von Lab_Show / Slider_Camera)
+func _setup_settings_video() -> void:
+	var d = dlg(SETTINGS_VIDEO)
+	if d == null:
+		return
+	var lab = d.item("Lab_Show")
+	var sl = d.item("Slider_Camera")
+	if lab is Control and sl is Range:
+		# Zeile: Beschriftung bei x 303 (Spalte "NPC-Name"), Regler, Prozentwert am rechten Rand
+		var l2: Control = lab.duplicate()
+		l2.name = "Lab_UiScale"
+		lab.get_parent().add_child(l2)
+		l2.position = Vector2(303, lab.position.y)
+		d._items["Lab_UiScale"] = l2
+		d.set_text("Lab_UiScale", texts()["ui_scale"])
+		var l3: Control = lab.duplicate()
+		l3.name = "Lab_UiScaleValue"
+		lab.get_parent().add_child(l3)
+		d._items["Lab_UiScaleValue"] = l3
+		d.set_text("Lab_UiScaleValue", "150 %")
+		l3.position = Vector2(d.size.x - 20.0 - l3.size.x, lab.position.y)
+		var s2: Range = sl.duplicate(0)
+		s2.name = "Slider_UiScale"
+		s2.min_value = 0
+		s2.max_value = (UI_SCALE_MAX - UI_SCALE_MIN) / UI_SCALE_STEP
+		s2.step = 1
+		s2.editable = true
+		s2.focus_mode = Control.FOCUS_NONE
+		sl.get_parent().add_child(s2)
+		var x0 = l2.position.x + l2.size.x + 8.0
+		s2.position = Vector2(x0, lab.position.y + 4.0)
+		s2.size.x = maxf(40.0, l3.position.x - 8.0 - x0)
+		s2.value_changed.connect(func(_v): _on_settings_command("Slider_UiScale"))
+		d._items["Slider_UiScale"] = s2
+	# Ausrüstungsvergleich (Align 2: endet bei x 217): passt die Ersatzschrift nicht zwischen Häkchen und Ende, kleiner
+	var lab_cmp = d.item("Lab_EquipCompare") as Label
+	var chk_cmp = d.item("Chk_EquipCompare") as Control
+	if lab_cmp != null and chk_cmp != null:
+		var right = lab_cmp.position.x + lab_cmp.size.x
+		var room = right - (chk_cmp.position.x + chk_cmp.size.x + 3.0)
+		var fs = lab_cmp.get_theme_font_size("font_size")
+		var f = lab_cmp.get_theme_font("font")
+		var fs0 = fs
+		while fs > 8 and f != null and f.get_string_size(lab_cmp.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room:
+			fs -= 1
+		if fs != fs0:
+			lab_cmp.add_theme_font_size_override("font_size", fs)
+			lab_cmp.reset_size()
+			lab_cmp.position.x = right - lab_cmp.size.x
+	for n in d._items.keys():
+		if (n.begins_with("Chk_") or n.begins_with("Slider_") or n.begins_with("Combo_")) and not n in VIDEO_ON and n != "Slider_UiScale":
+			d.enable_item(n, false)
+			var off = d.item(n)
+			if off is CanvasItem:
+				off.modulate.a = 0.5
+	var chk = d.item("Chk_EquipCompare")
+	if chk is BaseButton:
+		chk.toggled.connect(func(_on): _on_settings_command("Chk_EquipCompare"))
+
+func _ui_scale_label(percent: int) -> void:
+	var d = dlg(SETTINGS_VIDEO)
+	if d != null and d.item("Lab_UiScaleValue") != null:
+		d.set_text("Lab_UiScaleValue", "%d %%" % percent)
+
+# Reiter wechseln: das andere Fenster an dieselbe Stelle (wie die Reiter des Originals: CDlgSetting::OnCommand_*)
+func _settings_tab(video: bool) -> void:
+	var from = dlg(SETTINGS_VIDEO if not video else SETTINGS)
+	var to = dlg(SETTINGS_VIDEO if video else SETTINGS)
+	if from == null or to == null:
+		return
+	var at = from.position
+	aui.hide_dialog(from)
+	aui.show_dialog(to)
+	to.move_to(at)
+	var b = to.item("Btn_Video" if video else "Btn_System")
+	if b is BaseButton:
+		b.set_pressed_no_signal(true)
 
 func _settings() -> Settings:
 	if settings == null:
@@ -1480,7 +1586,7 @@ func open_settings() -> void:
 		return
 	var s = _settings()
 	_settings_saved = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync", "sunflare"]:
+	for k in SETTINGS_KEYS:
 		_settings_saved[k] = s.value(k)
 	_settings_show(_settings_saved)
 	var b = d.item("Btn_System")
@@ -1497,8 +1603,11 @@ func close_settings(revert: bool) -> void:
 		ResourceMonitor.show_monitor(bool(_settings_saved.get("resmon", false)))
 		Renderer.apply_vsync(bool(_settings_saved.get("vsync", true)))
 		LensFlare.enabled = bool(_settings_saved.get("sunflare", true))
-	if dialogs.has(SETTINGS):
-		aui.hide_dialog(dialogs[SETTINGS])
+		aui.set_size_factor(int(_settings_saved.get("ui_scale", 100)) / 100.0)
+		equip_compare = bool(_settings_saved.get("equip_compare", true))
+	for short in [SETTINGS, SETTINGS_VIDEO]:
+		if dialogs.has(short):
+			aui.hide_dialog(dialogs[short])
 
 func _settings_show(v: Dictionary) -> void:
 	var d = dlg(SETTINGS)
@@ -1512,6 +1621,12 @@ func _settings_show(v: Dictionary) -> void:
 	d.check_item("Chk_ResMon", bool(v.get("resmon", false)))
 	d.check_item("Chk_VerticalSync", bool(v.get("vsync", true)))
 	d.check_item("Chk_Sunflare", bool(v.get("sunflare", true)))
+	var dv = dlg(SETTINGS_VIDEO)
+	if dv != null:
+		dv.check_item("Chk_EquipCompare", bool(v.get("equip_compare", true)))
+		var pc = clampi(int(v.get("ui_scale", 100)), UI_SCALE_MIN, UI_SCALE_MAX)
+		dv.set_level("Slider_UiScale", (pc - UI_SCALE_MIN) / UI_SCALE_STEP)
+		_ui_scale_label(pc)
 	_settings_enable()
 
 # Häkchen geben ihre Regler frei (CDlgSettingSystem::OnTick)
@@ -1531,6 +1646,11 @@ func settings_values() -> Dictionary:
 	v["resmon"] = d.is_checked("Chk_ResMon") if d.item("Chk_ResMon") != null else bool(_settings_saved.get("resmon", false))
 	v["vsync"] = d.is_checked("Chk_VerticalSync") if d.item("Chk_VerticalSync") != null else bool(_settings_saved.get("vsync", true))
 	v["sunflare"] = d.is_checked("Chk_Sunflare") if d.item("Chk_Sunflare") != null else bool(_settings_saved.get("sunflare", true))
+	var dv = dlg(SETTINGS_VIDEO)
+	v["equip_compare"] = dv.is_checked("Chk_EquipCompare") if dv != null and dv.item("Chk_EquipCompare") != null \
+		else bool(_settings_saved.get("equip_compare", true))
+	v["ui_scale"] = UI_SCALE_MIN + UI_SCALE_STEP * dv.get_level("Slider_UiScale") if dv != null and dv.item("Slider_UiScale") != null \
+		else int(_settings_saved.get("ui_scale", 100))
 	return v
 
 static func _apply_audio(v: Dictionary) -> void:
@@ -1551,6 +1671,12 @@ func _on_settings_command(cmd: String) -> void:
 			Renderer.apply_vsync(settings_values()["vsync"]) # wirkt sofort, gespeichert erst mit Übernehmen
 		"Chk_Sunflare":
 			LensFlare.enabled = settings_values()["sunflare"] # wirkt sofort, gespeichert erst mit Übernehmen
+		"Slider_UiScale":
+			var pc = int(settings_values()["ui_scale"])
+			_ui_scale_label(pc)
+			aui.set_size_factor(pc / 100.0) # wirkt sofort, gespeichert erst mit Übernehmen
+		"Chk_EquipCompare":
+			equip_compare = settings_values()["equip_compare"] # wirkt sofort, gespeichert erst mit Übernehmen
 		"default", "Btn_Default":
 			var v = {}
 			for k in _settings_saved:
@@ -1562,6 +1688,8 @@ func _on_settings_command(cmd: String) -> void:
 			ResourceMonitor.show_monitor(bool(v.get("resmon", false)))
 			Renderer.apply_vsync(bool(v.get("vsync", true)))
 			LensFlare.enabled = bool(v.get("sunflare", true))
+			aui.set_size_factor(int(v.get("ui_scale", 100)) / 100.0)
+			equip_compare = bool(v.get("equip_compare", true))
 		"apply", "Btn_Apply":
 			save_settings(false)
 		"confirm", "Btn_Decide":
@@ -1569,12 +1697,13 @@ func _on_settings_command(cmd: String) -> void:
 		"IDCANCEL", "Btn_Exit", "Btn_Close":
 			close_settings(true)
 		"systemsetting", "Btn_System":
-			var b = dlg(SETTINGS).item("Btn_System")
-			if b is BaseButton:
-				b.set_pressed_no_signal(true)
-		"gamesetting", "videosetting", "hotkeyssetting", "Btn_Game", "Btn_Video", "Btn_HotKeys":
+			_settings_tab(false)
+		"videosetting", "Btn_Video":
+			_settings_tab(true)
+		"gamesetting", "hotkeyssetting", "Btn_Game", "Btn_HotKeys":
 			add_system(texts()["not_yet"])
-			var b = dlg(SETTINGS).item("Btn_System")
+			var shown = dlg(SETTINGS_VIDEO) if video_settings_open() else dlg(SETTINGS)
+			var b = shown.item("Btn_Video" if video_settings_open() else "Btn_System")
 			if b is BaseButton:
 				b.set_pressed_no_signal(true)
 
@@ -1591,6 +1720,8 @@ func save_settings(close: bool) -> void:
 	ResourceMonitor.show_monitor(bool(v["resmon"]))
 	Renderer.apply_vsync(bool(v["vsync"]))
 	LensFlare.enabled = bool(v["sunflare"])
+	aui.set_size_factor(int(v["ui_scale"]) / 100.0)
+	equip_compare = bool(v["equip_compare"])
 	_settings_saved = v
 	if close:
 		close_settings(false)
@@ -1695,7 +1826,7 @@ func _on_command(cmd: String, short: String) -> void:
 				_npc_main()
 			elif cmd in ["IDCANCEL", "Btn_Close", "Btn_Close2"]:
 				close_npc()
-		SETTINGS:
+		SETTINGS, SETTINGS_VIDEO:
 			_on_settings_command(cmd)
 		MIDMAP:
 			_on_midmap_command(cmd)
@@ -3649,27 +3780,34 @@ func _on_destroy_input(event: InputEvent) -> void:
 
 # Tooltip: Fenster am Mauszeiger mit der Beschreibung (item_data.gd tooltip)
 func _setup_tooltip() -> void:
-	_tooltip = PanelContainer.new()
-	_tooltip.name = "Tooltip"
+	_tooltip = _tooltip_panel("Tooltip")
+	_tooltip_text = _tooltip.get_child(0)
+	_tooltip2 = _tooltip_panel("Tooltip2")
+	_tooltip2_text = _tooltip2.get_child(0)
+
+func _tooltip_panel(panel_name: String) -> PanelContainer:
+	var panel = PanelContainer.new()
+	panel.name = panel_name
 	var sb = StyleBoxFlat.new()
 	sb.bg_color = Color(0.03, 0.03, 0.05, 0.9)
 	sb.border_color = Color(0.55, 0.47, 0.3)
 	sb.set_border_width_all(1)
 	sb.set_content_margin_all(6)
-	_tooltip.add_theme_stylebox_override("panel", sb)
-	_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tooltip_text = RichTextLabel.new()
-	_tooltip_text.bbcode_enabled = true
-	_tooltip_text.fit_content = true
-	_tooltip_text.scroll_active = false
-	_tooltip_text.custom_minimum_size = Vector2(230, 0)
-	_tooltip_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_tooltip_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tooltip_text.add_theme_font_size_override("normal_font_size", 12)
-	_tooltip.add_child(_tooltip_text)
-	_tooltip.visible = false
-	_tooltip.z_index = 100
-	aui.add_child(_tooltip)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var label = RichTextLabel.new()
+	label.bbcode_enabled = true
+	label.fit_content = true
+	label.scroll_active = false
+	label.custom_minimum_size = Vector2(230, 0)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("normal_font_size", 12)
+	panel.add_child(label)
+	panel.visible = false
+	panel.z_index = 100
+	aui.add_child(panel)
+	return panel
 
 func _on_slot_hover(kind: String, idx: int) -> void:
 	var id = int(inventory["bag"].get(idx, [0, 0])[0]) if kind == "bag" else int(inventory["equip"].get(idx, 0))
@@ -3677,19 +3815,52 @@ func _on_slot_hover(kind: String, idx: int) -> void:
 		hide_tooltip()
 		return
 	var count = int(inventory["bag"].get(idx, [0, 1])[1]) if kind == "bag" else 1
-	show_tooltip(items.tooltip(id, count, me, texts(), class_name_of))
+	show_tooltip(items.tooltip(id, count, me, texts(), class_name_of), compare_text(id) if kind == "bag" else "")
 
-func show_tooltip(bbcode: String) -> void:
+# Ausrüstungsvergleich (CECGameUIMan::GetCompareEquipDesc, GUI-Fahrplan G10): jedes angelegte Teil, dessen equip_mask sich mit der
+# des Gegenstands überschneidet, mit der Überschrift gameui.stf 856 ("Aktuell angelegt:"); aus mit equip_compare = false
+func compare_text(id: int) -> String:
+	if items == null or not equip_compare:
+		return ""
+	var mask = int(items.info(id).get("mask", 0))
+	if mask == 0:
+		return ""
+	var head = aui.text(856).replace("\t", "")
+	if head.strip_edges() == "":
+		head = "^ffff00" + texts()["equipped"] + "\r"
+	var parts = []
+	var slots: Array = inventory["equip"].keys()
+	slots.sort()
+	for slot in slots:
+		var eid = int(inventory["equip"][slot])
+		if eid != 0 and (int(items.info(eid).get("mask", 0)) & mask) != 0:
+			parts.append(Hud_bbcode(head) + items.tooltip(eid, 1, me, texts(), class_name_of))
+	return "\n\n".join(parts)
+
+# Tooltip an der Maus; compare: zweiter Kasten rechts daneben (passt er nicht, links davon)
+func show_tooltip(bbcode: String, compare: String = "") -> void:
 	_tooltip_text.text = bbcode
 	_tooltip.reset_size()
 	var at = aui.get_local_mouse_position() + Vector2(16, 16)
 	var limit = aui.size - _tooltip.size
 	_tooltip.position = Vector2(minf(at.x, limit.x), minf(at.y, limit.y)).max(Vector2.ZERO)
 	_tooltip.visible = true
+	_tooltip2.visible = compare != ""
+	if compare != "":
+		_tooltip2_text.text = compare
+		_tooltip2.reset_size()
+		var x = _tooltip.position.x + _tooltip.size.x + 4.0
+		if x + _tooltip2.size.x > aui.size.x:
+			x = _tooltip.position.x - 4.0 - _tooltip2.size.x
+		_tooltip2.position = Vector2(maxf(0.0, x), clampf(_tooltip.position.y, 0.0, maxf(0.0, aui.size.y - _tooltip2.size.y)))
 
 func hide_tooltip() -> void:
 	if _tooltip != null:
 		_tooltip.visible = false
+		_tooltip2.visible = false
+
+func compare_tooltip_text() -> String:
+	return _tooltip2_text.get_parsed_text() if _tooltip2 != null and _tooltip2.visible else ""
 
 func tooltip_text() -> String:
 	return _tooltip_text.get_parsed_text() if _tooltip != null and _tooltip.visible else ""

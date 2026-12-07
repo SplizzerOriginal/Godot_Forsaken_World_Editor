@@ -15,8 +15,9 @@ extends Control
 # Position (AUIDialog::TranslatePosForAlign): x / y = -1 mittig, < -1 rechts / unten bündig
 # (x + Breite - Dialogbreite + 2), sonst links / oben; ein Dialog mit below (aui_dialog.gd) mittig unter jenem (BELOW_GAP
 # Abstand, notfalls am unteren Rand); mit fill_screen über die ganze Oberfläche gestreckt (aui_dialog.gd fit, auch bei
-# neuer Fenstergröße), mit fill_width nur über die ganze Breite (fit_width). Verschieben mit der Maus: aui_dialog.gd. Das Spiel ist für 1024 x 768 gebaut: ist
-# das Fenster kleiner, wird die ganze Oberfläche verkleinert (nie vergrößert).
+# neuer Fenstergröße), mit fill_width nur über die ganze Breite (fit_width). Verschieben mit der Maus: aui_dialog.gd. Das Spiel
+# ist für 1024 x 768 gebaut: die ganze Oberfläche wird mit min(Breite / 1024, Höhe / 768) gestreckt (AUIManager::CalcWindowScale,
+# auch größer; GUI-Fahrplan G5), dazu size_factor (Einstellung ui_scale).
 # Meldungsfenster wie AUIManager::MessageBox: Rahmen MsgBoxFrame.tga, Knöpfe Button\Button.tga,
 # Texte der Knöpfe aus MsgBox.stf, Größe aus Text und Rahmen; modal (darunter ist alles gesperrt,
 # auch der Tastatur-Fokus: ein DEFAULT_-Feld, das sich beim Zeigen seines Dialogs verzögert den Fokus
@@ -37,6 +38,8 @@ const MSGBOX_COLOR = Color.WHITE
 const MSGBOX_LINE_SPACE = 3
 const ID_TEXT = {"IDOK": 1, "IDCANCEL": 2, "IDYES": 6, "IDNO": 7} # Windows-Werte, Nummern in MsgBox.stf
 const BELOW_GAP = 8 # Abstand eines Dialogs mit below (z.B. "Konto anlegen") unter seinem Bezugsdialog
+const SIZE_MIN = 0.5 # Grenzen von size_factor
+const SIZE_MAX = 1.5
 
 enum {MB_OK, MB_OKCANCEL, MB_YESNO}
 
@@ -57,6 +60,7 @@ var _top: Control # Meldungsfenster
 var _blocker: ColorRect
 var _focus_after_box: Control # wollte den Fokus, während ein Meldungsfenster offen war
 var _scale = 1.0
+var size_factor = 1.0 # Größe der Oberfläche (Einstellung ui_scale, GUI-Fahrplan G5): mal dem Maßstab aus der Fenstergröße
 
 
 # Gibt es Dialoge der Sprache unter dem Datenordner (entpackt oder in den .pck)?
@@ -139,9 +143,16 @@ func load_layout(layout_name: String) -> int:
 		strings.merge(ui.read_string_table(base), true)
 	return _layout.size()
 
-# Maßstab der Oberfläche (1 ab 1024 x 768, darunter kleiner; AUIManager::GetWindowScale)
+# Maßstab der Oberfläche (AUIManager::GetWindowScale): min(Breite / 1024, Höhe / 768) * size_factor
 func ui_scale() -> float:
 	return _scale
+
+func set_size_factor(f: float) -> void:
+	f = clampf(f, SIZE_MIN, SIZE_MAX)
+	if not is_equal_approx(f, size_factor):
+		size_factor = f
+		if is_inside_tree():
+			_relayout()
 
 func text(id: int) -> String:
 	return str(strings.get(id, ""))
@@ -242,7 +253,9 @@ static func _rect_in(layer: Control, c: Control) -> Rect2:
 
 func _relayout() -> void:
 	var vp = get_viewport_rect().size
-	_scale = minf(1.0, minf(vp.x / DESIGN.x, vp.y / DESIGN.y))
+	# wie CalcWindowScale; v260 begrenzt im Spiel auf 1 (SetMaxWindowScale) - hier wächst die Oberfläche mit dem Fenster mit
+	# (Wunsch des Spielers), die Einstellung ui_scale macht sie kleiner oder größer
+	_scale = minf(vp.x / DESIGN.x, vp.y / DESIGN.y) * size_factor
 	scale = Vector2(_scale, _scale)
 	position = Vector2.ZERO
 	size = vp / _scale

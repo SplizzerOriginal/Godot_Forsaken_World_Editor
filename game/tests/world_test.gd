@@ -212,6 +212,7 @@ func _run(game: Node) -> void:
 	await _fog_and_sight(w)
 	await _light(w)
 	await _settings_and_music(w)
+	await _ui_settings(w)
 	await _midmap(w)
 	# Kollision: mit Kacheln (P5-C) in den Kacheln, sonst vorab beim Map-Import gespeichert (P2b)
 	var tiled = w.tiles != null
@@ -1020,6 +1021,20 @@ func _inventory(w) -> void:
 	_right_click(inv.item("Item_%02d" % bag_pos.call(SWORD)))
 	await _until(func(): return h.inventory["equip"].get(0, 0) == SWORD, 3.0)
 	_check("und wieder angelegt", h.inventory["equip"].get(0, 0) == SWORD)
+	# GUI-Fahrplan G10: Ausrüstungsvergleich - Kasten rechts neben dem Tooltip mit dem angelegten Teil am selben Platz
+	var cmp = h.compare_text(ARMOR)
+	h.show_tooltip(h.items.tooltip(ARMOR, 1, h.me, h.texts(), h.class_name_of), cmp)
+	var t1: Control = h._tooltip
+	var t2: Control = h._tooltip2
+	var beside = t2.visible and (t2.position.x >= t1.position.x + t1.size.x or t2.position.x + t2.size.x <= t1.position.x)
+	var cmp_text = h.compare_tooltip_text()
+	h.equip_compare = false
+	var off = h.compare_text(ARMOR)
+	h.equip_compare = true
+	h.hide_tooltip()
+	_check("Ausrüstungsvergleich: '%s' neben dem Tooltip %s, Waffe vergleicht nicht mit der Rüstung %s, aus -> leer %s" % [
+		cmp_text.get_slice("\n", 0), beside, h.compare_text(SWORD) != "" and not h.compare_text(SWORD).contains(cmp_text.get_slice("\n", 1)),
+		off == ""], cmp != "" and beside and cmp_text.contains(h.items.info(ARMOR).get("name", "?")) and off == "" and not t2.visible)
 	h.close_window(h.INVENTORY)
 	h.close_window(h.CHARACTER)
 	h._trace_label.meta_clicked.emit("npc:%d" % JOHNNY)
@@ -1736,7 +1751,7 @@ func _settings_and_music(w) -> void:
 	var m = ls.music
 	var keep = Settings.new("client")
 	var orig = {}
-	for k in ["music", "sound", "music_vol", "sound_vol", "env_vol", "renderer", "sight", "shadow", "resmon", "vsync", "sunflare"]:
+	for k in w.hud.SETTINGS_KEYS:
 		orig[k] = keep.value(k)
 	_check("Login-Musik in der Figurenauswahl: '%s'" % _login_music, _login_music == Music.LOGIN_MUSIC)
 	var pos = w.player.global_position
@@ -2373,6 +2388,38 @@ func _midmap_follow(h, p: Vector3) -> void:
 	_check("Gebietskarte folgt der Figur: %d -> %d (erwartet %d, folgt %s) -> zurück %d; nach Heraus (%d) bleibt sie %s; Zurück %d" % [
 		home, moved, other_top, follow, back, away, stays, h.midmap_zone], moved == other_top and follow and back == home and stays
 		and h.midmap_zone == home and h.midmap_follow)
+
+# GUI-Fahrplan G5 / G10: Reiter "UI" (Win_SettingVideo) an der Stelle von "Grafik und Audio", Oberflächengröße wirkt sofort
+# (Maßstab = min(Breite / 1024, Höhe / 768) * Größe), Verwerfen stellt sie zurück; Ausrüstungsvergleich als Häkchen
+func _ui_settings(w) -> void:
+	var h = w.hud
+	var room: Vector2 = h.get_viewport().get_visible_rect().size
+	var base = minf(room.x / 1024.0, room.y / 768.0)
+	var scale0 = h.aui.ui_scale()
+	h.open_settings()
+	var sys = h.dlg(h.SETTINGS)
+	var vid = h.dlg(h.SETTINGS_VIDEO)
+	if sys == null or vid == null:
+		_check("Reiter UI: Win_SettingVideo geladen", false)
+		return
+	var at = sys.position
+	_press(sys, "Btn_Video")
+	await _frames(1)
+	var switched = vid.visible and not sys.visible and vid.position == at and h.settings_open()
+	var greyed = not vid.item("Slider_Camera").editable and (vid.item("Chk_Hide") as BaseButton).disabled
+	var slider: Range = vid.item("Slider_UiScale")
+	slider.value = (120 - h.UI_SCALE_MIN) / h.UI_SCALE_STEP
+	await _frames(1)
+	var scale120 = h.aui.ui_scale()
+	var label = vid.get_text("Lab_UiScaleValue")
+	(vid.item("Chk_EquipCompare") as BaseButton).button_pressed = false
+	var cmp_off = not h.equip_compare
+	_press(vid, "Btn_Exit")
+	await _frames(1)
+	_check("Reiter UI: an derselben Stelle %s, übrige Felder grau %s; Oberflächengröße 120 %% -> Maßstab %.3f -> %.3f ('%s'), Vergleich aus %s; Verwerfen -> %.3f, Vergleich an %s" % [
+		switched, greyed, scale0, scale120, label, cmp_off, h.aui.ui_scale(), h.equip_compare], switched and greyed
+		and is_equal_approx(scale0, base * h.ui_scale_percent() / 100.0) and is_equal_approx(scale120, base * 1.2) and label.contains("120")
+		and cmp_off and is_equal_approx(h.aui.ui_scale(), scale0) and h.equip_compare and not h.settings_open())
 
 func _skill_chain(w) -> void:
 	var h = w.hud
