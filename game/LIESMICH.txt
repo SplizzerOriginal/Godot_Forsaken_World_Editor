@@ -581,6 +581,13 @@ In der Welt
   die Hand. Die offene Gebietskarte des eigenen Gebiets wechselt mit der Figur ins nächste Gebiet. Quest-Gegenstände liegen
   in einer eigenen Quest-Tasche (Reiter "Quest" im Inventar, 20 Plätze); Quest-Belohnungen gibt es nur für die eigene
   Klasse, Rasse, Geschlecht und Stufe (bei mehreren Belohnungsgruppen nur die erste).
+  Chat wie das Original: jede Meldung hat ihren Kanal, die Reiter zeigen nur ihre (Normal: Sagen, PN, Quests; System:
+  Quests und Meldungen ...), darüber Win_ChatInfo2 mit Welt-Chat und Systemmeldungen; Kanal der Eingabe Normal / PN / Welt
+  (Gruppe / Gilde / Legion gibt es noch nicht), PN auch mit "/Name Text"; beide Chatfenster lassen sich am Griff oben
+  rechts in Breite und Höhe ziehen (gespeichert). Gesichter: die eigene Figur im Kopf-Fenster und eine gewählte Figur
+  im Ziel-Fenster als 3D-Kopf (Kamera aus PlayerDemoCamera.lua), Monster und NPCs mit ihrem Kopfbild. Klassenleisten:
+  Krieger-Haltungen (Stufe 1 - 3) unter dem Kopf, Assassinen-Kugeln (Qual / Explosion), Schützen-Kugeln mit Nachladen,
+  Barden-Melodien und -Noten, eingeblendet nach den Effekten der Figur.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,

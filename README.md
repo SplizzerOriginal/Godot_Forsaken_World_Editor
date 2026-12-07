@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -46,6 +46,14 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - An open area map follows the character into the next area, e.g. from a town or hall into the land outside, as long as
   it shows the character's own area.
 - Quest items go into their own quest bag (the *Quest* tab of the inventory, 20 slots) instead of filling the bag.
+- The chat sorts every message into its channel like the original: each tab shows only its channels (*Normal* local chat,
+  whispers and quest messages, *System* quest and system messages, …), and the upper chat window shows world chat and
+  system messages. Messages can be sent to *Normal*, *PN* (whisper, also with `/Name text`) and *World*; both chat windows
+  can be resized with the grip at their top right corner, and keep their size.
+- The character head at the top left and the target frame show faces again: the own character and selected players as a
+  3D head like the original, monsters and NPCs with their portrait.
+- Class bars appear with the character's states as in the original: the warrior's stance (level 1–3) below the head, the
+  assassin's orbs, the marksman's bullets with the reload button, and the bard's melodies and notes.
 - The basic actions (normal attack, cancel casting, pick up, …) can be dragged from the *Basics* tab of the skill window
   onto the quick bars and used from there with their key.
 - Switching between the *Basics* and class tabs of the skill window keeps the window where it is instead of moving it to
