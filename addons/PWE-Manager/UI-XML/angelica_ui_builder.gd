@@ -238,8 +238,13 @@ func _label(c: Dictionary) -> Control:
 		node.position = Vector2(rect.position)
 		node.size = Vector2(rect.size)
 	else:
-		# AUILabel::Render: mittig x + Breite / 2 - Textbreite / 2, rechts x + Breite - Textbreite
+		# AUILabel::Render: mittig x + Breite / 2 - Textbreite / 2, rechts x + Breite - Textbreite. Ein Label ist breiter als
+		# der gemessene Text (Mindestgröße von Godot) und richtet den Text in sich selbst aus (horizontal_alignment): mit seiner
+		# Mindestgröße rechnen, sonst rutschen rechtsbündige / mittige Beschriftungen nach rechts (z.B. "Ausrüstungsvergleich"
+		# in "Max. Entfernung", GUI-Fahrplan G10)
 		var ts = _text_size(_plain(s), t, c.get("line_space", 0))
+		if node is Label and align != 0:
+			ts = node.get_combined_minimum_size()
 		var x = float(rect.position.x)
 		if align == 1:
 			x += rect.size.x / 2.0 - ts.x / 2.0
