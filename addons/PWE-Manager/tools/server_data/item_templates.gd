@@ -20,6 +20,12 @@ extends SceneTree
 #   (permenent: wird nicht verbraucht), lv (require_level), cool (cool_time ms) - Benutzen wirkt die Fertigkeit
 #   (inventory.gd use -> skill_cast.gd cast_item), z.B. 44134 "Blut des Werwolfgottes" -> 4572 (Effekt 2886)
 # task: Quest-Gegenstand (TASKMATTER_ESSENCE) - liegt im Original im Task-Paket (IVTRTYPE_TASKPACK, 20 Plätze), nicht in der Tasche
+# tome: Fertigkeitsbuch (SKILLTOME_ESSENCE) {lv (require_level), race (race_mask: Bit = Rasse), prof (prof_mask: Bit = Klasse),
+#   learn [[Fertigkeit, Stufe], ...] (learn_skill: je Rasse eine Variante, z.B. "Ermorden Lv7" 176 / 298 / 4233 Stufe 7;
+#   require_skill = dieselbe Fertigkeit eine Stufe tiefer)}
+# scroll: EXP-Schriftrolle (EXP_TO_ITEM_ESSENCE, ohne "N/A"-Testrollen) [Gegenstand, Anzahl, EXP] (gain_item_id /
+#   gain_item_num / exp): mit so viel EXP gefüllt wird sie zum Gegenstand - fast immer einem Fertigkeitsbuch der Klasse
+#   (das Entsiegeln der Fertigkeiten über Stufe max_learn bzw. ohne Lehrer; skills.gd tome_skills)
 # proc (proc_type, wenn nicht 0): Bits wie CECIvtrItem PROC_*, z.B. 0x400 = nicht zerstörbar (inventory.gd destroy)
 # mines: Sammelpunkte (MINE_ESSENCE): t [min, max] s (time_min / time_max), dist (max_distance),
 #   task_in (Quest nötig), task_out (Quest, an die das Sammeln geht: CheckMining gibt den gesuchten
@@ -80,6 +86,11 @@ func _initialize() -> void:
 					_dice(items[id], r)
 				elif l["type"] == "SKILLMATTER_ESSENCE":
 					_skill_matter(items[id], r)
+				elif l["type"] == "SKILLTOME_ESSENCE":
+					_tome(items[id], r)
+				elif l["type"] == "EXP_TO_ITEM_ESSENCE" and int(r.get("gain_item_id", 0)) != 0 \
+						and not str(r.get("name", "")).begins_with("N/A"):
+					items[id]["scroll"] = [int(r["gain_item_id"]), maxi(1, int(r.get("gain_item_num", 1))), int(r.get("exp", 0))]
 	var lines = ["{", "\"source\": %s," % JSON.stringify("%s 0x%x" % [path.get_file(), el.version]),
 		"\"note\": \"tools/server_data/item_templates.gd, Felder siehe dort\","]
 	for part in [["items", items], ["mines", mines]]:
@@ -129,6 +140,17 @@ static func _skill_matter(o: Dictionary, r: Dictionary) -> void:
 		o["lv"] = int(r["require_level"])
 	if int(r.get("cool_time", 0)) > 0:
 		o["cool"] = int(r["cool_time"])
+
+# Fertigkeitsbuch (SKILLTOME_ESSENCE): lernt die Fertigkeiten learn_skill (eine je Rasse) auf ihrer Stufe
+static func _tome(o: Dictionary, r: Dictionary) -> void:
+	var learn = []
+	for e in r.get("learn_skill", []):
+		var sk = [int(e.get("skill_id", 0)), int(e.get("skill_level", 0))]
+		if sk[0] != 0 and sk[1] > 0 and not sk in learn:
+			learn.append(sk)
+	if not learn.is_empty():
+		o["tome"] = {"lv": int(r.get("require_level", 0)), "race": int(r.get("race_mask", 0)), "prof": int(r.get("prof_mask", 0)),
+			"learn": learn}
 
 func _item(r: Dictionary, equip: bool) -> Dictionary:
 	var o = {}
