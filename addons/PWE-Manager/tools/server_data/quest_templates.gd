@@ -43,7 +43,8 @@ extends SceneTree
 #   award {exp, gold (Goldmünzen, m_ulGoldNum), bind (Seelenmünzen, m_iBindMoney), money_lev (m_bGoldRevise:
 #   gold und bind * Stufenfaktor der Figur, höchstens der Stufe money_lev - class_templates.json
 #   task_money_factor / task_bind_money_factor), exp_lev / exp_fix (m_bExpRevise: exp * task_factor[min(Stufe, exp_lev) - 1];
-#   m_bExpFix: * task_factor[exp_lev - 1]), new (Folgequest), items [{random, items: [{id, num, prob}]}], skill [ID, Stufe] (Fertigkeit
+#   m_bExpFix: * task_factor[exp_lev - 1]), new (Folgequest), items [{random, items: [{id, num, prob, lv, occ, gender, race}]}]
+#   (Bedingungen je Gegenstand wie CTaskAwardItem::CheckItem: lv [min, max], occ = Klasse + 1, gender 1 / 2, race), skill [ID, Stufe] (Fertigkeit
 #   lernen, AWARD_DATA m_lSkillID / m_lSkillLev: z.B. die Rassen-Segen 8702 - 8706 / 15802), del_skill (vergessen),
 #   buff [Fertigkeit, Stufe] (m_lBuffId / m_lBuffLev: der Server wirkt die Fertigkeit auf die Figur, wie
 #   TaskInterface::DeliverBuff - z.B. 15790 "Wunsch der Ahnen" -> 4571 mit Effekt 2885 der Werwolf-Kette)},
@@ -215,8 +216,7 @@ func _quest(t, q: Dictionary, block_counts: Dictionary) -> Dictionary:
 	if int(a.get("buff", 0)) > 0:
 		aw["buff"] = [int(a["buff"]), maxi(1, int(a.get("buff_level", 1)))]
 	if not a["items"].is_empty():
-		aw["items"] = a["items"].map(func(g): return {"random": g["random"],
-			"items": g["items"].map(func(it): return {"id": it["id"], "num": it["num"], "prob": snappedf(it["prob"], 0.0001)})})
+		aw["items"] = a["items"].map(func(g): return {"random": g["random"], "items": g["items"].map(_award_item)})
 	if not aw.is_empty():
 		o["award"] = aw
 	if q["parent"] == 0:
@@ -281,3 +281,14 @@ func _services(files) -> Dictionary:
 				if not list.is_empty():
 					out[k[0]][int(r["id"])] = list
 	return out
+
+# Belohnungsgegenstand {id, num, prob} und seine Bedingungen, wenn gesetzt (ITEM_WANTED, CTaskAwardItem::CheckItem; GUI-Fahrplan G7):
+# lv [min, max] (0 = offen), occ (Klasse + 1), gender (1 männlich, 2 weiblich), race - passt eine nicht, gibt es ihn nicht
+static func _award_item(it: Dictionary) -> Dictionary:
+	var o = {"id": it["id"], "num": it["num"], "prob": snappedf(it["prob"], 0.0001)}
+	if int(it.get("lev_min", 0)) != 0 or int(it.get("lev_max", 0)) != 0:
+		o["lv"] = [int(it.get("lev_min", 0)), int(it.get("lev_max", 0))]
+	for k in ["occ", "gender", "race"]:
+		if int(it.get(k, 0)) != 0:
+			o[k] = int(it[k])
+	return o

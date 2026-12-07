@@ -689,8 +689,9 @@ func _combat(c: Session, pushes: Array, me: int, at: Vector3) -> Vector3:
 		if e[0] == "quest_event" and e[1]["id"] == 5680 and e[1]["kind"] == "done":
 			ev = e[1]
 	await get_tree().create_timer(0.3).timeout
-	_check_true("5680 erfüllt: 600 EXP (100 * 6 auf Stufe 3), vier Gegenstände, Beute eingezogen, keine Seelenmünzen (9 * Faktor Stufe 2 < 1) (%s, Beute %d)" % [
-		str(ev), bag.call(BOAR_LOOT)], ev.get("exp") == 600 and ev.get("items", []).size() == 4 and bag.call(BOAR_LOOT) == 0
+	# die Belohnung hat je Klasse ein Teil (occ = Klasse + 1); die Figur bekommt nur ihres (CheckItem, GUI-Fahrplan G7)
+	_check_true("5680 erfüllt: 600 EXP (100 * 6 auf Stufe 3), ein Gegenstand (der eigenen Klasse), Beute eingezogen, keine Seelenmünzen (9 * Faktor Stufe 2 < 1) (%s, Beute %d)" % [
+		str(ev), bag.call(BOAR_LOOT)], ev.get("exp") == 600 and ev.get("items", []).size() == 1 and bag.call(BOAR_LOOT) == 0
 		and int(ev.get("bind", 0)) == 0)
 	at = await _cast(c, pushes, me, at)
 	await _essence(c, pushes)

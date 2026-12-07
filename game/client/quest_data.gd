@@ -461,12 +461,31 @@ func log_entries(npc_name: Callable, texts: Dictionary) -> Array:
 			parts.append(texts.get("money", "%s") % money_text.call(cash[0]))
 		if cash[1] > 0:
 			parts.append(texts.get("bind", "%s") % money_text.call(cash[1]))
-		for g in a.get("items", []):
-			for it in g.get("items", []):
-				parts.append("%s x%d" % [_name(int(it["id"])), maxi(1, int(it["num"]))])
+		for it in award_items(a):
+			parts.append("%s x%d" % [_name(int(it["id"])), maxi(1, int(it["num"]))])
 		e["award"] = ", ".join(parts)
 		e["giveup"] = t.get("can_give_up", false)
 	return out
+
+# Gegenstände einer Belohnung, die die eigene Figur bekäme (wie der Server, quests.gd _award_items): nur die erste Gruppe
+# (m_CandItems sind eine Auswahl), nur mit passender Stufe, Klasse (occ = Klasse + 1), Geschlecht und Rasse (CheckItem;
+# GUI-Fahrplan G7)
+func award_items(a: Dictionary) -> Array:
+	var groups: Array = a.get("items", [])
+	if groups.is_empty():
+		return []
+	return (groups[0].get("items", []) as Array).filter(func(it): return item_for_me(it))
+
+func item_for_me(it: Dictionary) -> bool:
+	var level = int(player.get("level", 1))
+	if (int(it.get("lev_min", 0)) != 0 and level < int(it["lev_min"])) or (int(it.get("lev_max", 0)) != 0 and level > int(it["lev_max"])):
+		return false
+	if int(it.get("occ", 0)) != 0 and int(it["occ"]) - 1 != int(player.get("class", 0)):
+		return false
+	var g = int(it.get("gender", 0))
+	if (g == 1 and int(player.get("gender", 0)) != 0) or (g == 2 and int(player.get("gender", 0)) != 1):
+		return false
+	return int(it.get("race", 0)) == 0 or int(it["race"]) == int(player.get("race", 0))
 
 # Geld einer Belohnung (AWARD_DATA aus angelica_tasks.gd) für die eigene Stufe -> [Goldmünzen, Seelenmünzen] in Kupfer
 func award_money(a: Dictionary) -> Array:

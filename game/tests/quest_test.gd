@@ -129,6 +129,7 @@ func _initialize() -> void:
 	_buff_rules()
 	_soul_coins()
 	_z5()
+	_class_awards()
 	_end()
 
 func _player(race: int, gender: int = 0) -> Dictionary:
@@ -263,6 +264,39 @@ func _soul_coins() -> void:
 	rich["bind_money"] = Quests.MONEY_MAX - 5
 	var add = Quests.add_money(rich, "bind_money", 100)
 	_check("Obergrenze: +100 bei MONEY_MAX - 5 -> +%d" % add, add == 5 and int(rich["bind_money"]) == Quests.MONEY_MAX)
+
+# GUI-Fahrplan G7: Belohnungsgegenstände nur für die eigene Klasse (CTaskAwardItem::CheckItem, occ = Klasse + 1) - 5680 "Wetzt
+# Eure Knochen" hat je Klasse ein Teil in einer Gruppe; mehrere Gruppen sind eine Auswahl (es gibt nur die erste)
+func _class_awards() -> void:
+	var t = q.task(5680)
+	var items: Array = t.get("award", {}).get("items", [{}])[0].get("items", [])
+	var by_occ = {}
+	for it in items:
+		by_occ[int(it.get("occ", 0))] = int(it["id"])
+	var got = {}
+	for cls in [1, 3, 5, 6]:
+		var p = _player(1)
+		p["class"] = cls
+		got[cls] = q._award_items(t["award"], p).map(func(e): return e[0])
+	_check("5680: je Klasse nur ihr Teil %s (Vorlage %s)" % [str(got), str(by_occ)], not by_occ.is_empty()
+		and got.keys().all(func(c): return got[c] == ([by_occ[c + 1]] if by_occ.has(c + 1) else [])))
+	var multi = q.task(7525) # "Belohnung des Ritters": fünf Gruppen zur Auswahl
+	var groups: Array = multi.get("award", {}).get("items", [])
+	var pick = q._award_items(multi.get("award", {}), _player(1))
+	_check("7525: %d Gruppen, ohne Auswahl nur die erste %s" % [groups.size(), str(pick)], groups.size() > 1 and pick.size() == 1
+		and pick[0][0] == int(groups[0]["items"][0]["id"]))
+	var it_ok = {"occ": 6, "race": 1, "gender": 2, "lv": [10, 0]}
+	var p2 = _player(1, 1)
+	p2["class"] = 5
+	p2["level"] = 10
+	var ok_all = Quests.award_item_ok(it_ok, p2)
+	p2["level"] = 9
+	var low = Quests.award_item_ok(it_ok, p2)
+	p2["level"] = 10
+	p2["gender"] = 0
+	var male = Quests.award_item_ok(it_ok, p2)
+	_check("Bedingungen: Klasse 5 / Rasse 1 / weiblich / ab Stufe 10 passt %s, Stufe 9 %s, männlich %s" % [ok_all, low, male],
+		ok_all and not low and not male)
 
 # Z5: Quest-EXP mit Faktor, Essenz-Geschenke, Tausch-Quests, Würfel-Quests
 func _z5() -> void:

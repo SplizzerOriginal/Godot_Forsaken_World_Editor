@@ -352,13 +352,16 @@ func _read_u32(b: PackedByteArray, at: Array) -> int:
 	return v
 
 # ITEM_WANTED: ID, gewöhnlich (bool), Anzahl, Ort (m_ulCheckArea: 0 Tasche, 1 Ausrüstung), deposit (Vorbedingung:
-# wird bei der Vergabe eingezogen, RemovePrerequisiteItem), Wahrscheinlichkeit ...
+# wird bei der Vergabe eingezogen, RemovePrerequisiteItem), Wahrscheinlichkeit ...; als Belohnung dazu die Bedingungen
+# (CTaskAwardItem::CheckItem): lev_min / lev_max (0 = offen), occ (Klasse + 1), gender (1 männlich, 2 weiblich), race
 func _items(b: PackedByteArray, at: Array, n: int) -> Array:
 	var out = []
 	for i in n:
 		var p: int = at[0]
 		out.append({"id": b.decode_u32(p), "common": b.decode_u8(p + 4) != 0, "num": b.decode_u32(p + 5),
-			"area": b.decode_u32(p + 9), "deposit": b.decode_u8(p + 13) != 0, "prob": b.decode_float(p + 14)})
+			"area": b.decode_u32(p + 9), "deposit": b.decode_u8(p + 13) != 0, "prob": b.decode_float(p + 14),
+			"lev_min": b.decode_u16(p + 40), "lev_max": b.decode_u16(p + 42), "occ": b.decode_u32(p + 44),
+			"gender": b.decode_u8(p + 48), "race": b.decode_u32(p + 49)})
 		at[0] += _sizes["ITEM_WANTED"]
 	return out
 

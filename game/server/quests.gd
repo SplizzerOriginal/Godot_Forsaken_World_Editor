@@ -707,7 +707,7 @@ func _award(peer: int, p: Dictionary, t: Dictionary) -> Dictionary:
 	if bind > 0:
 		out["bind"] = add_money(p, "bind_money", bind)
 		changed = true
-	var items = _award_items(a)
+	var items = _award_items(a, p)
 	if not items.is_empty() and inventory != null:
 		out["items"] = []
 		for it in items:
@@ -737,22 +737,53 @@ func _award(peer: int, p: Dictionary, t: Dictionary) -> Dictionary:
 		net.push(peer, "stats", stats_of(p))
 	return out
 
-# Gegenstände einer Belohnung: [[ID, Anzahl]]
-func _award_items(a: Dictionary) -> Array:
+# Gegenstand einer Belohnung für diese Figur? (CTaskAwardItem::CheckItem, GUI-Fahrplan G7) Stufe lv [min, max] (0 = offen),
+# occ = Klasse + 1, gender 1 männlich / 2 weiblich, race - z.B. bekommt ein Priester aus einer Hauptquest nur seine Hose,
+# nicht die der Krieger oder Assassinen
+static func award_item_ok(it: Dictionary, p: Dictionary) -> bool:
+	var lv: Array = it.get("lv", [0, 0])
+	var level = int(p.get("level", 1))
+	if (int(lv[0]) != 0 and level < int(lv[0])) or (int(lv[1]) != 0 and level > int(lv[1])):
+		return false
+	if int(it.get("occ", 0)) != 0 and int(it["occ"]) - 1 != int(p.get("class", 0)):
+		return false
+	var g = int(it.get("gender", 0))
+	if (g == 1 and int(p.get("gender", 0)) != 0) or (g == 2 and int(p.get("gender", 0)) != 1):
+		return false
+	return int(it.get("race", 0)) == 0 or int(it["race"]) == int(p.get("race", 0))
+
+# Gegenstände einer Belohnung: [[ID, Anzahl]] wie CTaskAwardItemDeliver::Deliver - mehrere Gruppen (m_CandItems) sind eine
+# Auswahl, es gibt nur die gewählte (m_nChoice; eine Auswahl gibt es hier noch nicht: die erste); nur Gegenstände für diese Figur
+# (award_item_ok). Zufallsgruppe: Wahrscheinlichkeit 1 immer, sonst einer nach einem Wurf; sonst jeder mit seiner Wahrscheinlichkeit
+func _award_items(a: Dictionary, p: Dictionary, choice: int = 0) -> Array:
 	var out = []
-	for g in a.get("items", []):
-		var list: Array = g.get("items", [])
-		if g.get("random", false):
-			var r = randf()
-			for it in list:
-				r -= float(it.get("prob", 0.0))
-				if r <= 0.0:
+	var g = award_group(a, choice)
+	var list: Array = g.get("items", []).filter(func(it): return award_item_ok(it, p))
+	if g.get("random", false):
+		var r = randf()
+		var given = false
+		for it in list:
+			var prob = float(it.get("prob", 1.0))
+			if prob >= 1.0:
+				out.append([int(it["id"]), maxi(1, int(it["num"]))])
+			elif not given:
+				if r <= prob:
 					out.append([int(it["id"]), maxi(1, int(it["num"]))])
-					break
-		else:
-			for it in list:
+					given = true
+				else:
+					r -= prob
+	else:
+		for it in list:
+			if randf() <= float(it.get("prob", 1.0)):
 				out.append([int(it["id"]), maxi(1, int(it["num"]))])
 	return out
+
+# Gruppe der Belohnung (m_CandItems[m_nChoice], außerhalb des Bereichs die erste) oder {}
+static func award_group(a: Dictionary, choice: int = 0) -> Dictionary:
+	var groups: Array = a.get("items", [])
+	if groups.is_empty():
+		return {}
+	return groups[choice if choice >= 0 and choice < groups.size() else 0]
 
 # Reicht der Platz im Inventar für die Gegenstände der Quest (und ihrer Eltern, die mit ihr enden)?
 # Bei einer Zufallsgruppe zählt der größte mögliche Gegenstand.
@@ -760,8 +791,9 @@ func _bag_room(p: Dictionary, id: int) -> bool:
 	var need = []
 	var t = task(id)
 	while not t.is_empty():
-		for g in t.get("award", {}).get("items", []):
-			var list: Array = g.get("items", [])
+		var g = award_group(t.get("award", {}))
+		if not g.is_empty():
+			var list: Array = g.get("items", []).filter(func(it): return award_item_ok(it, p))
 			if g.get("random", false) and not list.is_empty():
 				var big = list[0]
 				for it in list:
