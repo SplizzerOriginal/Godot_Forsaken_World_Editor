@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars, skill-book skills in the skill window, potions for main-quest and skill-book skills</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -63,6 +63,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Quest rewards only include items for the character's own class, race, gender and level, as in the original: a priest
   no longer gets the trousers of every other class from a main quest. Quests with several reward groups to choose from
   give only the first one until a choice window exists, and reward items with a chance are rolled like in the original.
+
+**Skills**
+- Skills that only skill books teach (the books EXP scrolls turn into, e.g. *Schattenbruch* or *Aura des Schattens* for
+  assassins) now appear greyed out in the class tab of the skill window (K), marked *Buch*; their tooltip names the
+  character level of the first book.
+- Two new free potions in the "Gratis EXP" tab of Shylia's Market: the *Trank der Überlieferung* teaches every skill the
+  character's race and class normally get from the main quests (race skills, the vampire's *Vampire* form, *Basic Soul
+  Catching*, …; the faith choice at level 60 stays a choice), and the *Trank des Wissens* unseals every class skill of the
+  skill books from EXP scrolls at its highest book level, whatever the character's level.
 
 **Swimming**
 - Characters swim and dive like in the original: as soon as the water is deeper than the character's wading depth (1.3 m

@@ -590,6 +590,11 @@ In der Welt
   Barden-Melodien und -Noten, eingeblendet nach den Effekten der Figur.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
+  Trank der Überlieferung und Trank des Wissens (ebenfalls dort, gratis): der erste lehrt alle Fertigkeiten, die Rasse
+  und Klasse sonst aus den Hauptquests bekommen (Rassen-Fertigkeiten, die Vampirgestalt "Vampir", Seelenfang I ...; die
+  Glaubenswahl ab Stufe 60 bleibt eine Wahl), der zweite alle Klassen-Fertigkeiten der Fertigkeitsbücher aus
+  EXP-Schriftrollen auf ihrer höchsten Buch-Stufe, unabhängig von der Figurenstufe. Fertigkeiten, die es nur aus Büchern
+  gibt, stehen bis dahin grau im K-Fenster ("Buch", der Tooltip nennt die Stufe des ersten Buchs).
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
   s10 Elfen / Steinmenschen, s11 Kindred, s31 Werwölfe. Der Map-Import holt seit Schritt 7 auch
   die Modelle der NPCs und Monster der Map (res://ECM_Import/models/...). Bei einer früher
