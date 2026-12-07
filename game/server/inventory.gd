@@ -34,6 +34,11 @@ extends RefCounted
 # Fertigkeits-Gegenstände (cast, Bug-Fahrplan B17, z.B. 44134 "Blut des Werwolfgottes"): Stufe lv, dann wirkt die
 # Fertigkeit wie ein Einsetzen (skill_cast.gd cast_item, Zauberbalken, skill_end); ohne keep (permenent) nimmt die
 # Wirkung ein Stück weg (use_up).
+# Tränke (med, MEDICINE_ESSENCE; drink): die Zeit-Tränke (Art 3 / 4 / 5: HP / MP / beides, z.B. Lebens- und Manatränke) wie
+# item_step_*_potion::OnUse und base_potion_filter - Stufe lv, normale Welt (area Bit 0), Abklingzeit cd ms für jedes Bit von
+# mask (gemeinsam mit anderen Tränken derselben Gruppe, sonst ITEM_COOLDOWN), ein Stück weg, sofort die erste Gabe, dann die
+# übrigen drei alle POTION_STEP ms (tick); dabei das Symbol 271 / 272 (持续回血 / 持续回魔). Ein neuer Trank derselben Art
+# ersetzt den laufenden, der Tod beendet ihn. Die Vorrats-Tränke (Art 0 - 2: Inhalt je Stück) gehen noch nicht.
 # Zerstören (destroy, wie c2s_CmdDestroyItem): der ganze Stapel an pos, wenn dort id liegt und die Vorlage zerstörbar ist
 # (proc ohne PROC_NOT_DESTROYABLE 0x400, z.B. die Quest-Fackeln nicht).
 # Meldungen: inventory {size, bag: [[Platz, ID, Anzahl]], equip: [[Platz, ID]], task: [[Platz, ID, Anzahl]], task_size}, use_end {pos, id, ok}, gather_end {id, ok,
@@ -52,6 +57,8 @@ const EQUIP_SLOTS = 32
 const GATHER_SLACK = 1.5 # m zusätzlich zu max_distance (Lauf-Latenz)
 const GATHER_MOVE = 0.5 # m: weiter bewegt = abgebrochen (Sammeln und Benutzen)
 const PROC_NOT_DESTROYABLE = 0x400 # proc_type-Bit (CECIvtrItem::PROC_NOT_DESTROYABLE)
+const POTION_STEP = 3000 # ms zwischen den Gaben eines Zeit-Tranks (base_potion_filter: alle 3 Herzschläge, 4 Gaben)
+const POTION_STATES = {3: [271], 4: [272], 5: [271, 272]} # Art -> Symbole (Effekte ohne Wirkung) solange weitere Gaben kommen
 
 var db
 var net
@@ -62,6 +69,7 @@ var casting = null # skill_cast.gd (Fertigkeits-Gegenstände: cast_item)
 var items = {} # ID -> Vorlage
 var mines = {} # ID -> Sammelpunkt-Vorlage
 var on_equip_changed: Callable # (peer, p): andere Spieler informieren (world.gd)
+var stats_push: Callable # (peer, p): HP / MP nach einer Trank-Gabe (combat.gd _push_stats, setzt der Server)
 var map_tags = {} # Map -> Welt-Nummer (maps.json tag, setzt der Server; sonst "s<Nummer>")
 
 
@@ -493,6 +501,8 @@ func use(peer: int, p: Dictionary, pos: int) -> Array:
 	if e == null:
 		return [Proto.Code.ITEM_INVALID, {}]
 	var t = item(int(e[0]))
+	if t.has("med"):
+		return drink(peer, p, pos, int(e[0]), t["med"])
 	if t.has("effect"): # eigener Gegenstand (custom_items.gd): Wirkung nach use_time s, z.B. Höchststufe
 		var code = _effect_ok(p, str(t["effect"]))
 		if code != Proto.Code.OK:
@@ -523,6 +533,66 @@ func use(peer: int, p: Dictionary, pos: int) -> Array:
 	if secs == 0:
 		_use_done(peer, p)
 	return [Proto.Code.OK, {"pos": pos, "id": int(e[0]), "time": secs}]
+
+# Trank trinken (Zeit-Tränke, siehe oben) -> [Code, {pos, id, time 0, cool ms}]
+func drink(peer: int, p: Dictionary, pos: int, id: int, m: Dictionary) -> Array:
+	var kind = int(m.get("t", 0))
+	if not POTION_STATES.has(kind) or int(m.get("area", 0)) & 1 == 0:
+		return [Proto.Code.ITEM_NOT_USABLE, {}]
+	if p.get("dead", false) or int(p.get("hp", 0)) <= 0:
+		return [Proto.Code.YOU_ARE_DEAD, {}]
+	if int(p.get("level", 1)) < int(m.get("lv", 0)):
+		return [Proto.Code.SKILL_LEVEL_LOW, {"need": int(m["lv"])}]
+	var now = Time.get_ticks_msec()
+	var cool: Dictionary = p.get("potion_cool", {})
+	var mask = int(m.get("mask", 0))
+	for bit in 8:
+		if mask & (1 << bit) and int(cool.get(bit, 0)) > now:
+			return [Proto.Code.ITEM_COOLDOWN, {"left": int(cool[bit]) - now}]
+	for bit in 8:
+		if mask & (1 << bit):
+			cool[bit] = now + int(m.get("cd", 0))
+	p["potion_cool"] = cool
+	use_up(peer, p, pos, id)
+	var f = {"hp": m.get("hp", []) if kind != 4 else [], "mp": m.get("mp", []) if kind != 3 else [], "t0": now, "next": 1}
+	if not p.has("potions"):
+		p["potions"] = {}
+	p["potions"][kind] = f
+	_potion_gift(peer, p, f, 0)
+	var buffs = casting.buffs if casting != null and "buffs" in casting else null
+	if buffs != null:
+		for st in POTION_STATES[kind]:
+			var vals: Array = f["hp"] if st == 271 else f["mp"]
+			if vals.size() > 1 and int(vals[1]) > 0:
+				buffs.apply(p, str(p.get("map", "")), st, [], POTION_STEP * 3, 100, p)
+	log_line.call("Trank: %s trinkt %d (Art %d)" % [p["name"], id, kind])
+	return [Proto.Code.OK, {"pos": pos, "id": id, "time": 0, "cool": int(m.get("cd", 0))}]
+
+# Gabe i (0 - 3) eines Zeit-Tranks: HP / MP dazu, höchstens bis zum Höchstwert, dem Spieler melden
+func _potion_gift(peer: int, p: Dictionary, f: Dictionary, i: int) -> void:
+	var add_hp = int(f["hp"][i]) if i < f["hp"].size() else 0
+	var add_mp = int(f["mp"][i]) if i < f["mp"].size() else 0
+	if add_hp <= 0 and add_mp <= 0:
+		return
+	p["hp"] = mini(int(p.get("max_hp", 0)), int(p.get("hp", 0)) + maxi(0, add_hp))
+	p["mp"] = mini(int(p.get("max_mp", 0)), int(p.get("mp", 0)) + maxi(0, add_mp))
+	if stats_push.is_valid():
+		stats_push.call(peer, p)
+
+# Weitere Gaben der laufenden Zeit-Tränke (jeder Takt); tot: alle vorbei
+func _potion_tick(peer: int, p: Dictionary) -> void:
+	var pots: Dictionary = p["potions"]
+	if p.get("dead", false) or int(p.get("hp", 0)) <= 0:
+		pots.clear()
+		return
+	var now = Time.get_ticks_msec()
+	for kind in pots.keys():
+		var f: Dictionary = pots[kind]
+		while int(f["next"]) <= 3 and now >= int(f["t0"]) + int(f["next"]) * POTION_STEP:
+			_potion_gift(peer, p, f, int(f["next"]))
+			f["next"] = int(f["next"]) + 1
+		if int(f["next"]) > 3:
+			pots.erase(kind)
 
 # Ort eines Quest-Würfels (at): Welt der Map und Box um die Mitte; ohne at überall
 func place_ok(p: Dictionary, t: Dictionary) -> bool:
@@ -624,6 +694,8 @@ func _effect_done(peer: int, p: Dictionary, u: Dictionary, e) -> void:
 
 # Jeden Takt: Benutzen bzw. Sammeln fertig?
 func tick(peer: int, p: Dictionary, nm) -> void:
+	if not p.get("potions", {}).is_empty():
+		_potion_tick(peer, p)
 	var u: Dictionary = p.get("use", {})
 	if not u.is_empty() and Time.get_ticks_msec() >= int(u["end"]):
 		_use_done(peer, p)

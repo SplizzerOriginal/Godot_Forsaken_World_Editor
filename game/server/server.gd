@@ -164,6 +164,7 @@ func _ready() -> void:
 		game_world.skills.learn_factor = stats.learn_money_factor
 		game_world.skills.stats_push = combat._push_stats
 		game_world.skills.tomes = inventory.scroll_tomes() # Fertigkeitsbücher der EXP-Schriftrollen (K-Fenster, Trank)
+		inventory.stats_push = combat._push_stats # HP / MP nach Trank-Gaben
 		quests.skills = game_world.skills
 		quests.casting = casting # Effekt-Belohnungen (award buff)
 		inventory.casting = casting # Fertigkeits-Gegenstände (cast)

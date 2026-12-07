@@ -184,11 +184,13 @@ extends RefCounted
 # Version 30 (Fertigkeits-Tränke): skill_catalog / world_ready catalog je Eintrag mit 9. Wert Buch (Figurenstufe des ersten
 #   Fertigkeitsbuchs, wenn es die Fertigkeit nur aus Büchern gibt; grau im K-Fenster); item_use der Tränke
 #   quest_skills / tome_skills -> SKILLS_KNOWN, wenn die Figur alle schon kennt
+# Version 31 (Tränke): item_use auf einen Lebens- / Manatrank -> {pos, id, time 0, cool ms}, ITEM_COOLDOWN; free_item auch für
+#   die Gratis-Tränke (custom_items.gd FREE_POTIONS, FREE_POTION_COUNT Stück) -> {pos, count}
 # VERSION bei jeder Änderung erhöhen, die ältere Clients nicht verstehen.
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 30
+const VERSION = 31
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach
@@ -317,6 +319,7 @@ enum Code {
 	TRANSMIT_WORLD = 93,
 	CHAT_NO_TARGET = 94, # PN an eine Figur, die nicht angemeldet ist
 	SKILLS_KNOWN = 95, # Fertigkeits-Trank: die Figur kennt alle seine Fertigkeiten schon
+	ITEM_COOLDOWN = 96, # Trank: die Abklingzeit seiner Gruppe läuft noch
 }
 
 const TEXTS = {
@@ -400,6 +403,7 @@ const TEXTS = {
 	Code.TRANSMIT_WORLD: "Dieses Gebiet gibt es auf dem Server noch nicht.",
 	Code.CHAT_NO_TARGET: "Diese Figur ist nicht angemeldet.",
 	Code.SKILLS_KNOWN: "Ihr kennt diese Fertigkeiten schon alle.",
+	Code.ITEM_COOLDOWN: "Dieser Gegenstand ist noch nicht wieder bereit.",
 }
 
 # Texte in den anderen Sprachordnern der Spieldaten (fehlt einer, gilt der deutsche)
@@ -485,6 +489,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.TRANSMIT_WORLD: "This region does not exist on the server yet.",
 		Code.CHAT_NO_TARGET: "This character is not online.",
 		Code.SKILLS_KNOWN: "You already know all of these skills.",
+		Code.ITEM_COOLDOWN: "This item is not ready yet.",
 	},
 	"Franz": {
 		Code.OK: "OK",
@@ -567,6 +572,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.TRANSMIT_WORLD: "Cette région n'existe pas encore sur le serveur.",
 		Code.CHAT_NO_TARGET: "Ce personnage n'est pas connecté.",
 		Code.SKILLS_KNOWN: "Vous connaissez déjà toutes ces compétences.",
+		Code.ITEM_COOLDOWN: "Cet objet n'est pas encore prêt.",
 	},
 }
 

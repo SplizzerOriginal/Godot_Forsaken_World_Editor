@@ -64,8 +64,9 @@ func info(id: int) -> Dictionary:
 		"pile": maxi(1, int(r.get("pile_num_max", 1))), "price": int(r.get("shop_price", r.get("price", 0))),
 		"equip": t == "EQUIPMENT_ESSENCE", "models": r.get("models", []),
 		# Quest-Würfel (EXP-Cocktail ...): Rechtsklick benutzt ihn (Z5), Leiste mit progress_desc ("Trinken");
-		# Fertigkeits-Gegenstände (SKILLMATTER_ESSENCE mit cast_skill, B17): Rechtsklick wirkt ihre Fertigkeit
-		"use": t == "TASKDICE_ESSENCE" or (t == "SKILLMATTER_ESSENCE" and int(r.get("cast_skill", 0)) != 0
+		# Fertigkeits-Gegenstände (SKILLMATTER_ESSENCE mit cast_skill, B17): Rechtsklick wirkt ihre Fertigkeit; Tränke
+		# (MEDICINE_ESSENCE): Rechtsklick trinkt (server/inventory.gd drink)
+		"use": t == "TASKDICE_ESSENCE" or t == "MEDICINE_ESSENCE" or (t == "SKILLMATTER_ESSENCE" and int(r.get("cast_skill", 0)) != 0
 			and int(r.get("id_skill", 0)) != 0),
 		"use_desc": _clean(r.get("progress_desc", "")), "proc": int(r.get("proc_type", 0))}
 	if out["equip"]:

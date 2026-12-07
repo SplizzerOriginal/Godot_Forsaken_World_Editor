@@ -26,6 +26,10 @@ extends SceneTree
 #                   (skills.gd tome_skills) mit Ermorden 176 bis Stufe 10 und Schattenbruch 792 (nur die Menschen-Variante, nicht
 #                   1993); im K-Fenster-Katalog Schattenbruch grau mit Buch ab Stufe 65, Ermorden ohne Buch-Wert; nach dem
 #                   Trinken 176 auf 10, 792 auf 4, nochmal SKILLS_KNOWN
+#   Lebens-/Manatrank (Zeit-Tränke, MEDICINE_ESSENCE Art 3 / 4, inventory.gd drink): Einfacher Lebenstrank 4534 gibt sofort
+#                   225 HP, ein Stück weg; gleich nochmal -> ITEM_COOLDOWN; nach 9 s drei weitere Gaben (4 x 225); der
+#                   Manatrank 4540 hat eine eigene Abklingzeit (210 MP sofort); Stufe zu klein (8566, Stufe 90) ->
+#                   SKILL_LEVEL_LOW; Vorrats-Trank 32256 -> ITEM_NOT_USABLE; der Tod beendet die weiteren Gaben
 #   Werwolf-Kette   (Bug-Fahrplan B17, dazu die echten Effekte server/buffs.gd und das echte Zaubern server/skill_cast.gd mit
 #                   skill_templates.json / state_templates.json) 15358 "Segen des Wolfs" händigt das Blut des Werwolfgottes
 #                   44134 aus; das Blut per Rechtsklick (item_use): wirkt 4572 (Zaubern 500 ms, Antwort mit skill / time),
@@ -165,6 +169,7 @@ func _initialize() -> void:
 	_destroy()
 	_use()
 	_potion()
+	_medicine()
 	_werewolf()
 	_skill_potions()
 	_abandon_items()
@@ -328,6 +333,49 @@ func _skill_potions() -> void:
 	r = inv.use(1, p, _pos_of(p, potion))
 	_check("nochmal: %s, Trank bleibt (%d)" % [_code(r[0]), _count(p, potion)], r[0] == Proto.Code.SKILLS_KNOWN and _count(p, potion) == 1)
 	q.skills = null
+
+# Lebens- und Manatränke (Zeit-Tränke) mit Abklingzeit, Stufe und weiteren Gaben
+func _medicine() -> void:
+	var p = _player()
+	p["max_hp"] = 5000
+	p["hp"] = 100
+	p["max_mp"] = 5000
+	p["mp"] = 100
+	var pushed = [0]
+	inv.stats_push = func(_peer, _pl): pushed[0] += 1
+	inv.add(p, 4534, 2)
+	var r = inv.use(1, p, _pos_of(p, 4534))
+	var hp1 = int(p["hp"])
+	var again = inv.use(1, p, _pos_of(p, 4534))
+	_check("Lebenstrank 4534 (%s, Abklingzeit %d ms): HP 100 -> %d, noch %d; gleich nochmal %s" % [_code(r[0]), int(r[1].get("cool", 0)),
+		hp1, _count(p, 4534), _code(again[0])], r[0] == Proto.Code.OK and hp1 == 325 and _count(p, 4534) == 1
+		and again[0] == Proto.Code.ITEM_COOLDOWN and pushed[0] == 1)
+	inv.add(p, 4540, 1)
+	r = inv.use(1, p, _pos_of(p, 4540))
+	_check("Manatrank 4540 trotz laufender Lebenstrank-Abklingzeit (%s): MP 100 -> %d" % [_code(r[0]), int(p["mp"])],
+		r[0] == Proto.Code.OK and int(p["mp"]) == 310)
+	for k in p["potions"]:
+		p["potions"][k]["t0"] = int(p["potions"][k]["t0"]) - 9000
+	inv.tick(1, p, null)
+	_check("nach 9 s: HP %d (4 x 225), MP %d (4 x 210), keine laufenden Tränke (%d)" % [int(p["hp"]), int(p["mp"]), p["potions"].size()],
+		int(p["hp"]) == 1000 and int(p["mp"]) == 940 and p["potions"].is_empty())
+	inv.add(p, 8566, 1)
+	inv.add(p, 32256, 1)
+	var low = inv.use(1, p, _pos_of(p, 8566))
+	var store = inv.use(1, p, _pos_of(p, 32256))
+	_check("Stufe 90-Trank auf Stufe 5: %s; Vorrats-Trank 32256: %s" % [_code(low[0]), _code(store[0])],
+		low[0] == Proto.Code.SKILL_LEVEL_LOW and store[0] == Proto.Code.ITEM_NOT_USABLE)
+	p["potion_cool"] = {}
+	var hp2 = int(p["hp"])
+	inv.use(1, p, _pos_of(p, 4534))
+	p["dead"] = true
+	for k in p["potions"]:
+		p["potions"][k]["t0"] = int(p["potions"][k]["t0"]) - 9000
+	var hp3 = int(p["hp"])
+	inv.tick(1, p, null)
+	_check("Tod beendet die weiteren Gaben: HP %d -> %d (sofort) -> %d, laufend %d" % [hp2, hp3, int(p["hp"]), p["potions"].size()],
+		hp3 == hp2 + 225 and int(p["hp"]) == hp3 and p["potions"].is_empty())
+	inv.stats_push = Callable()
 
 # Werwolf-Kette (B17) mit echten Effekten und echtem Zaubern
 func _werewolf() -> void:
