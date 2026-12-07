@@ -26,6 +26,10 @@ extends SceneTree
 # scroll: EXP-Schriftrolle (EXP_TO_ITEM_ESSENCE, ohne "N/A"-Testrollen) [Gegenstand, Anzahl, EXP] (gain_item_id /
 #   gain_item_num / exp): mit so viel EXP gefüllt wird sie zum Gegenstand - fast immer einem Fertigkeitsbuch der Klasse
 #   (das Entsiegeln der Fertigkeiten über Stufe max_learn bzw. ohne Lehrer; skills.gd tome_skills)
+# med: Trank (MEDICINE_ESSENCE, item_manager.cpp MakeItem) {t (type: 0 / 1 / 2 sofort HP / MP / beides aus einem Vorrat,
+#   3 / 4 / 5 HP / MP / beides über Zeit), lv (require_level), hp / mp (je 4 Werte: Vorrat bzw. die vier Gaben der Zeit-Tränke),
+#   hp_max / mp_max (höchstens je Schluck aus dem Vorrat), cd (cool_time_world ms), mask (cool_type_mask: Bits der
+#   gemeinsamen Abklingzeiten), area (use_area_mask, Bit 0 = normale Welt)}, z.B. 4534 "Einfacher Lebenstrank" t 3 hp [225 x 4]
 # proc (proc_type, wenn nicht 0): Bits wie CECIvtrItem PROC_*, z.B. 0x400 = nicht zerstörbar (inventory.gd destroy)
 # mines: Sammelpunkte (MINE_ESSENCE): t [min, max] s (time_min / time_max), dist (max_distance),
 #   task_in (Quest nötig), task_out (Quest, an die das Sammeln geht: CheckMining gibt den gesuchten
@@ -88,6 +92,11 @@ func _initialize() -> void:
 					_skill_matter(items[id], r)
 				elif l["type"] == "SKILLTOME_ESSENCE":
 					_tome(items[id], r)
+				elif l["type"] == "MEDICINE_ESSENCE":
+					items[id]["med"] = {"t": int(r.get("type", 0)), "lv": int(r.get("require_level", 0)),
+						"hp": r.get("hp", []).map(func(x): return int(x)), "mp": r.get("mp", []).map(func(x): return int(x)),
+						"hp_max": int(r.get("hp_max", 0)), "mp_max": int(r.get("mp_max", 0)), "cd": int(r.get("cool_time_world", 0)),
+						"mask": int(r.get("cool_type_mask", 0)), "area": int(r.get("use_area_mask", 0))}
 				elif l["type"] == "EXP_TO_ITEM_ESSENCE" and int(r.get("gain_item_id", 0)) != 0 \
 						and not str(r.get("name", "")).begins_with("N/A"):
 					items[id]["scroll"] = [int(r["gain_item_id"]), maxi(1, int(r.get("gain_item_num", 1))), int(r.get("exp", 0))]
