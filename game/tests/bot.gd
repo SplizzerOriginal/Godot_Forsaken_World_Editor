@@ -618,11 +618,11 @@ func _combat(c: Session, pushes: Array, me: int, at: Vector3) -> Vector3:
 	await get_tree().create_timer(0.5).timeout # 5893 (Warten) endet im nächsten Takt
 	r = await c.quest_accept(johnny, 5680)
 	_check("Quest 5680 'Wetzt Eure Knochen' bei Johnny", r, Proto.Code.OK)
-	var bag = func(id: int) -> int:
+	var bag = func(id: int) -> int: # Tasche und Quest-Tasche (Beute 14533 ist ein Quest-Gegenstand, GUI-Fahrplan G6)
 		for i in range(pushes.size() - 1, -1, -1):
 			if pushes[i][0] == "inventory":
 				var n = 0
-				for e in pushes[i][1].get("bag", []):
+				for e in pushes[i][1].get("bag", []) + pushes[i][1].get("task", []):
 					if e[1] == id:
 						n += e[2]
 				return n

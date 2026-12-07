@@ -1223,6 +1223,7 @@ func _combat(w) -> void:
 		and w.soul_fx.absorbed >= want and w.soul_fx.absorb_bone.to_lower() == "hh_spine")
 	await _until(func(): return h._trace_label.text.contains(loot_name + " 10/10"), 3.0)
 	_check("zehn Wildschweine (%d), Verfolgung %s 10/10" % [killed, loot_name], killed == 10 and h._trace_label.text.contains(loot_name + " 10/10"))
+	await _quest_bag(h)
 	var vestry_name = Hud_plain(w.npc_data.info(VESTRY)["name"])
 	var back_line = h.texts()["return_to"] % vestry_name
 	_check("Ziel erreicht: '%s' als Link (npc:%d) in der Verfolgung" % [back_line, VESTRY], h.trace_items().any(func(t): return t.has(back_line))
@@ -2420,6 +2421,29 @@ func _ui_settings(w) -> void:
 		switched, greyed, scale0, scale120, label, cmp_off, h.aui.ui_scale(), h.equip_compare], switched and greyed
 		and is_equal_approx(scale0, base * h.ui_scale_percent() / 100.0) and is_equal_approx(scale120, base * 1.2) and label.contains("120")
 		and cmp_off and is_equal_approx(h.aui.ui_scale(), scale0) and h.equip_compare and not h.settings_open())
+
+# GUI-Fahrplan G6: Quest-Gegenstände (TASKMATTER_ESSENCE) in der Quest-Tasche, Reiter "Quest" zeigt sie (nur ansehen),
+# "Normal" die Tasche; die Verfolgung zählt sie weiter
+func _quest_bag(h) -> void:
+	var task: Dictionary = h.inventory.get("task", {})
+	var in_bag = h.inventory["bag"].values().filter(func(e): return str(h.items.info(int(e[0])).get("type", "")) == "TASKMATTER_ESSENCE")
+	var in_task = task.values().all(func(e): return str(h.items.info(int(e[0])).get("type", "")) == "TASKMATTER_ESSENCE")
+	h.open_window(h.INVENTORY)
+	await _frames(1)
+	var inv = h.dlg(h.INVENTORY)
+	(inv.item("Rdo_TaskItem") as BaseButton).button_pressed = true # Radio: Befehl beim Umschalten (toggled)
+	await _frames(1)
+	var first = task.keys().min() if not task.is_empty() else -1
+	var shown = int(inv.item("Item_%02d" % first).get_meta("item", 0)) if first >= 0 else 0
+	var bag_num = inv.is_shown("Txt_BagNum")
+	var drag = h._slot_drag(Vector2.ZERO, "bag", first) if first >= 0 else null
+	(inv.item("Rdo_NormalItem") as BaseButton).button_pressed = true
+	await _frames(1)
+	var back = h.inv_tab == "bag" and inv.is_shown("Txt_BagNum")
+	h.close_window(h.INVENTORY)
+	_check("Quest-Tasche: %d Quest-Gegenstände dort (alle Quest-Art %s), in der Tasche %d; Reiter Quest zeigt %d an Platz %d, Belegung aus %s, nicht ziehbar %s; zurück zu Normal %s" % [
+		task.size(), in_task, in_bag.size(), shown, first, not bag_num, drag == null, back], not task.is_empty() and in_task
+		and in_bag.is_empty() and shown == int(task[first][0]) and not bag_num and drag == null and back)
 
 func _skill_chain(w) -> void:
 	var h = w.hud

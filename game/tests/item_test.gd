@@ -227,8 +227,11 @@ func _destroy() -> void:
 func _use() -> void:
 	var p = _player()
 	inv.add(p, CANNON_ITEM, 1)
-	var r = inv.use(1, p, _pos_of(p, CANNON_ITEM))
-	_check("Quest-Gegenstand benutzen: %s" % _code(r[0]), r[0] == Proto.Code.ITEM_NOT_USABLE)
+	# Quest-Gegenstände liegen in der Quest-Tasche (GUI-Fahrplan G6), nicht in der Tasche: dort gibt es nichts zu benutzen
+	var in_task = p["task"].values().any(func(e): return int(e[0]) == CANNON_ITEM)
+	_check("Quest-Gegenstand in der Quest-Tasche (%s), nicht in der Tasche (%d), gezählt %d" % [in_task, _pos_of(p, CANNON_ITEM),
+		_count(p, CANNON_ITEM)], in_task and _pos_of(p, CANNON_ITEM) < 0 and _count(p, CANNON_ITEM) == 1)
+	var r
 	inv.add(p, COCKTAIL, 2)
 	var exp0 = int(p["exp"])
 	r = inv.use(1, p, _pos_of(p, COCKTAIL))

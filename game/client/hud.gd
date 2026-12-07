@@ -291,7 +291,7 @@ const HIDE = {
 	"WinMain4": ["Img_AstrologyReverse", "Img_Combat_as01", "Img_Combat_as02", "Img_Combat_as03", "Img_Combat_as04"],
 	"Quest": ["Btn_SearchQuest", "Btn_Focus", "Txt_AutoHelp3", "Txt_AutoHelp2", "Btn_Delete", "Chk_Tree",
 		"Chk_FocusAll", "Btn_FindTask", "Btn_FindTask_1", "Lab_Guid", "Img_Guid"],
-	"Inventory": ["Rdo_TaskItem", "Rdo_BusinessItem", "Btn_Booth", "Btn_Arrange", "Btn_Seperate",
+	"Inventory": ["Rdo_BusinessItem", "Btn_Booth", "Btn_Arrange", "Btn_Seperate",
 		"Lab_Expand", "Scl_Item", "Img_FrameRealMoney", "Txt_RealMoney",
 		"Img_FrameBindMoney_Back", "Edt_Back", "Txt_GainSth", "Img_Packfull", "Edt_PackFull", "Txt_PackFull", "Btn_Setting",
 		"Btn_Lock", "Btn_Lua", "Btn_Storage", "Btn_QShopPack", "Img_FrameRealMoney_Bound", "Txt_RealMoney_Bound",
@@ -754,7 +754,8 @@ var _drag_item = -1 # aus der Tasche gezogen: in die Welt fallen gelassen -> zer
 var destroy_mode = false # Btn_Destroy: der nächste Linksklick auf einen Taschenplatz zerstört
 var _destroy_pending = {} # Win_Destroy offen: {pos, id, key}
 var me = {} # eigene Figur für Tooltips / Fenster: {name, level, race, class, gender, appearance}
-var inventory = {"size": 24, "bag": {}, "equip": {}} # Platz -> [ID, Anzahl] / Platz -> ID
+var inventory = {"size": 24, "bag": {}, "equip": {}, "task": {}, "task_size": 20} # Platz -> [ID, Anzahl] / Platz -> ID
+var inv_tab = "bag" # Reiter des Inventars: "bag" Normal (Rdo_NormalItem), "task" Quest (Rdo_TaskItem, GUI-Fahrplan G6)
 var equip_models: Callable = func(_e): return {} # {Platz: ID} -> {Platz: Modellpfad} (setzt die Welt)
 var _data_root = ""
 var _login_strings = {}
@@ -1794,6 +1795,11 @@ func _on_command(cmd: String, short: String) -> void:
 		INVENTORY:
 			if cmd in ["Btn_Close", "IDCANCEL"]:
 				close_window(INVENTORY)
+			elif cmd in ["Rdo_NormalItem", "Rdo_TaskItem"]:
+				inv_tab = "task" if cmd == "Rdo_TaskItem" else "bag"
+				set_destroy_mode(false)
+				hide_tooltip()
+				refresh_inventory()
 			elif cmd == "Btn_Destroy":
 				set_destroy_mode(not destroy_mode)
 		DESTROY:
@@ -2795,7 +2801,11 @@ func set_inventory(state: Dictionary) -> void:
 	var equip = {}
 	for e in state.get("equip", []):
 		equip[int(e[0])] = int(e[1])
-	inventory = {"size": int(state.get("size", 24)), "bag": bag, "equip": equip}
+	var task = {}
+	for e in state.get("task", []):
+		task[int(e[0])] = [int(e[1]), int(e[2])]
+	inventory = {"size": int(state.get("size", 24)), "bag": bag, "equip": equip, "task": task,
+		"task_size": int(state.get("task_size", 20))}
 	refresh_inventory()
 	refresh_lvup()
 	refresh_character()
@@ -2808,14 +2818,21 @@ func bag_items() -> Array:
 		out.append([pos, inventory["bag"][pos][0], inventory["bag"][pos][1]])
 	return out
 
+# Plätze des gezeigten Reiters: Tasche oder Quest-Tasche (CDlgInventory m_nShowIvtrItem)
+func shown_pack() -> Dictionary:
+	return inventory["task"] if inv_tab == "task" else inventory["bag"]
+
 func refresh_inventory() -> void:
 	var d = dlg(INVENTORY)
 	if d == null:
 		return
+	var pack = shown_pack()
+	var size = int(inventory["task_size"]) if inv_tab == "task" else int(inventory["size"])
 	for i in BAG_SLOTS:
-		var e = inventory["bag"].get(i, [0, 0])
-		_set_slot(d.item("Item_%02d" % i), e[0], e[1], i >= inventory["size"])
+		var e = pack.get(i, [0, 0])
+		_set_slot(d.item("Item_%02d" % i), e[0], e[1], i >= size)
 	d.set_text("Txt_BagNum", "%d/%d" % [inventory["bag"].size(), inventory["size"]])
+	d.show_item("Txt_BagNum", inv_tab == "bag") # nur beim Reiter Normal (UpdateItems: m_pTxt_BagNum->Show)
 	for row in [["Txt_Money%d", "money"], ["Txt_BindMoney%d", "bind_money"]]: # Gold- und Seelenmünzen (Z4)
 		var m = int(stats.get(row[1], 0))
 		d.set_text(row[0] % 3, str(m % 100))
@@ -2868,7 +2885,7 @@ func refresh_character() -> void:
 
 func _on_slot_input(event: InputEvent, kind: String, idx: int) -> void:
 	var mb = event as InputEventMouseButton
-	if mb == null or not mb.pressed:
+	if mb == null or not mb.pressed or (kind == "bag" and inv_tab == "task"): # Quest-Tasche: nur ansehen
 		return
 	if destroy_mode:
 		if mb.button_index == MOUSE_BUTTON_LEFT and kind == "bag" and inventory["bag"].has(idx):
@@ -2887,7 +2904,7 @@ func _on_slot_input(event: InputEvent, kind: String, idx: int) -> void:
 
 func _slot_drag(_at: Vector2, kind: String, idx: int):
 	var id = int(inventory["bag"].get(idx, [0, 0])[0]) if kind == "bag" else int(inventory["equip"].get(idx, 0))
-	if id == 0:
+	if id == 0 or (kind == "bag" and inv_tab == "task"):
 		return null
 	var pv = TextureRect.new()
 	pv.texture = items.icon(id) if items != null else null
@@ -2904,7 +2921,7 @@ func _slot_can_drop(_at: Vector2, data, kind: String, idx: int) -> bool:
 	if not data is Dictionary or not data.has("kind"):
 		return false
 	if kind == "bag":
-		return idx < inventory["size"] and not (data["kind"] == "bag" and data["idx"] == idx)
+		return inv_tab == "bag" and idx < inventory["size"] and not (data["kind"] == "bag" and data["idx"] == idx)
 	return data["kind"] == "bag" and items != null and items.info(int(data["id"]))["equip"] \
 		and (int(items.info(int(data["id"])).get("mask", 0)) & (1 << idx)) != 0
 
@@ -3810,11 +3827,11 @@ func _tooltip_panel(panel_name: String) -> PanelContainer:
 	return panel
 
 func _on_slot_hover(kind: String, idx: int) -> void:
-	var id = int(inventory["bag"].get(idx, [0, 0])[0]) if kind == "bag" else int(inventory["equip"].get(idx, 0))
+	var id = int(shown_pack().get(idx, [0, 0])[0]) if kind == "bag" else int(inventory["equip"].get(idx, 0))
 	if id == 0 or items == null:
 		hide_tooltip()
 		return
-	var count = int(inventory["bag"].get(idx, [0, 1])[1]) if kind == "bag" else 1
+	var count = int(shown_pack().get(idx, [0, 1])[1]) if kind == "bag" else 1
 	show_tooltip(items.tooltip(id, count, me, texts(), class_name_of), compare_text(id) if kind == "bag" else "")
 
 # Ausrüstungsvergleich (CECGameUIMan::GetCompareEquipDesc, GUI-Fahrplan G10): jedes angelegte Teil, dessen equip_mask sich mit der

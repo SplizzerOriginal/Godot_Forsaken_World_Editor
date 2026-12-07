@@ -5,7 +5,10 @@ extends RefCounted
 # (item_list, player_imp::EquipItem, gmatter_mine_imp). Daten: Plugin Server/item_templates.json
 # (tools/server_data/item_templates.gd aus der elements.data des Clients).
 # Zustand je Figur (players[...]): bag {Platz: [ID, Anzahl]} (Tabelle inventory, Ort 0, Plätze
-# 0 .. bag_size - 1), equip {Platz: ID} (Ort 1, Platz = EQUIP_INDEX_* = Bit in equip_mask).
+# 0 .. bag_size - 1), equip {Platz: ID} (Ort 1, Platz = EQUIP_INDEX_* = Bit in equip_mask), task {Platz: [ID, Anzahl]} (Ort 2,
+# TASK_SIZE Plätze): Quest-Gegenstände (task in der Vorlage, TASKMATTER_ESSENCE) liegen wie im Original im Task-Paket -
+# count_of / can_add / add / remove wählen das Paket nach dem Gegenstand; ältere Spielstände mit Quest-Gegenständen in der
+# Tasche werden beim Laden umgeräumt.
 #   add       stapelt bis pile (Stapelgröße der Vorlage), dann freie Plätze von vorn
 #   equip     Gegenstand aus der Tasche an seinen Platz (erstes Bit seiner equip_mask, bei mehreren
 #             Bits der erste freie); Bedingungen wie CECIvtrEquip: Stufe, Rasse (Bit), Klasse (Bit,
@@ -33,7 +36,7 @@ extends RefCounted
 # Wirkung ein Stück weg (use_up).
 # Zerstören (destroy, wie c2s_CmdDestroyItem): der ganze Stapel an pos, wenn dort id liegt und die Vorlage zerstörbar ist
 # (proc ohne PROC_NOT_DESTROYABLE 0x400, z.B. die Quest-Fackeln nicht).
-# Meldungen: inventory {size, bag: [[Platz, ID, Anzahl]], equip: [[Platz, ID]]}, use_end {pos, id, ok}, gather_end {id, ok,
+# Meldungen: inventory {size, bag: [[Platz, ID, Anzahl]], equip: [[Platz, ID]], task: [[Platz, ID, Anzahl]], task_size}, use_end {pos, id, ok}, gather_end {id, ok,
 # items: [[ID, Anzahl]]}; Ausrüstung für andere: player_equip {id, equip} (world.gd).
 # ====================================================
 
@@ -43,6 +46,8 @@ const PLUGIN_SERVER = "res://addons/PWE-Manager/Server/"
 const BAG_SIZE = 24 # Startvorlagen inventory_size
 const BAG = 0
 const EQUIP = 1
+const TASK = 2 # Quest-Tasche (Task-Paket, IL_TASK_INVENTORY; GUI-Fahrplan G6): Quest-Gegenstände (Vorlage mit task)
+const TASK_SIZE = 20 # IVTRSIZE_TASKPACK
 const EQUIP_SLOTS = 32
 const GATHER_SLACK = 1.5 # m zusätzlich zu max_distance (Lauf-Latenz)
 const GATHER_MOVE = 0.5 # m: weiter bewegt = abgebrochen (Sammeln und Benutzen)
@@ -104,16 +109,37 @@ func pile_of(id: int) -> int:
 func load_player(p: Dictionary) -> void:
 	p["bag"] = {}
 	p["equip"] = {}
+	p["task"] = {}
 	p["bag_size"] = BAG_SIZE
 	p["gather"] = {}
 	p["use"] = {}
-	var rows = db.query("SELECT location, pos, item_id, count FROM inventory WHERE character_id = ? AND location IN (?, ?)",
-		[p["id"], BAG, EQUIP])
+	var rows = db.query("SELECT location, pos, item_id, count FROM inventory WHERE character_id = ? AND location IN (?, ?, ?)",
+		[p["id"], BAG, EQUIP, TASK])
 	for r in (rows if rows != null else []):
-		if int(r["location"]) == BAG:
-			p["bag"][int(r["pos"])] = [int(r["item_id"]), int(r["count"])]
-		else:
-			p["equip"][int(r["pos"])] = int(r["item_id"])
+		match int(r["location"]):
+			BAG:
+				p["bag"][int(r["pos"])] = [int(r["item_id"]), int(r["count"])]
+			TASK:
+				p["task"][int(r["pos"])] = [int(r["item_id"]), int(r["count"])]
+			_:
+				p["equip"][int(r["pos"])] = int(r["item_id"])
+	# Quest-Gegenstände aus älteren Spielständen in die Quest-Tasche
+	var keys = p["bag"].keys()
+	keys.sort()
+	for pos in keys:
+		var e: Array = p["bag"][pos]
+		if is_task(e[0]) and can_add(p, [[e[0], e[1]]]):
+			p["bag"].erase(pos)
+			_delete(p, BAG, pos)
+			add(p, e[0], e[1])
+
+# Quest-Gegenstand (Quest-Tasche)?
+func is_task(id: int) -> bool:
+	return item(id).get("task", false)
+
+# Paket eines Gegenstands: [Schlüssel in p, Plätze, Ort in der Datenbank]
+func _pack(p: Dictionary, id: int) -> Array:
+	return ["task", TASK_SIZE, TASK] if is_task(id) else ["bag", int(p["bag_size"]), BAG]
 
 func state_of(p: Dictionary) -> Dictionary:
 	var bag = []
@@ -121,7 +147,12 @@ func state_of(p: Dictionary) -> Dictionary:
 	keys.sort()
 	for pos in keys:
 		bag.append([pos, p["bag"][pos][0], p["bag"][pos][1]])
-	return {"size": p["bag_size"], "bag": bag, "equip": equip_list(p["equip"])}
+	var task = []
+	var tkeys = p.get("task", {}).keys()
+	tkeys.sort()
+	for pos in tkeys:
+		task.append([pos, p["task"][pos][0], p["task"][pos][1]])
+	return {"size": p["bag_size"], "bag": bag, "equip": equip_list(p["equip"]), "task": task, "task_size": TASK_SIZE}
 
 static func equip_list(equip: Dictionary) -> Array:
 	var out = []
@@ -143,89 +174,101 @@ func equip_of(char_id: int) -> Dictionary:
 	return out
 
 func count_of(p: Dictionary, id: int) -> int:
+	var pack: Dictionary = p.get(_pack(p, id)[0], {})
 	var n = 0
-	for pos in p["bag"]:
-		if p["bag"][pos][0] == id:
-			n += p["bag"][pos][1]
+	for pos in pack:
+		if pack[pos][0] == id:
+			n += pack[pos][1]
 	return n
 
-func free_slot(p: Dictionary) -> int:
-	for i in p["bag_size"]:
-		if not p["bag"].has(i):
+# erster freier Platz der Tasche (key "bag") bzw. der Quest-Tasche ("task"), -1 = voll
+func free_slot(p: Dictionary, key: String = "bag") -> int:
+	var pack: Dictionary = p.get(key, {})
+	for i in (TASK_SIZE if key == "task" else int(p["bag_size"])):
+		if not pack.has(i):
 			return i
 	return -1
 
-# Passen die Gegenstände [[ID, Anzahl]] (mit Stapeln) in die Tasche?
+# Passen die Gegenstände [[ID, Anzahl]] (mit Stapeln) in Tasche und Quest-Tasche?
 func can_add(p: Dictionary, list: Array) -> bool:
-	var free = 0
-	for i in p["bag_size"]:
-		if not p["bag"].has(i):
-			free += 1
+	var free = {}
 	var room = {} # ID -> Platz in angefangenen Stapeln
-	for pos in p["bag"]:
-		var e: Array = p["bag"][pos]
-		room[e[0]] = room.get(e[0], 0) + maxi(0, pile_of(e[0]) - e[1])
+	for key in ["bag", "task"]:
+		var pack: Dictionary = p.get(key, {})
+		var size = TASK_SIZE if key == "task" else int(p["bag_size"])
+		free[key] = 0
+		for i in size:
+			if not pack.has(i):
+				free[key] += 1
+		for pos in pack:
+			var e: Array = pack[pos]
+			room[e[0]] = room.get(e[0], 0) + maxi(0, pile_of(e[0]) - e[1])
 	for it in list:
 		var id = int(it[0])
 		var n = int(it[1])
+		var key: String = _pack(p, id)[0]
 		var fit = mini(n, room.get(id, 0))
 		room[id] = room.get(id, 0) - fit
 		n -= fit
 		var pile = pile_of(id)
 		while n > 0:
-			if free == 0:
+			if free[key] == 0:
 				return false
-			free -= 1
+			free[key] -= 1
 			var put = mini(n, pile)
 			room[id] = room.get(id, 0) + pile - put
 			n -= put
 	return true
 
-# In die Tasche legen -> [[Platz, Anzahl]] (leer = kein Platz; vorher can_add prüfen)
+# In die Tasche (Quest-Gegenstände: Quest-Tasche) legen -> [[Platz, Anzahl]] (leer = kein Platz; vorher can_add prüfen)
 func add(p: Dictionary, id: int, count: int) -> Array:
 	var out = []
+	var where = _pack(p, id)
+	var pack: Dictionary = p[where[0]]
 	var pile = pile_of(id)
 	var left = count
-	var keys = p["bag"].keys()
+	var keys = pack.keys()
 	keys.sort()
 	for pos in keys:
-		var e: Array = p["bag"][pos]
+		var e: Array = pack[pos]
 		if left > 0 and e[0] == id and e[1] < pile:
 			var put = mini(left, pile - e[1])
 			e[1] += put
 			left -= put
-			_save(p, BAG, pos, id, e[1])
+			_save(p, where[2], pos, id, e[1])
 			out.append([pos, put])
 	while left > 0:
-		var pos = free_slot(p)
+		var pos = free_slot(p, where[0])
 		if pos < 0:
 			break
 		var put = mini(left, pile)
-		p["bag"][pos] = [id, put]
+		pack[pos] = [id, put]
 		left -= put
-		_save(p, BAG, pos, id, put)
+		_save(p, where[2], pos, id, put)
 		out.append([pos, put])
 	return out
 
 
-# Aus der Tasche nehmen (von hinten) -> entfernte Anzahl
+# Aus der Tasche bzw. Quest-Tasche nehmen (von hinten) -> entfernte Anzahl
 func remove(p: Dictionary, id: int, count: int) -> int:
+	var where = _pack(p, id)
+	var pack: Dictionary = p[where[0]]
 	var left = count
-	var keys = p["bag"].keys()
+	var keys = pack.keys()
 	keys.sort()
 	keys.reverse()
 	for pos in keys:
-		var e: Array = p["bag"][pos]
+		var e: Array = pack[pos]
 		if left <= 0 or e[0] != id:
 			continue
 		var take = mini(left, e[1])
 		e[1] -= take
 		left -= take
 		if e[1] <= 0:
-			p["bag"].erase(pos)
-			_delete(p, BAG, pos)
+			pack.erase(pos)
+			_delete(p, where[2], pos)
 		else:
-			_save(p, BAG, pos, id, e[1])
+			_save(p, where[2], pos, id, e[1])
 	return count - left
 
 

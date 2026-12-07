@@ -2695,9 +2695,11 @@ func equip_models(equip: Dictionary, race: int, cls: int, gender: int) -> Dictio
 func _bag_count(id: int) -> int:
 	var n = 0
 	if hud != null:
-		for pos in hud.inventory["bag"]:
-			if hud.inventory["bag"][pos][0] == id:
-				n += hud.inventory["bag"][pos][1]
+		for key in ["bag", "task"]: # Tasche und Quest-Tasche (GUI-Fahrplan G6)
+			var pack: Dictionary = hud.inventory.get(key, {})
+			for pos in pack:
+				if pack[pos][0] == id:
+					n += pack[pos][1]
 	return n
 
 func _set_inventory(data: Dictionary) -> void:

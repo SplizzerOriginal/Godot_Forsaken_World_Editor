@@ -19,6 +19,7 @@ extends SceneTree
 # Fertigkeits-Gegenstände (SKILLMATTER_ESSENCE mit cast_skill): cast [Fertigkeit, Stufe] (id_skill / level_skill), keep
 #   (permenent: wird nicht verbraucht), lv (require_level), cool (cool_time ms) - Benutzen wirkt die Fertigkeit
 #   (inventory.gd use -> skill_cast.gd cast_item), z.B. 44134 "Blut des Werwolfgottes" -> 4572 (Effekt 2886)
+# task: Quest-Gegenstand (TASKMATTER_ESSENCE) - liegt im Original im Task-Paket (IVTRTYPE_TASKPACK, 20 Plätze), nicht in der Tasche
 # proc (proc_type, wenn nicht 0): Bits wie CECIvtrItem PROC_*, z.B. 0x400 = nicht zerstörbar (inventory.gd destroy)
 # mines: Sammelpunkte (MINE_ESSENCE): t [min, max] s (time_min / time_max), dist (max_distance),
 #   task_in (Quest nötig), task_out (Quest, an die das Sammeln geht: CheckMining gibt den gesuchten
@@ -73,6 +74,8 @@ func _initialize() -> void:
 				mines[id] = _mine(r)
 			elif not items.has(id):
 				items[id] = _item(r, l["type"] == "EQUIPMENT_ESSENCE")
+				if l["type"] == "TASKMATTER_ESSENCE":
+					items[id]["task"] = true # Quest-Gegenstand: Quest-Tasche (Task-Paket, CECIvtrTaskItem; GUI-Fahrplan G6)
 				if l["type"] == "TASKDICE_ESSENCE":
 					_dice(items[id], r)
 				elif l["type"] == "SKILLMATTER_ESSENCE":
