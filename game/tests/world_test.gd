@@ -146,6 +146,7 @@ var failures = 0
 var other_pushes = []
 var _corrections = 0
 var _sk_cool = false # Hieb: Meldung cooldown gesehen
+const SECOND = 126 # zweite Fertigkeit der Kette (_skill_chain): Krieger 破魔斩
 var _sk_mp = [-1, -1] # Mana vor / nach der Wirkung (stats vor bzw. direkt nach cooldown)
 
 
@@ -2201,6 +2202,7 @@ func _skill_cast(w) -> void:
 	var hieb_late = _late_loads(w, hieb_files)
 	_check("Hieb ohne Nachladen: %d GFX / Klänge der Aktion vorab geladen, beim Zaubern nachgeladen %s" % [hieb_files.size(),
 		str(hieb_late)], not hieb_files.is_empty() and hieb_late.is_empty())
+	await _skill_chain(w)
 	w.stop_attack()
 	w.select_target(0)
 	# Statuseffekte (F3) im Client: Meldungen buffs, hit mit buff (nur Zahl, sofort), heal (grüne Zahl)
@@ -2225,6 +2227,79 @@ func _skill_cast(w) -> void:
 		await _start_skills(w)
 		await _passive_switch(w)
 		await _skill_window(w)
+
+# Fertigkeiten schnell nacheinander (Vermerk des Spielers 07.12.: dazwischen kam ein Normalangriff). Wie im Original holt der
+# Normalangriff erst aus (attack_point 0,7 s), eine Fertigkeit beendet ihn (melee_end), eine während des Zauberns gedrückte
+# beginnt direkt nach dessen Ende ohne Schlag dazwischen; danach greift die Figur wieder an (autoattack 0), erst nach dem Ausholen.
+# Zweite Fertigkeit 破魔斩 (126, 1 s; Blitzhieb 124 muss für das K-Fenster ungelernt bleiben); das Wildschwein ist dabei
+# unverwundbar (Testbefehl, Effekt 269), sonst tötet es schon Hieb (gut 480 Schaden)
+func _skill_chain(w) -> void:
+	var h = w.hud
+	var me = w.my_id
+	w.stop_attack()
+	var r = await w.session.debug_skill(SECOND, 1)
+	await _until(func(): return w.skill_info.has(str(SECOND)) and h.skill_state["skills"].has(SECOND), 3.0)
+	_seen(h, [SECOND])
+	var boar = _nearest(w, BOAR)
+	if r["code"] != Proto.Code.OK or boar == null:
+		_check("破魔斩 gelernt (%s), Wildschwein für die Kette" % str(r["code"]), false)
+		return
+	await _until(func(): return h.cool_fraction(122) == 0.0 and h.mana_ok(122) and h.mana_ok(SECOND), 20.0)
+	var bid: int = boar.id
+	w.select_target(bid)
+	await _until(func(): return w.target_id == bid, 3.0)
+	await w.session.debug_state(269, bid, 15000) # unverwundbar: Treffer ohne Schaden (hit immune)
+	var log = [] # [ms, Art, Fertigkeit]: Normalangriff-Treffer und Ende eigener Fertigkeiten
+	var watch = func(what, d):
+		if what == "hit" and int(d.get("src", 0)) == me and not d.has("buff"):
+			log.append([Time.get_ticks_msec(), "hit", int(d.get("skill", 0))])
+		elif what == "skill_end" and int(d.get("src", 0)) == me:
+			log.append([Time.get_ticks_msec(), "end", int(d.get("id", 0))])
+	ls.session.net.pushed.connect(watch)
+	var hits = func(from: int, to: int): return log.filter(func(e): return e[1] == "hit" and e[2] == 0 and e[0] >= from and e[0] <= to)
+	# 1. Normalangriff: der erste Schlag kommt erst nach dem Ausholen
+	w.attack_target(bid)
+	await _until(func(): return w.attacking == bid, 60.0)
+	var t0 = Time.get_ticks_msec()
+	await _until(func(): return not hits.call(t0, 1 << 62).is_empty(), 6.0)
+	var first = hits.call(t0, 1 << 62)
+	var wind = (int(first[0][0]) - t0) / 1000.0 if not first.is_empty() else -1.0
+	_check("Normalangriff holt aus: erster Schlag %.2f s nach dem Beginn (Original 0,7 s)" % wind, wind >= 0.6 and wind < 3.0)
+	# 2. Hieb im Angriff beendet ihn; 破魔斩 während Hieb gedrückt -> vorgemerkt
+	await _until(func(): return h.mana_ok(122) and h.mana_ok(SECOND), 10.0)
+	w.use_skill(122)
+	await _until(func(): return int(w.casting.get("id", 0)) == 122 and w.casting.has("end"), 5.0)
+	var ended = w.attacking == 0
+	w.use_skill(SECOND)
+	var queued = w.next_skill
+	await _until(func(): return log.any(func(e): return e[1] == "end" and e[2] == 122), 5.0)
+	var t_end = Time.get_ticks_msec()
+	for e in log:
+		if e[1] == "end" and e[2] == 122:
+			t_end = int(e[0])
+	await _until(func(): return int(w.casting.get("id", 0)) == SECOND and w.casting.has("end"), 5.0)
+	var t_next = Time.get_ticks_msec()
+	var between = hits.call(t_end, t_next)
+	_check("Hieb im Angriff beendet ihn (%s), 破魔斩 vorgemerkt (%d), beginnt %.2f s nach Hiebs Ende, Normalangriff dazwischen %d" % [
+		str(ended), queued, (t_next - t_end) / 1000.0, between.size()], ended and queued == SECOND and int(w.casting.get("id", 0)) == SECOND
+		and t_next - t_end < 500 and between.is_empty())
+	await _shot("19b_skill_chain")
+	# 3. danach Normalangriff (autoattack 0), wieder erst nach dem Ausholen - lebt das Wildschwein noch
+	await _until(func(): return log.any(func(e): return e[1] == "end" and e[2] == SECOND), 5.0)
+	var t_end2 = Time.get_ticks_msec()
+	for e in log:
+		if e[1] == "end" and e[2] == SECOND:
+			t_end2 = int(e[0])
+	var alive = is_instance_valid(boar) and not boar.dead
+	if alive:
+		await _until(func(): return not hits.call(t_end2, 1 << 62).is_empty() or not is_instance_valid(boar) or boar.dead, 4.0)
+	var after = hits.call(t_end2, 1 << 62)
+	var wind2 = (int(after[0][0]) - t_end2) / 1000.0 if not after.is_empty() else -1.0
+	_check("nach 破魔斩 greift die Figur wieder an (%s), erster Schlag %.2f s nach dem Ende%s" % [str(w.attacking == bid), wind2,
+		"" if alive else " (Wildschwein tot)"], alive and w.attacking == bid and wind2 >= 0.6 and wind2 < 3.0)
+	ls.session.net.pushed.disconnect(watch)
+	w.stop_attack()
+	await _until(func(): return not w.buffs.has(bid), 16.0) # Unverwundbar vorbei (die Meldung buffs käme sonst später dazwischen)
 
 # Anzeige der Statuseffekte (F4) mit Meldungen wie vom Server: Mentaler Fokus (64, Stärkung, 2 min) und 3 x
 # Verteidigung reduziert (646, Schwächung, 15 s) an der eigenen Figur, Brennen (583, Sichtbar-Index 8) am gewählten

@@ -26,7 +26,9 @@ extends RefCounted
 #            noch Ziel-Effekte (hit mit immune).
 # Umgesetzt (usable): Angriff / Fluch (type 1 / 3) auf ein Monster (approach 0 / 11), Stärkung (type 2) auf einen
 # Spieler bzw. sich selbst (approach 0) oder nur sich selbst (approach 5 Punkt), von Hand (use 2), ohne Bewegung
-# (move_mode 0) oder mit Ansturm zum Ziel (move_mode 1). Der Normalangriff pausiert während des Zauberns.
+# (move_mode 0) oder mit Ansturm zum Ziel (move_mode 1). Normalangriff: eine Fertigkeit mit Zauberzeit beendet ihn
+# (session_normal_attack::Mutable, Antwort melee_end), Fertigkeiten mit autoattack 0 (AUTOATTACK_ACTIVATE) lassen den
+# Client danach neu angreifen; ein Angriff, der während des Zauberns kommt, wartet und holt danach erst aus (combat.gd).
 # Ziel (_resolve, wie CECHostPlayer beim Einsetzen): Stärkungen treffen den gewählten Spieler in Sicht, ohne ihn
 # (kein Ziel, ein Monster, Zielart 5) die eigene Figur; sie machen keinen Schaden, ihre Ziel-Effekte gehen ohne
 # Treffer-Wurf auf das Ziel. Flüche, deren Formeln weder ratio noch damage setzen (64 von 68 im Dump), machen keinen
@@ -47,6 +49,7 @@ extends RefCounted
 const Proto = preload("../common/protocol.gd")
 const Expr = preload("skill_expr.gd")
 const Buffs = preload("buffs.gd")
+const Combat = preload("combat.gd")
 const PLUGIN_SERVER = "res://addons/PWE-Manager/Server/"
 const MIN_TIME = 50 # ms je Prozedur (Skill::FirstRun / Run)
 # Fertigkeiten ohne Aktion im Client: Gebet (1958) hat im Dump 2013 dieselbe Aktion 祈祷_* wie Segen der Menschen (2497,
@@ -240,7 +243,13 @@ func _begin(peer: int, p: Dictionary, sk: Dictionary, level: int, ctx: Dictionar
 		ctx[k] = DEFAULTS[k]
 	p["cast"] = c
 	c["next"] = now + _run_proc(sk, c, 0)
+	# eine Fertigkeit mit Zauberzeit beendet den Normalangriff (AddSession: session_normal_attack::Mutable -> EndCurSession),
+	# Sofort-Fertigkeiten lassen ihn hier laufen; danach greift der Client neu an, wenn sie es will (autoattack 0)
 	var a: Dictionary = p.get("attack", {})
+	var melee_end = int(sk["time_type"]) != 2 and int(a.get("id", 0)) != 0
+	if melee_end:
+		Combat.stop(p)
+		a = p["attack"]
 	if not a.is_empty():
 		a["next"] = maxf(float(a.get("next", 0.0)), (now + total) / 1000.0)
 	var act = act_of(sk, ctx)
@@ -249,7 +258,10 @@ func _begin(peer: int, p: Dictionary, sk: Dictionary, level: int, ctx: Dictionar
 		" (Gegenstand %d)" % int(c["item"]["id"]) if c.has("item") else ""])
 	if c["done"]:
 		_perform(peer, p, sk, c, nm, o)
-	return [Proto.Code.OK, {"id": id, "time": total, "act": act}]
+	var data = {"id": id, "time": total, "act": act}
+	if melee_end:
+		data["melee_end"] = true # der Client vergisst seinen Normalangriff
+	return [Proto.Code.OK, data]
 
 # Fertigkeits-Gegenstand (SKILLMATTER_ESSENCE, inventory.gd use): wirkt seine Fertigkeit (cast [ID, Stufe]) wie
 # CECHostPlayer::UseItem -> CastSkill, ohne dass die Figur sie kennt. Nur Stärkungen (type 2): Ziel ist die eigene Figur
@@ -379,6 +391,10 @@ func tick() -> void:
 		var idx = int(c["idx"]) + 1
 		if idx >= sk["procs"].size():
 			p.erase("cast")
+			var a: Dictionary = p.get("attack", {})
+			if int(a.get("id", 0)) != 0: # der Normalangriff beginnt neu: erst ausholen (eine gleich folgende Fertigkeit
+				# beendet ihn wie im Original ohne Schlag; session_normal_attack::Mutable)
+				a["next"] = maxf(float(a.get("next", 0.0)), now / 1000.0 + Combat.PLAYER_ATTACK_POINT)
 			_to_viewers(p, p["pos"], "skill_end", {"src": p["id"], "id": c["id"], "ok": true}, true)
 			log_line.call("Fertigkeit: %s fertig mit %d" % [p["name"], c["id"]])
 			continue

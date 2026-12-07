@@ -12,8 +12,8 @@ extends RefCounted
 #             (Meisterschaft / Widerstand gibt es noch nicht), begrenzt auf 0,3 - 2
 # Werte: Spieler stats.attr (Klasse, Stufe, Ausrüstung), Monster ihre Vorlage + lvlup * (Stufe - level[0])
 # (npc_templates.json; Krit-Werte dort in %).
-# Normalangriff (attack {id}): Spieler greift sein Ziel alle PLAYER_ATTACK_INTERVAL s an (nicht während er
-# eine Fertigkeit zaubert, skill_cast.gd), solange es lebt und in Reichweite ist (Waffe attack_range, sonst die der Klasse, + halbe Größe des Monsters +
+# Normalangriff (attack {id}): Spieler greift sein Ziel nach PLAYER_ATTACK_POINT s Ausholen alle PLAYER_ATTACK_INTERVAL s
+# an (nicht während er eine Fertigkeit zaubert, danach wieder erst nach dem Ausholen, skill_cast.gd), solange es lebt und in Reichweite ist (Waffe attack_range, sonst die der Klasse, + halbe Größe des Monsters +
 # RANGE_SLACK); attack_stop beendet es (Bewegung). Das Tempo kommt im Original aus dem Normalangriff-
 # Skill (wskill-Daten fehlen in den Quellen): hier fest.
 # Monster: angegriffen -> Ziel ist der Angreifer (Aggro), aggressive Monster greifen Spieler in Sicht
@@ -50,6 +50,9 @@ const Proto = preload("../common/protocol.gd")
 const Buffs = preload("buffs.gd")
 const PLUGIN_SERVER = "res://addons/PWE-Manager/Server/"
 const PLAYER_ATTACK_INTERVAL = 2.0
+# Ausholzeit bis zum ersten Schlag (session_normal_attack: Timer attack_point, erst dann NormalAttack; Spieler
+# playertemplate.cpp default_attack_point 0,7 s); eine Fertigkeit in dieser Zeit beendet den Angriff ohne Schlag (Mutable)
+const PLAYER_ATTACK_POINT = 0.7
 const MONSTER_ATTACK_INTERVAL = 2.0 # template_loader.cpp: attack_cycle 2 s (Trefferpunkt 0,8 s) - so lange steht das Monster
 const RANGE_SLACK = 1.0 # m
 const PLAYER_RADIUS = 0.5
@@ -165,10 +168,12 @@ func attack(peer: int, p: Dictionary, id: int) -> Array:
 		buffs.end_event(p, Buffs.END_ATTACK)
 	var now = Time.get_ticks_msec() / 1000.0
 	var keep = p.get("attack", {})
-	p["attack"] = {"id": id, "next": maxf(now, float(keep.get("next", 0.0)))}
+	if int(keep.get("id", 0)) == id: # greift dieses Ziel schon an (NormalAttackObject: nichts Neues)
+		return [Proto.Code.OK, {"id": id, "interval": PLAYER_ATTACK_INTERVAL, "range": player_range(p)}]
+	p["attack"] = {"id": id, "next": maxf(now + PLAYER_ATTACK_POINT, float(keep.get("next", 0.0)))}
 	return [Proto.Code.OK, {"id": id, "interval": PLAYER_ATTACK_INTERVAL, "range": player_range(p)}]
 
-func stop(p: Dictionary) -> void:
+static func stop(p: Dictionary) -> void:
 	var a = p.get("attack", {})
 	if not a.is_empty():
 		p["attack"] = {"id": 0, "next": a.get("next", 0.0)}

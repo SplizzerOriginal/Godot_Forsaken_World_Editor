@@ -339,6 +339,7 @@ var _skills_state = {} # world_ready skills (für einen neu gebauten HUD)
 var skill_info = {} # "ID" -> Werte der bekannten Fertigkeiten vom Server (mp, time, cool, cast, act ...)
 var cooldowns = {} # ID -> [Ende ms, Dauer ms] (gemeinsam mit hud.gd)
 var casting = {} # eigenes Zaubern: {id, time, end, name, target, pos, cancel_sent}; {pending} wartet auf Antwort
+var next_skill = 0 # während des Zauberns gedrückte Fertigkeit: beginnt gleich nach dessen Ende (use_skill)
 var _casts = {} # Figuren-ID -> {act, start, skill}: Aktion der letzten Fertigkeit (Treffer-Effekte)
 var buffs = {} # Figuren- / Monster-ID -> [[Effekt, Stapel, Ende ms (0 = ohne Ende), Dauer ms, light]] (Statuseffekte)
 var seals = {} # eigene Siegel (Meldung seal): root, silent, melee, idle, diet, disarm, invincible -> bool
@@ -3176,7 +3177,7 @@ func use_skill(id: int, tries: int = 0) -> void:
 		code = Proto.Code.SKILL_SEALED
 	elif hud.needs_weapon(id):
 		code = Proto.Code.NEED_WEAPON
-	elif not casting.is_empty() or not gathering.is_empty():
+	elif casting.has("item") or not gathering.is_empty():
 		code = Proto.Code.SKILL_BUSY
 	elif hud.cool_fraction(id) > 0.0:
 		code = Proto.Code.SKILL_COOLDOWN
@@ -3190,6 +3191,14 @@ func use_skill(id: int, tries: int = 0) -> void:
 		return
 	if code != Proto.Code.OK:
 		hud.add_system(Proto.text(code, login.language))
+		return
+	# Während des Zauberns vormerken: im Original geht sie gleich an den Server, der sie hinter die laufende stellt (AddSession:
+	# session_skill wartet in der Liste) und direkt nach deren Ende beginnt, ohne Normalangriff dazwischen; hier schickt sie
+	# _skill_end. Eine spätere ersetzt die vorgemerkte, dieselbe zählt nicht; solange die Antwort aussteht, zählt kein Druck
+	# (CastSkill: IsWaitingSkillPrtcl)
+	if not casting.is_empty():
+		if casting.has("end") and int(casting["id"]) != id:
+			next_skill = id
 		return
 	if i.get("bless", false): # Stärkung: gewählter Spieler, sonst (kein Ziel, Monster, nur-selbst) die eigene Figur
 		var friend = target_kind == "player" and remotes.has(target_id) and not i.get("self", false)
@@ -3266,6 +3275,8 @@ func _start_skill(id: int, tid: int) -> void:
 	if r["data"].get("off", false): # war schon an (der Server hat ihn ausgeschaltet)
 		casting = {}
 		return
+	if r["data"].get("melee_end", false):
+		attacking = 0 # der Server hat den Normalangriff beendet (eine Fertigkeit ersetzt ihn)
 	var i: Dictionary = skill_info.get(str(id), {})
 	var t = int(r["data"].get("time", i.get("time", 0)))
 	var act = _weapon_act(str(i.get("act", "")))
@@ -3283,6 +3294,8 @@ func _start_skill(id: int, tid: int) -> void:
 
 # Fertigkeits-Gegenstand (Antwort von item_use mit skill, B17): Zaubern wie _start_skill, Name des Gegenstands im Balken
 func _item_cast(d: Dictionary) -> void:
+	if d.get("melee_end", false):
+		attacking = 0
 	var id = int(d.get("skill", 0))
 	var t = int(d.get("time", 0))
 	var act = _weapon_act(str(d.get("act", "")))
@@ -3330,22 +3343,29 @@ func _skill_end(d: Dictionary) -> void:
 		return
 	var was = casting
 	casting = {}
+	var next = next_skill
+	next_skill = 0
 	if hud == null:
 		return
 	hud.set_progress("", 0.0)
-	if not d.get("ok", false):
+	var ok = d.get("ok", false)
+	if not ok:
 		player.stop_once()
 		if attack_fx != null:
 			attack_fx.stop_events(player)
 		hud.add_system(hud.texts()["skill_stopped"])
-		return
-	if str(was.get("act", "")).contains("循环"):
+	elif str(was.get("act", "")).contains("循环"):
 		player.stop_once() # Schleifen-Aktion (Stadtportal) endet mit dem Zaubern
 		if attack_fx != null:
 			attack_fx.stop_events(player)
+	# AUTOATTACK_ACTIVATE (autoattack 0): danach Normalangriff aufs Ziel, auch nach einem Abbruch (OnMsg_Host_Stop_Skill /
+	# OnMsg_Self_Skill_Interrupted: ChangeToMelee -> NormalAttackObject); er holt erst aus (combat.gd PLAYER_ATTACK_POINT)
 	var tid = int(was.get("target", 0))
-	if skill_info.get(str(was.get("id", 0)), {}).get("auto", false) and attacking == 0 and npcs.has(tid) and not npcs[tid].dead:
-		_start_attack(tid) # AUTOATTACK_ACTIVATE: danach Normalangriff
+	if skill_info.get(str(was.get("id", 0)), {}).get("auto", false) and attacking == 0 and not player.dead and npcs.has(tid) \
+			and not npcs[tid].dead:
+		_start_attack(tid)
+	if next != 0 and ok: # vorgemerkte Fertigkeit: nach dem Angriff geschickt, beginnt sie vor seinem ersten Schlag
+		use_skill(next)
 
 # Eine andere Figur zaubert (skill_start)
 func _other_skill(d: Dictionary) -> void:
