@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars, skill-book skills in the skill window, potions for main-quest and skill-book skills, monsters stay on the ground, fewer corpse knock-backs</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars, skill-book skills in the skill window, potions for main-quest and skill-book skills, monsters stay on the ground, fewer corpse knock-backs, health and mana potions</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -72,6 +72,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
   character's race and class normally get from the main quests (race skills, the vampire's *Vampire* form, *Basic Soul
   Catching*, …; the faith choice at level 60 stays a choice), and the *Trank des Wissens* unseals every class skill of the
   skill books from EXP scrolls at its highest book level, whatever the character's level.
+
+**Potions**
+- Health and mana potions work like in the original: right-clicking a potion in the bag restores part of its amount at once
+  and the rest in three more steps every 3 seconds (with the regeneration icon in the effect bar), then that kind of potion
+  cools down for 10 seconds. The *Erhalten* tab of Shylia's Market now offers a free health and a free mana potion matching
+  the character's level, 100 at a time and as often as wanted. Potions with a reserve (*Lebensquell*, *Lebensnektar*, …) do
+  not work yet. *Lebenskraft* and *Kräftig* in that tab only look like potions; they are tokens without an effect.
 
 **Swimming**
 - Characters swim and dive like in the original: as soon as the water is deeper than the character's wading depth (1.3 m

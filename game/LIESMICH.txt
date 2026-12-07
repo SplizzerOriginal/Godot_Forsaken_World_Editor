@@ -595,6 +595,11 @@ In der Welt
   Glaubenswahl ab Stufe 60 bleibt eine Wahl), der zweite alle Klassen-Fertigkeiten der Fertigkeitsbücher aus
   EXP-Schriftrollen auf ihrer höchsten Buch-Stufe, unabhängig von der Figurenstufe. Fertigkeiten, die es nur aus Büchern
   gibt, stehen bis dahin grau im K-Fenster ("Buch", der Tooltip nennt die Stufe des ersten Buchs).
+  Lebens- und Manatränke: im Reiter "Erhalten" von Shylias Markt gratis und beliebig oft je 100 Stück, die Sorte
+  passend zur Stufe der Figur (Einfacher ... Ultimativer Lebens- / Manatrank). Rechtsklick trinkt: sofort ein Teil, dann
+  drei weitere Gaben alle 3 s (Symbol in der Effektleiste), danach 10 s Abklingzeit je Sorte, wie im Original. Die Tränke
+  mit Vorrat (Lebensquell, Lebensnektar ...) gehen noch nicht. "Lebenskraft" und "Kräftig" in diesem Reiter sind keine
+  Tränke, sondern Marken (Quest-Gegenstände ohne Wirkung); ihre Tagesquests hängen an einem Zeitplan des Servers.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
   s10 Elfen / Steinmenschen, s11 Kindred, s31 Werwölfe. Der Map-Import holt seit Schritt 7 auch
   die Modelle der NPCs und Monster der Map (res://ECM_Import/models/...). Bei einer früher
