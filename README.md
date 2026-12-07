@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand</summary>
+<summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class</summary>
 
 **Interface**
 - Entering an area shows its name at the top of the screen for five seconds, like the original (also when entering the
@@ -31,10 +31,30 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Names above NPCs and characters use the original font at a fixed screen size with a thin shadow instead of large bold
   text with a thick outline; text shadows in windows (chat and others) are as thin as in the original.
 
+- The top bar and the EXP bar run across the whole screen like in the original. The EXP bar sits at the bottom edge with
+  its 20 ticks and a marker at the next EXP section; hovering it shows the current EXP and the EXP needed for the next
+  level. Chat, quick bar and minimap sit right on top of it.
+- The interface now grows with the window (the original scale, the smaller of width / 1024 and height / 768) instead of
+  staying at 1024 × 768 size on large screens. The new *UI* tab of the settings adds an interface size slider (50–150 %)
+  and the original *Equipment comparison* check box: hovering equipment in the bag shows the equipped piece of the same
+  slot in a second box beside the tooltip.
+- Windows only catch clicks on their frame or their controls, as in the original. The empty area of the menu buttons at
+  the top right no longer blocks the upper slots of the right quick bar, and its small cross moves the bar again.
+- The arrows of the bottom and right quick bar open two more quick bars each (above and to the left), as in the original;
+  the lock keeps skills in the bars (no dragging out, no dropping onto a used slot).
+- Hovering a link (NPC, monster or item in the quest tracker and quest windows) shows the hand cursor.
+- An open area map follows the character into the next area, e.g. from a town or hall into the land outside, as long as
+  it shows the character's own area.
+- Quest items go into their own quest bag (the *Quest* tab of the inventory, 20 slots) instead of filling the bag.
 - The basic actions (normal attack, cancel casting, pick up, …) can be dragged from the *Basics* tab of the skill window
   onto the quick bars and used from there with their key.
 - Switching between the *Basics* and class tabs of the skill window keeps the window where it is instead of moving it to
   the screen centre; the round "+" buttons for learning the next skill level are round again instead of oval.
+
+**Quests**
+- Quest rewards only include items for the character's own class, race, gender and level, as in the original: a priest
+  no longer gets the trousers of every other class from a main quest. Quests with several reward groups to choose from
+  give only the first one until a choice window exists, and reward items with a chance are rolled like in the original.
 
 **Swimming**
 - Characters swim and dive like in the original: as soon as the water is deeper than the character's wading depth (1.3 m

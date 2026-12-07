@@ -58,8 +58,9 @@ Aufbau
                           der Map über Plugin MAP/angelica_movemap.gd, Suche in einem Thread)
   client/hud.gd           Spiel-Oberfläche der Welt aus <Skin>gameui (Kopf, Ziel, Schnellleisten,
                           Chat, Minimap, Quest-Verfolgung, Quest-Fenster, NPC-Fenster, Menüleisten,
-                          Systemmenü Win_Quit, Einstellungen Win_SettingSystem, Statuseffekte Win_Buff und im
-                          Ziel-Fenster, Gebietskarte Win_MidMap mit M)
+                          Systemmenü Win_Quit, Einstellungen Win_SettingSystem / Win_SettingVideo, Statuseffekte
+                          Win_Buff und im Ziel-Fenster, Gebietskarte Win_MidMap mit M, EXP-Balken Win_ExpBar,
+                          Schnellleisten 0 - 5)
   client/audio.gd         Klang-Busse Musik / Effekte / Umgebung nach den Einstellungen (wie SetGameVolume), legt neue
                           Klang-Spieler von "Master" auf "Effekte" bzw. die Klangpunkte der Map auf "Umgebung"
   client/music.gd         Hintergrundmusik und Umgebungsklang (CELBackMusic): Login-Musik, Gebietsmusik aus
@@ -570,6 +571,16 @@ In der Welt
   wie im Original, wo Laufen das Zaubern nicht abbricht. Fertigkeiten gehen direkt nacheinander: eine, die während des
   Zauberns gedrückt wird, beginnt gleich danach, ohne Normalangriff dazwischen. Wie im Original beendet eine Fertigkeit
   einen laufenden Normalangriff, und der Normalangriff holt 0,7 s aus, bevor er zuschlägt.
+  Oberfläche (GUI-Fahrplan G1 - G12): die obere Leiste und der EXP-Balken laufen über die ganze Breite (EXP-Balken unten mit
+  20 Teilstrichen und Marke am nächsten Abschnitt, Tooltip mit aktueller EXP und EXP bis zur nächsten Stufe), Chat,
+  Schnellleiste und Minikarte sitzen darauf. Die Oberfläche wächst mit dem Fenster (min(Breite / 1024, Höhe / 768)), unter
+  Einstellung -> Reiter "UI" lässt sich ihre Größe ändern (50 - 150 %), dort auch "Ausrüstungsvergleich" (Tooltip zeigt
+  daneben das angelegte Teil am selben Platz). Dialoge fangen Klicks nur über ihrem Rahmen bzw. ihren Steuerelementen wie
+  im Original. Schnellleisten: das Kreuz verschiebt die rechte Leiste, die Pfeile öffnen je zwei weitere Leisten (ohne
+  Tasten), das Schloss verhindert Herausziehen und Überschreiben. Über Links (NPC, Monster, Gegenstand) zeigt der Zeiger
+  die Hand. Die offene Gebietskarte des eigenen Gebiets wechselt mit der Figur ins nächste Gebiet. Quest-Gegenstände liegen
+  in einer eigenen Quest-Tasche (Reiter "Quest" im Inventar, 20 Plätze); Quest-Belohnungen gibt es nur für die eigene
+  Klasse, Rasse, Geschlecht und Stufe (bei mehreren Belohnungsgruppen nur die erste).
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
