@@ -779,6 +779,7 @@ func _quests(w) -> void:
 	_check("Werte: Stufe 2, 50 / 140 EXP (Balken %.0f %%)" % h.dlg("ExpBar").item("Pro_Exp").value, w.info.get("exp") == 50
 		and int(h.stats.get("level", 1)) == 2 and absf(h.dlg("ExpBar").item("Pro_Exp").value - 100.0 * 50 / 140) < 1.0)
 	_exp_bar(h)
+	await _bars_and_links(w)
 	await _until(func(): return vestry.quest_icon != null and vestry.quest_icon.visible, 3.0)
 	_check("Lady Vestry bietet die Folgequest an (Symbol)", vestry.quest_icon != null and vestry.quest_icon.visible)
 	# Folgequest annehmen
@@ -2260,6 +2261,75 @@ func _exp_bar(h) -> void:
 	mark.mouse_exited.emit()
 	_check("EXP-Marke %.0f %%, Tooltip '%s'" % [mark.value, tip.replace("\n", " | ")], is_equal_approx(mark.value, 100.0)
 		and tip.contains("50") and tip.contains("140") and not h.tooltip_text().contains("140"))
+
+# GUI-Fahrplan G12: Treffer wie AUIManager (leere Fläche von Win_Main3 fängt keine Klicks auf die rechte Leiste), Kreuz
+# verschiebt die rechte Leiste, Pfeile öffnen die Zusatzleisten (zu -> eine -> beide -> zu), Schloss sperrt das Herausziehen
+func _bars_and_links(w) -> void:
+	var h = w.hud
+	var q1 = h.dlg("QuickBar1")
+	var slot: Control = q1.item("Sc_11")
+	var at: Vector2 = slot.get_global_transform_with_canvas() * (slot.size / 2.0)
+	_check("rechte Leiste F2 frei: Win_Main3 fängt dort nichts, die Leiste schon", not h.dlg("WinMain3").hit(at) and q1.hit(at))
+	var mv: Control = q1.item("Img_Move")
+	var from = q1.position
+	var grab: Vector2 = mv.get_global_transform_with_canvas() * (mv.size / 2.0)
+	_check("Kreuz der rechten Leiste trifft die Leiste", mv.visible and q1.hit(grab))
+	var press = InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.global_position = grab
+	q1._gui_input(press)
+	var move = InputEventMouseMotion.new()
+	move.button_mask = MOUSE_BUTTON_MASK_LEFT
+	move.global_position = grab + Vector2(-60, 40)
+	q1._gui_input(move)
+	var release = InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.global_position = move.global_position
+	q1._gui_input(release)
+	_check("am Kreuz verschoben (%s -> %s)" % [from, q1.position], q1.position.x < from.x and q1.position.y > from.y)
+	var states = []
+	for i in 3:
+		h.dlg("QuickBar1").send("Btn_QBVExtra")
+		await _frames(1)
+		states.append(h.extra_bars_shown("QuickBar1"))
+	h.dlg("QuickBar1").send("Btn_QBVExtra")
+	await _frames(2)
+	var q4 = h.dlg("QuickBar4")
+	_check("Pfeil der rechten Leiste: %s (Leiste 4 links daneben: %s)" % [states, q4.position], states == [1, 2, 0]
+		and h.extra_bars_shown("QuickBar1") == 1 and is_equal_approx(q4.position.x + q4.size.x, q1.position.x))
+	h.dlg("QuickBar1").send("Btn_QBVExtra")
+	h.dlg("QuickBar1").send("Btn_QBVExtra")
+	q1.position = from
+	h.dlg("QuickBar0").send("Btn_QBVExtra")
+	await _frames(2)
+	var q0 = h.dlg("QuickBar0")
+	var q2 = h.dlg("QuickBar2")
+	_check("Pfeil der unteren Leiste: Leiste 2 mittig darüber (%s)" % q2.position, q2.visible
+		and is_equal_approx(q2.position.y + q2.size.y, q0.position.y) and h.dlg("QuickBar2").item("Lab_20").text == "")
+	h.dlg("QuickBar0").send("Btn_QBVExtra")
+	h.dlg("QuickBar0").send("Btn_QBVExtra")
+	# Schloss: ein belegter Platz lässt sich nicht herausziehen und nimmt nichts auf, ein leerer schon
+	var full = -1
+	var empty = -1
+	for i in 10:
+		if h.skill_at("bar0", i) != 0 and full < 0:
+			full = i
+		elif h.skill_at("bar0", i) == 0 and empty < 0:
+			empty = i
+	var sid = int(h.skill_list()[0]) if not h.skill_list().is_empty() else 0
+	var data = {"skill": sid, "from": "skill", "idx": 0}
+	h.dlg("QuickBar0").item("Chk_Lock").button_pressed = true
+	var locked = h.bars_locked()
+	var drag_locked = h._skill_drag(Vector2.ZERO, "bar0", full) if full >= 0 else null
+	var drop_full = h._skill_can_drop(Vector2.ZERO, data, "bar0", full) if full >= 0 else false
+	var drop_empty = h._skill_can_drop(Vector2.ZERO, data, "bar0", empty) if empty >= 0 else true
+	h.dlg("QuickBar0").item("Chk_Lock").button_pressed = false
+	var drag_free = h._skill_drag(Vector2.ZERO, "bar0", full) if full >= 0 else {}
+	h._drag_shortcut = Vector2i(-1, -1)
+	_check("Schloss: gesperrt %s, Ziehen %s / frei %s, auf belegt %s, auf leer %s (Platz %d / %d)" % [locked,
+		drag_locked != null, drag_free != null, drop_full, drop_empty, full, empty], locked and full >= 0
+		and drag_locked == null and drag_free != null and not drop_full and drop_empty and not h.bars_locked())
 
 func _skill_chain(w) -> void:
 	var h = w.hud

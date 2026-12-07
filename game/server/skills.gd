@@ -35,7 +35,7 @@ const AUTO_LEARN_LEVEL = 20 # bis zu dieser Figurenstufe lernt die Figur ihre Kl
 # Verwandlung). Werwolf-Verwandlung je Geschlecht: [männlich, weiblich].
 const RACE_SKILLS = {1: [2497, 1958], 2: [2498, 1959], 3: [2500, 1961], 4: [2501, 1962, 2510], 5: [2499, 1960],
 	6: [4214, 4582, [4215, 4216]]}
-const BARS = 2
+const BARS = 6 # Win_QuickBar0 - 5 (0 unten, 1 rechts, 2 / 3 über 0, 4 / 5 links von 1; GUI-Fahrplan G12)
 const SLOTS = 10
 
 var db

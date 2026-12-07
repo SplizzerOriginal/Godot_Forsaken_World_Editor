@@ -214,8 +214,11 @@ const ACTION_CMD = {"walk": 0, "assist": 1, "attack": 2, "pickup": 3, "interrupt
 const NEW_SKILLS = "Skill_LearnNew" # Win_NewSKill
 const SKILL_SLOTS = 15
 const NEW_SLOTS = 16
-const BAR_DIALOGS = ["QuickBar0", "QuickBar1"] # Leiste 0 unten, 1 rechts
+# Leiste 0 unten, 1 rechts; 2 / 3 über Leiste 0 und 4 / 5 links von Leiste 1 öffnet der Pfeil Btn_QBVExtra der Leiste
+# (CDlgQuickBar0 / 1::OnCommand_extra: zu -> eine -> beide -> zu), sie folgen ihr (OnTick / OnEventMouseMove_XpImg)
+const BAR_DIALOGS = ["QuickBar0", "QuickBar1", "QuickBar2", "QuickBar3", "QuickBar4", "QuickBar5"]
 const BAR_SLOTS = 10
+const BAR_EXTRA = {"QuickBar0": ["QuickBar2", "QuickBar3"], "QuickBar1": ["QuickBar4", "QuickBar5"]}
 const BUFF = "Buff" # Win_Buff
 const BUFF_SLOTS = 40 # Img_Buff0 - 39 (CDlgBuff BUFF_COUNT)
 const BUFF_PER_LINE = 10
@@ -768,7 +771,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 			return "Dialog-Liste gameui fehlt"
 	for short in SHOWN + TARGETS.values() + [MENU, NPC, QUEST, QUEST_DES, INVENTORY, CHARACTER, PROGRESS, REVIVE, SKILLS, NEW_SKILLS,
 			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, MIDMAP, TRANSFER,
-			ZONE]:
+			ZONE] + BAR_DIALOGS.slice(2):
 		var d = aui.dialog(_dialog_file(short))
 		if d == null:
 			warnings.append("Dialog %s fehlt" % _dialog_file(short))
@@ -803,6 +806,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	_setup_midmap()
 	_setup_transfer()
 	_setup_exp_bar()
+	_apply_bar_lock.call_deferred() # Schloss aus den Einstellungen (world_screen.gd setzt settings nach setup)
 	for w in aui.warnings:
 		warnings.append(w)
 	return ""
@@ -1220,6 +1224,7 @@ func _update_buff_times() -> void:
 		_on_buff_hover(_buff_hover[0], _buff_hover[1])
 
 func _process(delta: float) -> void:
+	_place_extra_bars()
 	if _zone_left > 0.0:
 		_zone_left -= delta
 		if _zone_left <= 0.0:
@@ -1601,6 +1606,12 @@ func close_menu() -> void:
 		aui.hide_dialog(dialogs[MENU])
 
 func _on_command(cmd: String, short: String) -> void:
+	if cmd == "Btn_QBVExtra" and BAR_EXTRA.has(short):
+		toggle_extra_bars(short)
+		return
+	if cmd == "Chk_Lock" and short == "QuickBar0":
+		set_bars_locked(dlg(short).is_checked("Chk_Lock"))
+		return
 	match short:
 		"Chat":
 			if cmd == "speak":
@@ -2778,9 +2789,15 @@ func _setup_skills() -> void:
 				nm.clip_text = true
 				nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 				nm.size.x = 96
-	for kind in ["skill", "new", "bar0", "bar1"]:
+	for kind in ["skill", "new"] + range(BAR_DIALOGS.size()).map(func(b): return "bar%d" % b):
 		for i in {"skill": _view_slots, "new": NEW_SLOTS}.get(kind, BAR_SLOTS):
 			_prep_skill(skill_control(kind, i), kind, i)
+	# Zusatzleisten 2 - 5 haben keine Tasten (LKEY_HP_SHORTCUT_20 - 59 ohne Belegung): Beschriftung leer
+	for b in range(2, BAR_DIALOGS.size()):
+		var bar_dlg = dlg(BAR_DIALOGS[b])
+		for i in BAR_SLOTS:
+			if bar_dlg != null and bar_dlg.item("Lab_%02d" % (b * BAR_SLOTS + i)) != null:
+				bar_dlg.set_text("Lab_%02d" % (b * BAR_SLOTS + i), "")
 	for short in [SKILLS, BASE_SKILLS]:
 		_setup_tabs(dlg(short))
 	_setup_basic()
@@ -3400,7 +3417,7 @@ func _on_skill_hover(kind: String, idx: int) -> void:
 
 func _skill_drag(_at: Vector2, kind: String, idx: int):
 	var id = skill_at(kind, idx)
-	if id == 0:
+	if id == 0 or (kind.begins_with("bar") and bars_locked()):
 		return null
 	var pv = TextureRect.new()
 	pv.texture = basic_icon(command_action(id)) if id < 0 else (skills.icon(id) if skills != null else null)
@@ -3414,7 +3431,9 @@ func _skill_drag(_at: Vector2, kind: String, idx: int):
 	return {"skill": id, "from": kind, "idx": idx}
 
 # Passive Fertigkeiten wirken von selbst und kommen auf keine Leiste
-func _skill_can_drop(_at: Vector2, data, kind: String, _idx: int) -> bool:
+func _skill_can_drop(_at: Vector2, data, kind: String, idx: int) -> bool:
+	if kind.begins_with("bar") and bars_locked() and skill_at(kind, idx) != 0:
+		return false # gesperrt: nur leere Plätze nehmen etwas auf (DlgDragDrop: !GetShortcut(iSlot) || !bLockQuickBar)
 	return kind.begins_with("bar") and data is Dictionary and data.has("skill") \
 		and (command_action(int(data["skill"])) != "" or skill_state["skills"].has(int(data["skill"]))) \
 		and not skill_info.get(str(int(data["skill"])), {}).get("passive", false)
@@ -3437,6 +3456,69 @@ func _skill_drop(_at: Vector2, data, kind: String, idx: int) -> void:
 		skills_seen([id])
 		skills_seen_requested.emit([id])
 
+# ====================================================
+# WEITERE SCHNELLLEISTEN, SCHLOSS (GUI-Fahrplan G12)
+# ====================================================
+# Pfeil Btn_QBVExtra: zu -> erste Zusatzleiste -> beide -> zu (bShowTab des Originals)
+func toggle_extra_bars(short: String) -> void:
+	var extra: Array = BAR_EXTRA.get(short, [])
+	var a = dlg(extra[0]) if extra.size() > 0 else null
+	var b = dlg(extra[1]) if extra.size() > 1 else null
+	if a == null or b == null:
+		return
+	var idx = (2 if a.visible else 0) | (1 if b.visible else 0)
+	var show = [[true, false], [false, false], [true, true], [false, false]][idx]
+	for i in 2:
+		var d = [a, b][i]
+		if show[i]:
+			aui.show_dialog(d)
+		else:
+			aui.hide_dialog(d)
+	_place_extra_bars()
+	refresh_bars()
+
+func extra_bars_shown(short: String) -> int:
+	var n = 0
+	for e in BAR_EXTRA.get(short, []):
+		if dlg(e) != null and dlg(e).visible:
+			n += 1
+	return n
+
+# Zusatzleisten an ihrer Leiste: 2 / 3 mittig darüber, 4 / 5 links daneben, senkrecht mittig (wie OnTick des Originals)
+func _place_extra_bars() -> void:
+	var q0 = dlg("QuickBar0")
+	var q2 = dlg("QuickBar2")
+	var q3 = dlg("QuickBar3")
+	if q0 != null and q2 != null and q2.visible:
+		q2.position = Vector2(q0.position.x + floorf((q0.size.x - q2.size.x + 2.0) / 2.0), q0.position.y - q2.size.y)
+		if q3 != null and q3.visible:
+			q3.position = Vector2(q0.position.x + floorf((q0.size.x - q3.size.x + 2.0) / 2.0), q2.position.y - q3.size.y)
+	var q1 = dlg("QuickBar1")
+	var q4 = dlg("QuickBar4")
+	var q5 = dlg("QuickBar5")
+	if q1 != null and q4 != null and q4.visible:
+		q4.position = Vector2(q1.position.x - q4.size.x, q1.position.y + floorf((q1.size.y - q4.size.y + 2.0) / 2.0))
+		if q5 != null and q5.visible:
+			q5.position = Vector2(q4.position.x - q5.size.x, q1.position.y + floorf((q1.size.y - q5.size.y + 2.0) / 2.0))
+
+func _apply_bar_lock() -> void:
+	var q = dlg("QuickBar0")
+	if q != null:
+		q.check_item("Chk_Lock", bars_locked())
+
+func bars_locked() -> bool:
+	return bool(_settings().value("quickbar_lock"))
+
+# Chk_Lock (CDlgQuickBar0::OnCommand_Lock): gilt für alle Leisten und bleibt gespeichert
+func set_bars_locked(on: bool) -> void:
+	var s = _settings()
+	if bool(s.value("quickbar_lock")) != on:
+		s.set_value("quickbar_lock", on)
+		s.save()
+	var q = dlg("QuickBar0")
+	if q != null:
+		q.check_item("Chk_Lock", on)
+
 # Aus einer Schnellleiste gezogen und nirgends abgelegt: Platz leeren
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DRAG_END and _drag_shortcut.x >= 0:
@@ -3454,7 +3536,7 @@ func _notification(what: int) -> void:
 # Liegt der Punkt (Bildschirm) über einem offenen Fenster der Oberfläche?
 func over_window(at: Vector2) -> bool:
 	for d in dialogs.values():
-		if d.visible and d.get_global_rect().has_point(at):
+		if d.hit(at):
 			return true
 	return _talent_dlg != null and _talent_dlg.visible and _talent_dlg.get_global_rect().has_point(at)
 

@@ -14,7 +14,9 @@ extends Control
 # Tab / Umschalt+Tab springt zwischen den sichtbaren Eingabefeldern in Dialog-Reihenfolge
 # (TabStop); beim Zeigen bekommt ein Feld mit "DEFAULT_" im Namen den Fokus.
 # Verschieben wie AUIDialog (m_bCanMove, Vorgabe an; CanMove="false" im XML schaltet es ab): linke Maustaste auf den Dialog
-# selbst (nicht auf ein Steuerelement) und ziehen; ohne CanOutOfWindow bleibt er ganz im Fenster. below: Dialog oder
+# selbst (Rahmen oder ein Steuerelement, das den Klick nicht selbst nimmt, z.B. das Kreuz Img_Move der rechten
+# Schnellleiste) und ziehen; Treffer wie AUIManager (_has_point: ohne Rahmen nur über sichtbaren Steuerelementen,
+# Anomaly nach der Deckkraft des Rahmens); ohne CanOutOfWindow bleibt er ganz im Fenster. below: Dialog oder
 # Steuerelement eines Dialogs, unter dem aui_manager.gd diesen beim Zeigen anordnet (z.B. "Konto anlegen" unter dem
 # Login-Kasten). fill_screen: füllt die ganze Oberfläche wie CDlgLoading::OnShowDialog (fit); fill_width: nur die Breite
 # (fit_width, obere Leiste und EXP-Balken).
@@ -38,6 +40,9 @@ var _base_rects = {} # Steuerelement -> Lage und Größe aus dem XML (für fit)
 var _drag_from = Vector2.ZERO # Maus relativ zum Dialog beim Greifen
 var _dragging = false
 var content: Control
+var anomaly = false # Anomaly: mit Rahmen fangen nur dessen deckende Pixel die Maus (AUIDialog::IsInHitArea)
+var _frame: Control # Rahmen des Dialogs (Kind "Frame" des Inhalts) oder null
+var _frame_img: Image # Bild des Rahmens für Anomaly (erst beim ersten Treffertest gelesen)
 var builder # angelica_ui_builder.gd (Farbcodes -> BBCode), setzt aui_manager.gd
 var _items = {} # Name -> Steuerelement
 var _edits: Array = [] # LineEdit in Dialog-Reihenfolge
@@ -52,12 +57,51 @@ func setup(p_content: Control) -> void:
 	background = content.get_meta("background_dialog", false)
 	can_move = bool(content.get_meta("can_move", true))
 	can_out_of_window = bool(content.get_meta("can_out_of_window", false))
+	anomaly = bool(content.get_meta("anomaly", false))
+	_frame = content.get_node_or_null("Frame") as Control
 	size = content.size
-	mouse_filter = MOUSE_FILTER_IGNORE
+	# Treffer wie AUIManager: die Steuerelemente zuerst, sonst der Dialog selbst nach _has_point (Rahmen bzw. sichtbares
+	# Steuerelement); der Inhalt fängt nichts mehr über seine ganze Fläche (sonst schluckte z.B. die leere Fläche von
+	# Win_Main3 die Klicks auf die rechte Schnellleiste darunter, GUI-Fahrplan G12)
+	mouse_filter = MOUSE_FILTER_STOP
+	content.mouse_filter = MOUSE_FILTER_IGNORE
 	visible = false
 	add_child(content)
 	_collect(content)
 	content.gui_input.connect(_on_frame_input)
+
+func _gui_input(event: InputEvent) -> void:
+	_on_frame_input(event)
+
+# Trifft der Punkt p (Pixel des Dialogs) den Dialog? Wie AUIManager::OnMouseMsg / AUIDialog::IsInHitArea: mit Rahmen die
+# ganze Fläche (Anomaly: nur deckende Pixel des Rahmens), ohne Rahmen (oder daneben) nur ein sichtbares Steuerelement
+func _has_point(p: Vector2) -> bool:
+	if _frame != null and _frame.visible and Rect2(Vector2.ZERO, size).has_point(p):
+		if not anomaly or _frame_alpha(p) > 0.0:
+			return true
+	for c in content.get_children():
+		if c is Control and c != _frame and c.visible and Rect2(c.position, c.size).has_point(p):
+			return true
+	return false
+
+# Punkt im Fenster (Koordinaten der Leinwand, z.B. Mausposition) -> trifft er den sichtbaren Dialog?
+func hit(at: Vector2) -> bool:
+	return visible and is_visible_in_tree() and _has_point(get_global_transform_with_canvas().affine_inverse() * at)
+
+func _frame_alpha(p: Vector2) -> float:
+	var tex: Texture2D = _frame.get("texture")
+	if tex == null:
+		return 1.0
+	if _frame_img == null:
+		_frame_img = tex.get_image()
+		if _frame_img == null:
+			return 1.0
+		if _frame_img.is_compressed():
+			_frame_img.decompress()
+	var q = (p - _frame.position) / _frame.size.max(Vector2.ONE) * Vector2(_frame_img.get_size())
+	var x = clampi(int(q.x), 0, _frame_img.get_width() - 1)
+	var y = clampi(int(q.y), 0, _frame_img.get_height() - 1)
+	return _frame_img.get_pixel(x, y).a
 
 func open() -> void:
 	visible = true
