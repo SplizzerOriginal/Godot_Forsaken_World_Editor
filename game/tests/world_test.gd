@@ -2926,6 +2926,10 @@ func _skill_window(w) -> void:
 	_check("K: Buch-Fertigkeiten %s, erste '%s' grau (%s), kein Plus, Tooltip-Hinweis '%s' (%s)" % [str(books), book_lv,
 		str(sym.modulate if sym != null else "-"), book_hint, str(book_tip.contains(book_hint))], books.size() >= 2 and book_lv == t["skill_tome"]
 		and sym != null and sym.modulate.r < 0.5 and not d.is_shown("Btn_%d" % (bi + 1)) and book_tip.contains(book_hint))
+	if shots != "": # Bild: ans Ende der Liste (die Buch-Fertigkeiten), dann zurück
+		h._scroll_view(10000.0)
+		await _shot("24c_book_skills")
+		h._scroll_view(-10000.0)
 	(d.item("Rdo_Race") as BaseButton).button_pressed = true # der kopierte Reiter schaltet selbst um
 	await _frames(2)
 	var race_ids = h._view_ids.filter(func(x): return int(x) != 0)
@@ -3322,6 +3326,7 @@ func _free_potions(w) -> void:
 	var got = h._lvup_entries.filter(func(e): return e.has("potion")).map(func(e): return int(e.get("custom", 0)))
 	var idx = h._lvup_entries.map(func(e): return int(e.get("custom", 0))).find(want[0]) + 1
 	var names = got.map(func(id): return d.get_text("Name_%d" % (h._lvup_entries.map(func(e): return int(e.get("custom", 0))).find(id) + 1)))
+	await _shot("28_free_potions")
 	_check("Erhalten: Gratis-Tränke %s %s für Stufe %d (erwartet %s), Knopf frei" % [str(got), str(names), level, str(want)],
 		got == want and idx > 0 and names == want.map(func(id): return str(w.item_data.info(id)["name"]))
 		and (d.item("Btn_%d" % idx) as BaseButton).disabled == false)
