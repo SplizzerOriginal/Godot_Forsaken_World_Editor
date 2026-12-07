@@ -424,8 +424,13 @@ func knock_back_pos(pos: Vector3, dir: Vector2, dist: float) -> Vector3:
 		a += step
 	return last
 
-# Höhe beim Umherlaufen: auf derselben Ebene bleiben (Boden der Wegekarte), sonst wie bisher derselbe Abstand zum Gelände
+# Höhe beim Laufen: auf derselben Ebene bleiben (Boden der Wegekarte), sonst wie bisher derselbe Abstand zum Gelände; ohne
+# Höhen der Map (Server/data/<Ordner> ohne terrain.cfg) cur_y - _step gibt dann die Höhe zwischen Ort und Ziel (das Ziel
+# einer Verfolgung liegt auf der Höhe des Spielers, combat.gd). Früher brach das in Maps ohne Höhen mit einem Fehler ab
+# (terrain null) und die Monster liefen beim Verfolgen in den Boden (Rattenwolf-Ausbeuter in s1).
 func _walk_y(x: float, z: float, cur_y: float, home: Vector3) -> float:
+	if terrain == null:
+		return cur_y
 	var fl = floor_y(x, z, cur_y)
 	return fl if not is_nan(fl) else terrain.height(x, z) + (home.y - terrain.height(home.x, home.z))
 
@@ -439,10 +444,11 @@ func _step(o: Dictionary, dt: float) -> void:
 		o["to"] = null
 		o["speed"] = 0.0
 	else:
+		var y = lerpf(pos.y, to.y, step / flat.length())
 		flat = flat.normalized() * step
 		pos.x += flat.x
 		pos.z += flat.y
-		pos.y = _walk_y(pos.x, pos.z, pos.y, o["home"])
+		pos.y = _walk_y(pos.x, pos.z, y if terrain == null else pos.y, o["home"])
 	o["pos"] = pos
 	var c = _cell(pos)
 	if c != o["cell"]:

@@ -402,6 +402,8 @@ func _fight(nm, o: Dictionary, now: float) -> void:
 		if o["to"] == null or last == null or (last as Vector3).distance_to(p["pos"]) > CHASE_REPATH:
 			if nm.terrain != null:
 				goal.y = nm.terrain.height(goal.x, goal.z) + (home.y - nm.terrain.height(home.x, home.z))
+			else:
+				goal.y = p["pos"].y # Map ohne Höhen: auf der Höhe des Spielers (sein Client stellt ihn auf den Boden)
 			o["to"] = goal
 			o["speed"] = maxf(0.3, mp["run"] + float(o.get("speed_add", 0.0)))
 			o["dir"] = atan2(flat.x, flat.y)

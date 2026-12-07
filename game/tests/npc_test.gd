@@ -7,7 +7,9 @@ extends SceneTree
 # Prüft: Anzahl wie die aktiven Gebiete, jede Figur in ihrem Gebiet und auf dem Terrain, Lady Vestry
 # (erste Menschen-Quest) an ihrem Platz, Stufen aus der Vorlage, Sichtgitter = Abstandsrechnung,
 # Umherlaufen nur mit Spieler in der Nähe und nur um den Geburtsort, Tod und Respawn nach der Zeit
-# mit neuer ID, gleicher Zufallsstart -> gleiche Welt.
+# mit neuer ID, gleicher Zufallsstart -> gleiche Welt. Ohne Höhen (Map ohne terrain.cfg) läuft ein Monster ohne Fehler von
+# seiner Höhe zu der des Ziels; s1 hat Höhen (Rattenwolf-Ausbeuter 21 im Kobold-Lager auf dem Gelände, 07.12.: dort liefen
+# die Monster beim Verfolgen in den Boden).
 # Ende: "NPC-TEST OK" (Exit 0) oder "NPC-TEST FEHLER" (Exit 1).
 # ====================================================
 
@@ -39,6 +41,8 @@ func _initialize() -> void:
 	_view(nm)
 	_wander(nm)
 	_respawn(nm)
+	_no_heights()
+	_s1_heights(spawn_builder)
 	var again = _new_map()
 	var same = true
 	for id in nm.objects:
@@ -52,6 +56,42 @@ func _initialize() -> void:
 	else:
 		print("NPC-TEST FEHLER: %d von %d Prüfungen" % [failures, checks])
 	quit(0 if failures == 0 else 1)
+
+# Map ohne Höhen: _step (Verfolgen, Heimweg) geht von der eigenen Höhe gleichmäßig zur Höhe des Ziels, ohne Fehler
+func _no_heights() -> void:
+	var nm = Npcs.new("s9", templates, {"next": Proto.NPC_ID_BASE})
+	nm.load_spawns(data, "s9", null, 0.0, SEED)
+	var o = null
+	for x in nm.objects.values():
+		if not x["npc"] and not x.get("mine", false):
+			o = x
+			break
+	if o == null:
+		_check("ohne Höhen: ein Monster", false)
+		return
+	var start: Vector3 = o["pos"]
+	o["to"] = start + Vector3(8.0, 2.0, 0.0)
+	o["speed"] = 4.0
+	nm._step(o, 1.0)
+	var mid: Vector3 = o["pos"]
+	nm._step(o, 1.0)
+	_check("ohne Höhen: Verfolgen von %s nach +8 m / +2 m: Mitte %.2f m höher, am Ziel %s" % [str(start), mid.y - start.y, str(o["pos"])],
+		absf(mid.y - start.y - 1.0) < 0.01 and (o["pos"] as Vector3).is_equal_approx(start + Vector3(8.0, 2.0, 0.0)) and o["to"] == null)
+
+# s1 (Port Kalaires und Umgebung) mit Höhen: kein Rattenwolf-Ausbeuter (21) unter dem Gelände
+func _s1_heights(spawn_builder) -> void:
+	var t = load(PLUGIN_SERVER + "heightmap.gd").new()
+	var err = t.load_dir(spawn_builder.server_dir().path_join("data/s1"))
+	if err != "":
+		_check("Höhen von s1 (%s)" % err, false)
+		return
+	var nm = Npcs.new("s1", templates, {"next": Proto.NPC_ID_BASE})
+	nm.load_spawns(load(PLUGIN_SERVER + "npcgen.gd").new().read(spawn_builder.npcgen_path("s1")), "s1", t, 0.0, SEED)
+	var rats = nm.objects.values().filter(func(x): return int(x["tid"]) == 21)
+	var under = rats.filter(func(x): return x["pos"].y < t.height(x["pos"].x, x["pos"].z) - 0.05)
+	var above = rats.filter(func(x): return x["pos"].y > t.height(x["pos"].x, x["pos"].z) + 0.5) # Box-Gebiete (Plattformen)
+	_check("Höhen von s1: %d Rattenwolf-Ausbeuter, %d unter dem Gelände, %d darüber (Box-Gebiete)" % [rats.size(), under.size(), above.size()],
+		rats.size() >= 10 and under.is_empty())
 
 func _new_map():
 	var nm = Npcs.new("s9", templates, {"next": Proto.NPC_ID_BASE})

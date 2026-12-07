@@ -203,7 +203,7 @@ func set_dir(dir: float) -> void:
 func move_to(pos: Vector3, to: Vector3, p_speed: float) -> void:
 	var flat = Vector2(to.x - pos.x, to.z - pos.z)
 	if flat.length() <= 0.01: # Halt des Servers (Ziel = Ort, z.B. am Ziel angekommen, um anzugreifen): stehen, laufende
-		position = pos # Aktion (Angriff) nicht abschneiden
+		position = Vector3(pos.x, _ground(pos.x, pos.y, pos.z), pos.z) # Aktion (Angriff) nicht abschneiden; auf den Boden wie beim Laufen
 		var was_moving = target != null
 		target = null
 		if was_moving and _idle_end <= 0.0:
