@@ -53,7 +53,7 @@ func start(data_root: String) -> String:
 		return ""
 	started = true
 	_t0 = Time.get_ticks_msec()
-	mode = "threads" if threads_ok() else "aus"
+	mode = "threads" if threads_ok() and not "--fx_store=aus" in OS.get_cmdline_user_args() else "aus" # Vergleich: Prüfstand P8
 	if mode == "aus":
 		done = true
 		finished.emit()

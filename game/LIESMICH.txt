@@ -98,6 +98,10 @@ Aufbau
                           "Bot-Test" in der Leiste SERVER
   tests/login_test.gd     Test des Logins im Spielstil (18 Prüfungen), braucht einen Server
   tests/char_test.gd      Test von Figurenauswahl und -erstellung, braucht einen Server
+  tests/fx_bench.gd       Effekt-Prüfstand (Performance-Fahrplan-2 P8, kein Teil von run_all): Magier Stufe 80 bei den Wildschweinen
+                          in s9 zaubert Feuerball, Eispfeil, Arktische Wut, Finsterer Schutz je 3 Mal, eine Kriegerin daneben Hieb,
+                          Blitzschläger, Böser Wächter; je Zauber längstes Bild, Bilder > 33 ms, Pipeline-Übersetzungen, Nachladen,
+                          Treffer (--fx_store=aus, --vsync=aus, --out=<json>); braucht einen Testserver mit debug_commands
   tests/world_test.gd     Test der Welt mit NPCs, HUD, Quests, Autoroute, Inventar, Kampf, Fertigkeiten, Shylias Markt, Gegenständen, Quest-Popups, Quest-Würfeln mit Ort und GFX, Fertigkeiten ohne Nachladen, Einstellungen und Musik, Gebietskarte, Teleportstein, Weltwechsel, Autoroute über Teleporter (222 Prüfungen), braucht einen Server und die
                           importierte s9 (mit dem Map-Import ab Schritt 7, sonst fehlen die Modelle)
   tests/skill_data_test.gd  Test der Fertigkeiten-Daten (9 Prüfungen: Formeln, Effekte, Startfertigkeiten
