@@ -1880,6 +1880,7 @@ func _setup_quest() -> void:
 	var head = d.item("Txt_QuestItem") as RichTextLabel
 	if head != null:
 		head.meta_clicked.connect(_on_link)
+		_watch_links(head)
 		head.meta_underlined = false
 	for i in 4:
 		d.show_item("Img_Item%d" % i, false)
@@ -2082,6 +2083,7 @@ func _setup_trace() -> void:
 	_trace_label.add_theme_constant_override("outline_size", 3)
 	_trace_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	_trace_label.meta_clicked.connect(_on_link)
+	_watch_links(_trace_label)
 	_trace_label.gui_input.connect(_on_trace_input)
 	tree.get_parent().add_child(_trace_label)
 	tree.visible = false
@@ -2099,6 +2101,7 @@ func _setup_trace() -> void:
 		var head = des.item("Txt_QuestItem") as RichTextLabel
 		if head != null:
 			head.meta_clicked.connect(_on_link)
+			_watch_links(head)
 			head.meta_underlined = false
 
 # entries: quest_data.gd trace() (id, name, part, goal, talk, npc, done)
@@ -2205,6 +2208,23 @@ func _link_markers(c, color: String) -> void:
 	if not c.meta_clicked.is_connected(_on_link):
 		c.meta_clicked.connect(_on_link)
 		c.meta_underlined = false
+		_watch_links(c)
+
+# Zeiger über einem Link (NPC / Monster / Gegenstand / Koordinate): Hand wie CDlgBase::OnEventMap (GetLinkItem ->
+# RES_CUR_HAND); world_screen.gd fragt link_hovered beim Setzen des Zeigers (GUI-Fahrplan G2)
+var link_hovered = false
+
+func _watch_links(c: RichTextLabel) -> void:
+	if c.has_meta("link_watch"):
+		return
+	c.set_meta("link_watch", true)
+	c.meta_hover_started.connect(_on_link_hover.bind(true).unbind(1))
+	c.meta_hover_ended.connect(_on_link_hover.bind(false).unbind(1))
+	c.mouse_exited.connect(_on_link_hover.bind(false))
+	c.visibility_changed.connect(_on_link_hover.bind(false))
+
+func _on_link_hover(on: bool) -> void:
+	link_hovered = on
 
 func _on_link(meta) -> void:
 	var m = str(meta)

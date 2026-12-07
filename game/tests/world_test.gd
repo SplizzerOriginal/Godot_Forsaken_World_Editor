@@ -2262,8 +2262,9 @@ func _exp_bar(h) -> void:
 	_check("EXP-Marke %.0f %%, Tooltip '%s'" % [mark.value, tip.replace("\n", " | ")], is_equal_approx(mark.value, 100.0)
 		and tip.contains("50") and tip.contains("140") and not h.tooltip_text().contains("140"))
 
-# GUI-Fahrplan G12: Treffer wie AUIManager (leere Fläche von Win_Main3 fängt keine Klicks auf die rechte Leiste), Kreuz
-# verschiebt die rechte Leiste, Pfeile öffnen die Zusatzleisten (zu -> eine -> beide -> zu), Schloss sperrt das Herausziehen
+# GUI-Fahrplan G12 / G2: Treffer wie AUIManager (leere Fläche von Win_Main3 fängt keine Klicks auf die rechte Leiste), Kreuz
+# verschiebt die rechte Leiste, Pfeile öffnen die Zusatzleisten (zu -> eine -> beide -> zu), Schloss sperrt das Herausziehen;
+# Hand-Zeiger über einem Link der Verfolgung
 func _bars_and_links(w) -> void:
 	var h = w.hud
 	var q1 = h.dlg("QuickBar1")
@@ -2330,6 +2331,15 @@ func _bars_and_links(w) -> void:
 	_check("Schloss: gesperrt %s, Ziehen %s / frei %s, auf belegt %s, auf leer %s (Platz %d / %d)" % [locked,
 		drag_locked != null, drag_free != null, drop_full, drop_empty, full, empty], locked and full >= 0
 		and drag_locked == null and drag_free != null and not drop_full and drop_empty and not h.bars_locked())
+	# Hand über einem Link der Verfolgung
+	h._trace_label.meta_hover_started.emit("npc:1")
+	w._update_cursor()
+	var cur = w.login.get("cursor")
+	var hand = cur.kind if cur != null else -1
+	h._trace_label.meta_hover_ended.emit("npc:1")
+	w._update_cursor()
+	_check("Hand über einem Link (%d), danach wieder normal (%d)" % [hand, cur.kind if cur != null else -1],
+		cur != null and hand == LoginScreen.GameCursor.HAND and cur.kind == LoginScreen.GameCursor.NORMAL)
 
 func _skill_chain(w) -> void:
 	var h = w.hud

@@ -1863,12 +1863,13 @@ func _update_ring() -> void:
 # Mauszeiger über der Welt (Bug-Fahrplan B3) wie CECHostPlayer::EstimateCursor: unter dem Zeiger ein Sammelpunkt -> dig0 +
 # cursor_type, wenn er sammelbar ist (ohne task_in oder mit dieser Quest, CanGatherMatter), ein Dienst-NPC -> talk, ein
 # lebendes Monster -> attack (AttackableJudge; Figuren sind ohne PK nicht angreifbar), sonst normal; über der Oberfläche
-# (hover_id 0, player.hover_screen außerhalb) ebenso normal. Gedrückte Maustaste über der Welt: Zeiger weg (local_player.gd)
+# (hover_id 0, player.hover_screen außerhalb) ebenso normal, über einem Link der Oberfläche die Hand (hud.link_hovered,
+# GUI-Fahrplan G2). Gedrückte Maustaste über der Welt: Zeiger weg (local_player.gd)
 func _update_cursor() -> void:
 	var c = login.get("cursor") if login != null else null
 	if c == null:
 		return
-	c.set_kind(cursor_kind(hover_id))
+	c.set_kind(GameCursor.HAND if hud != null and hud.link_hovered else cursor_kind(hover_id))
 
 func cursor_kind(id: int) -> int:
 	var n = npcs.get(id) if id != 0 else null
