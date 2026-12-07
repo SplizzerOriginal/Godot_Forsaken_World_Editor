@@ -9,7 +9,10 @@
 #                 <Ebene>.prmap / .pdhmap, MAP/angelica_movemap.gd) - der Server setzt damit Spawns in Gelände-Gebieten
 #                 wie path_finding::GetValidPos auf die begehbare Ebene (Höhlen- und Stadtböden über dem Gelände, Bug-
 #                 Fahrplan B2). Die Wegekarten des Servers (PfMap.cfg, .rmap / .dhmap) haben ein älteres Format.
-# Aufruf: python3 server_files.py <config-Ordner> <Server/data> s9 s10 s11 s31 [--client=<Stock-PWE-Client>]
+#   --no-bht      ohne map.bht: der Server braucht nur Höhen und Wegekarte (die Kollision ist eine Ausweichlösung des
+#                 Clients, wenn die Gebäude-Liste der Map fehlt; 254 MB für alle Maps). So kamen am 07.12. die Höhen der
+#                 übrigen 16 Maps dazu (Monster liefen dort ohne Höhen beim Verfolgen in den Boden).
+# Aufruf: python3 server_files.py <config-Ordner> <Server/data> s9 s10 s11 s31 [--client=<Stock-PWE-Client>] [--no-bht]
 import json
 import os
 import re
@@ -23,7 +26,7 @@ def needed_hmaps(cfg_text):
     return ["%d.hmap" % (i + 1) for i in range(rows * cols)]
 
 
-def copy_folder(src_root, dst_root, folder):
+def copy_folder(src_root, dst_root, folder, bht=True):
     src = os.path.join(src_root, folder)
     dst = os.path.join(dst_root, folder)
     if not os.path.isdir(src):
@@ -31,7 +34,7 @@ def copy_folder(src_root, dst_root, folder):
         return 0
     os.makedirs(os.path.join(dst, "map"), exist_ok=True)
     total = 0
-    names = ["map.bht", "terrain.cfg"]
+    names = (["map.bht"] if bht else []) + ["terrain.cfg"]
     cfg = os.path.join(src, "terrain.cfg")
     if os.path.exists(cfg):
         with open(cfg, encoding="latin-1") as f:
@@ -75,10 +78,11 @@ def copy_movemaps(client_root, dst_root, folder, maps_json):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     opts = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
+    bht = "--no-bht" not in sys.argv[1:]
     if len(args) < 3:
         print(__doc__ or "python3 server_files.py <config-Ordner> <Server/data> <Ordner> ... [--client=<Ordner>]")
         sys.exit(1)
-    total = sum(copy_folder(args[0], args[1], f) for f in args[2:])
+    total = sum(copy_folder(args[0], args[1], f, bht) for f in args[2:])
     if "client" in opts:
         maps_json = os.path.join(os.path.dirname(os.path.abspath(args[1])), "maps.json")
         total += sum(copy_movemaps(opts["client"], args[1], f, maps_json) for f in args[2:])
