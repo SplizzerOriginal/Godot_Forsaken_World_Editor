@@ -334,7 +334,7 @@ func _skills(c: Session, data: Dictionary) -> void:
 	_check("Stadtportal auf Platz 6", await c.shortcut(0, 5, 120), Proto.Code.OK)
 	_check("Platz 6 wieder leeren", await c.shortcut(0, 5, 0), Proto.Code.OK)
 	_check("fremde Fertigkeit (Feuerball 154)", await c.shortcut(0, 1, 154), Proto.Code.SKILL_UNKNOWN)
-	_check("Leiste 3 gibt es nicht", await c.shortcut(2, 0, 122), Proto.Code.SHORTCUT_INVALID)
+	_check("Leiste 7 gibt es nicht (0 - 5: unten, rechts und die Zusatzleisten)", await c.shortcut(6, 0, 122), Proto.Code.SHORTCUT_INVALID)
 	_check("Platz 11 gibt es nicht", await c.shortcut(0, 10, 122), Proto.Code.SHORTCUT_INVALID)
 	var r = await c.skill_seen([122])
 	_check_true("Hieb aus 'Neue Fertigkeiten' weggelegt, Überfall bleibt neu (%s)" % str(r["data"].get("new")),
