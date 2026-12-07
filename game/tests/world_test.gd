@@ -3400,6 +3400,26 @@ func _fade_unbind(w) -> void:
 		str(kept), str(parent_ok)], kept and parent_ok)
 	await create_timer(0.6).timeout
 	_check("... und ist nach dem Ausblenden weg (%s)" % str(not is_instance_valid(node)), not is_instance_valid(node))
+	# einmal abgespielte GFX an einem eigenen Halter (wie das BoneAttachment3D am Haken): nach dem Lösen ist der Halter weg, ihr
+	# Ende (gfx_finished) gibt die GFX selbst frei - vorher kam es beim freigegebenen Halter an (ERROR "from Object to Object")
+	var holder = Node3D.new()
+	model.add_child(holder)
+	var once: Node3D = scene.instantiate()
+	holder.add_child(once)
+	holder.set_meta("bound", true)
+	holder.set_meta("fade_gfx", once)
+	holder.set_meta("fade_ms", 2000)
+	fx._play_once(once, holder, fx._gfx_done)
+	await _frames(2)
+	fx.fade_out(holder)
+	await _frames(2)
+	var holder_gone = not is_instance_valid(holder)
+	var under_fx = is_instance_valid(once) and once.get_parent() == fx
+	if is_instance_valid(once):
+		once.gfx_finished.emit()
+	await _frames(2)
+	_check("einmal abgespielte GFX am Halter: gelöst unter attack_fx (%s), Halter weg (%s), ihr Ende gibt sie frei (%s)" % [
+		str(under_fx), str(holder_gone), str(not is_instance_valid(once))], under_fx and holder_gone and not is_instance_valid(once))
 	model.queue_free()
 
 func _gfx_hide(w) -> void:

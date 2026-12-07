@@ -372,11 +372,17 @@ func _unbind(holder: Node, gfx: Node) -> Node:
 	gfx.set_meta("fading", true)
 	if holder != gfx:
 		holder.queue_free()
+		if gfx.has_signal("gfx_finished"): # einmal abgespielt (_play_once): jetzt die GFX selbst frei, der Halter ist weg
+			for c in gfx.gfx_finished.get_connections():
+				var cb: Callable = c["callable"]
+				if cb.get_object() == self and cb.get_method() == "_gfx_done":
+					gfx.gfx_finished.disconnect(cb)
+					gfx.gfx_finished.connect(_gfx_done.bind(gfx), CONNECT_ONE_SHOT)
 	return gfx
 
 # Einmal abgespielt (gfx_data_node.gd play_once / gfx_finished): weg, auch mitten im Ausblenden (UpdateFadeOutGfxLst:
 # ST_STOP beendet das Ausblenden)
-func _gfx_done(holder: Node) -> void:
+func _gfx_done(holder) -> void: # ungetypt: ein schon freigegebener Halter darf ankommen
 	if not is_instance_valid(holder) or holder.is_queued_for_deletion():
 		return
 	for key in _event_nodes:
