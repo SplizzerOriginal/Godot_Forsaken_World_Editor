@@ -833,7 +833,8 @@ static func add_money(p: Dictionary, key: String, amount: int) -> int:
 	return int(p[key]) - before
 
 func stats_of(p: Dictionary) -> Dictionary:
-	return {"level": p["level"], "exp": p.get("exp", 0), "exp_next": stats.exp_next(p["level"]), "hp": p["hp"],
+	return {"level": p["level"], "exp": p.get("exp", 0), "exp_next": stats.exp_next(p["level"]),
+		"exp_split": stats.exp_split(p["level"]), "hp": p["hp"],
 		"max_hp": p["max_hp"], "mp": p["mp"], "max_mp": p["max_mp"], "money": p.get("money", 0),
 		"bind_money": p.get("bind_money", 0), "attr": attr_of(p),
 		"speed_add": float(p.get("speed_add", 0.0))}

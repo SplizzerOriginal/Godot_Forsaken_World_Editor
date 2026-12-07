@@ -618,6 +618,7 @@ func _load_char(id: int, p: Dictionary, args: Dictionary) -> Array:
 		r[1]["hp"] = clampi(int(r[1]["hp"]), 0, r[1]["max_hp"])
 		r[1]["mp"] = clampi(int(r[1]["mp"]), 0, r[1]["max_mp"])
 		r[1]["exp_next"] = stats.exp_next(c["level"])
+		r[1]["exp_split"] = stats.exp_split(c["level"])
 		p["char_id"] = r[1]["char"]["id"]
 		p["char_info"] = r[1]
 	return r

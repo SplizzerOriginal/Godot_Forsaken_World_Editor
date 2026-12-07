@@ -20,6 +20,7 @@ const PLUGIN_SERVER = "res://addons/PWE-Manager/Server/"
 
 var classes = {} # Klasse (String) -> Werte
 var level_exp: Array = []
+var split_exp: Array = [] # Abschnitt des EXP-Balkens je Stufe (Marke an der nächsten Grenze, PlayerUtil::GetNextSecExp)
 var hp_mp_modify: Array = []
 var dmg_def_modify: Array = [] # Stufen-Zuschlag Angriff / Verteidigung (je Stufe - 1)
 var hit_jouk_modify: Array = [] # Treffer / Ausweichen
@@ -36,6 +37,7 @@ func _init() -> void:
 	if d is Dictionary:
 		classes = d.get("classes", {})
 		level_exp = d.get("level_exp", [])
+		split_exp = d.get("split_exp", [])
 		learn_money_factor = d.get("learn_money_factor", [])
 		task_money_factor = d.get("task_money_factor", [])
 		task_bind_money_factor = d.get("task_bind_money_factor", [])
@@ -75,6 +77,10 @@ func max_mp(cls: int, level: int, fallback: int = 1) -> int:
 # EXP bis zur nächsten Stufe (0 = höchste Stufe)
 func exp_next(level: int) -> int:
 	return int(level_exp[level]) if level >= 0 and level < level_exp.size() else 0
+
+# Abschnitt des EXP-Balkens dieser Stufe (0 = keiner)
+func exp_split(level: int) -> int:
+	return int(split_exp[level]) if level >= 0 and level < split_exp.size() else 0
 
 # Höchststufe: die erste Stufe, deren EXP zur nächsten unerreichbar sind (PLAYER_LEVELEXP_CONFIG: ab 80 steht 10^14)
 const EXP_UNREACHABLE = 1.0e13

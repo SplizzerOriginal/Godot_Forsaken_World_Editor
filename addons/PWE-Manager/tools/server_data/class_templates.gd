@@ -10,7 +10,8 @@ extends SceneTree
 #         -- --elements=<.../config/elements.data>
 # Werte wie der gs (player_template::BuildBaseProp):
 #   max. HP = hp + lvlup_hp * (Stufe - require_level) + hp_mp_modify[Stufe - 1], MP ebenso
-#   EXP bis zur nächsten Stufe = level_exp[Stufe]
+#   EXP bis zur nächsten Stufe = level_exp[Stufe]; Abschnitt des EXP-Balkens split_exp[Stufe] (Marke an der nächsten
+#   Grenze, PlayerUtil::GetNextSecExp)
 # Mensch / Krieger Stufe 1: 1445 + 55 + 0 = 1500 HP, 475 + 25 = 500 MP (wie clsconfig).
 # Kampfwerte (Charakter-Fenster, später Kampf): dmg / defense / attack (Treffer) / armor (Ausweichen) /
 # crit_rate / crit_damage / anti_crit_rate / anti_crit_damage, je + lvlup_* * (Stufe - require_level).
@@ -62,6 +63,7 @@ func _initialize() -> void:
 		return
 	var classes = {}
 	var level_exp = []
+	var split_exp = []
 	var modify = []
 	var other_modify = {"dmg_def_modify": [], "hit_jouk_modify": [], "mas_res_modify": []}
 	var learn_factor = []
@@ -94,6 +96,8 @@ func _initialize() -> void:
 					if level_exp.is_empty():
 						for v in r["exp"]:
 							level_exp.append(int(v))
+						for v in r["split_exp"]:
+							split_exp.append(int(v))
 				"LEVELUP_MODIFY_CONFIG":
 					if modify.is_empty():
 						modify = r["hp_mp_modify"].duplicate()
@@ -113,6 +117,7 @@ func _initialize() -> void:
 		lines.append("%s: %s%s" % [JSON.stringify(keys[i]), JSON.stringify(classes[keys[i]], "", false), "," if i < keys.size() - 1 else ""])
 	lines.append("},")
 	lines.append("\"level_exp\": %s," % JSON.stringify(level_exp))
+	lines.append("\"split_exp\": %s," % JSON.stringify(split_exp))
 	lines.append("\"hp_mp_modify\": %s," % JSON.stringify(modify))
 	for k in other_modify:
 		lines.append("\"%s\": %s," % [k, JSON.stringify(other_modify[k])])

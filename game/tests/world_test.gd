@@ -776,8 +776,9 @@ func _quests(w) -> void:
 	var lines = h.chat_lines.filter(func(l): return l.contains("ffff00"))
 	_check("Quest erfüllt: Meldung, 120 EXP (40 * Stufenfaktor 3), Gegenstand im Chat (%d Zeilen)" % lines.size(), done and lines.size() >= 3
 		and h.chat_lines.any(func(l): return l.contains("120 EXP")))
-	_check("Werte: Stufe 2, 50 / 140 EXP (Balken %.0f %%)" % h.dlg("QuickBar0").item("Pro_Exp").value, w.info.get("exp") == 50
-		and int(h.stats.get("level", 1)) == 2 and absf(h.dlg("QuickBar0").item("Pro_Exp").value - 100.0 * 50 / 140) < 1.0)
+	_check("Werte: Stufe 2, 50 / 140 EXP (Balken %.0f %%)" % h.dlg("ExpBar").item("Pro_Exp").value, w.info.get("exp") == 50
+		and int(h.stats.get("level", 1)) == 2 and absf(h.dlg("ExpBar").item("Pro_Exp").value - 100.0 * 50 / 140) < 1.0)
+	_exp_bar(h)
 	await _until(func(): return vestry.quest_icon != null and vestry.quest_icon.visible, 3.0)
 	_check("Lady Vestry bietet die Folgequest an (Symbol)", vestry.quest_icon != null and vestry.quest_icon.visible)
 	# Folgequest annehmen
@@ -2233,6 +2234,33 @@ func _skill_cast(w) -> void:
 # beginnt direkt nach dessen Ende ohne Schlag dazwischen; danach greift die Figur wieder an (autoattack 0), erst nach dem Ausholen.
 # Zweite Fertigkeit 破魔斩 (126, 1 s; Blitzhieb 124 muss für das K-Fenster ungelernt bleiben); das Wildschwein ist dabei
 # unverwundbar (Testbefehl, Effekt 269), sonst tötet es schon Hieb (gut 480 Schaden)
+# GUI-Fahrplan G1 / G3: obere Leiste und EXP-Balken über die ganze Breite, Chat / Schnellleiste / Minikarte darüber,
+# Tooltip mit EXP / EXP der Stufe
+func _exp_bar(h) -> void:
+	var room: Vector2 = h.aui.size
+	var top = h.dlg("WinMain1")
+	var bar = h.dlg("ExpBar")
+	var grid = h.dlg("ExpGrid")
+	_check("obere Leiste über die ganze Breite (%.0f von %.0f)" % [top.size.x, room.x], top != null and top.visible
+		and is_equal_approx(top.size.x, room.x) and top.position.x == 0.0)
+	_check("EXP-Balken unten über die ganze Breite (%s, %s)" % [bar.position, bar.size], bar.visible and grid.visible
+		and is_equal_approx(bar.size.x, room.x) and is_equal_approx(bar.position.y + bar.size.y, room.y)
+		and is_equal_approx(grid.size.x, room.x) and is_equal_approx(bar.item("Pro_Exp").size.x, room.x))
+	var chat = h.dlg("Chat")
+	var mini = h.dlg("MiniMap")
+	var q = h.dlg("QuickBar0")
+	_check("Chat, Schnellleiste und Minikarte über dem Balken (%.0f / %.0f / %.0f <= %.0f)" % [chat.position.y + chat.size.y,
+		q.position.y + q.size.y, mini.position.y + mini.size.y, bar.position.y], chat.position.y + chat.size.y <= bar.position.y
+		and is_equal_approx(q.position.y + q.size.y, bar.position.y) and mini.position.y + mini.size.y <= bar.position.y
+		and not q.item("Pro_Exp").visible)
+	# Marke an der nächsten Abschnittsgrenze (Stufe 2: ein Abschnitt = 140 EXP -> am Ende), Tooltip mit den Zahlen
+	var mark = grid.item("Pro_ExpGird")
+	mark.mouse_entered.emit()
+	var tip = h.tooltip_text()
+	mark.mouse_exited.emit()
+	_check("EXP-Marke %.0f %%, Tooltip '%s'" % [mark.value, tip.replace("\n", " | ")], is_equal_approx(mark.value, 100.0)
+		and tip.contains("50") and tip.contains("140") and not h.tooltip_text().contains("140"))
+
 func _skill_chain(w) -> void:
 	var h = w.hud
 	var me = w.my_id

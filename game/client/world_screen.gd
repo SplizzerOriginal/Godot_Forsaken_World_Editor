@@ -911,7 +911,7 @@ func _make_hud() -> void:
 	var c: Dictionary = info["char"]
 	hud.set_stats({"name": c["name"], "level": c["level"], "class": c["class"], "hp": info.get("hp", 0),
 		"max_hp": info.get("max_hp", info.get("hp", 1)), "mp": info.get("mp", 0), "max_mp": info.get("max_mp", info.get("mp", 1)),
-		"exp": info.get("exp", 0), "exp_next": info.get("exp_next", 0)})
+		"exp": info.get("exp", 0), "exp_next": info.get("exp_next", 0), "exp_split": info.get("exp_split", 0)})
 	hud.target_requested.connect(select_target)
 	hud.npc_option.connect(_on_npc_option)
 	hud.quest_abandon_requested.connect(_abandon)
@@ -3890,7 +3890,7 @@ func _skills_export() -> Dictionary:
 
 func _set_stats(d: Dictionary) -> void:
 	var old_level = int(info["char"].get("level", 1))
-	for k in ["exp", "exp_next", "hp", "max_hp", "mp", "max_mp", "money", "bind_money"]:
+	for k in ["exp", "exp_next", "exp_split", "hp", "max_hp", "mp", "max_mp", "money", "bind_money"]:
 		if d.has(k):
 			info[k] = d[k]
 	if d.has("level"):

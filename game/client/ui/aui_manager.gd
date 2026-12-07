@@ -15,7 +15,7 @@ extends Control
 # Position (AUIDialog::TranslatePosForAlign): x / y = -1 mittig, < -1 rechts / unten bündig
 # (x + Breite - Dialogbreite + 2), sonst links / oben; ein Dialog mit below (aui_dialog.gd) mittig unter jenem (BELOW_GAP
 # Abstand, notfalls am unteren Rand); mit fill_screen über die ganze Oberfläche gestreckt (aui_dialog.gd fit, auch bei
-# neuer Fenstergröße). Verschieben mit der Maus: aui_dialog.gd. Das Spiel ist für 1024 x 768 gebaut: ist
+# neuer Fenstergröße), mit fill_width nur über die ganze Breite (fit_width). Verschieben mit der Maus: aui_dialog.gd. Das Spiel ist für 1024 x 768 gebaut: ist
 # das Fenster kleiner, wird die ganze Oberfläche verkleinert (nie vergrößert).
 # Meldungsfenster wie AUIManager::MessageBox: Rahmen MsgBoxFrame.tga, Knöpfe Button\Button.tga,
 # Texte der Knöpfe aus MsgBox.stf, Größe aus Text und Rahmen; modal (darunter ist alles gesperrt,
@@ -209,6 +209,8 @@ func _place(dlg: Dialog) -> void:
 		dlg.fit(size)
 		dlg.position = Vector2.ZERO
 		return
+	if dlg.fill_width:
+		dlg.fit_width(size.x)
 	var s = dlg.size
 	if dlg.below != null and is_instance_valid(dlg.below) and dlg.below != dlg and dlg.get_parent() is Control:
 		var owner_dlg = dlg.below

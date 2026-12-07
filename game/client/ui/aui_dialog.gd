@@ -16,7 +16,8 @@ extends Control
 # Verschieben wie AUIDialog (m_bCanMove, Vorgabe an; CanMove="false" im XML schaltet es ab): linke Maustaste auf den Dialog
 # selbst (nicht auf ein Steuerelement) und ziehen; ohne CanOutOfWindow bleibt er ganz im Fenster. below: Dialog oder
 # Steuerelement eines Dialogs, unter dem aui_manager.gd diesen beim Zeigen anordnet (z.B. "Konto anlegen" unter dem
-# Login-Kasten). fill_screen: füllt die ganze Oberfläche wie CDlgLoading::OnShowDialog (fit).
+# Login-Kasten). fill_screen: füllt die ganze Oberfläche wie CDlgLoading::OnShowDialog (fit); fill_width: nur die Breite
+# (fit_width, obere Leiste und EXP-Balken).
 # ====================================================
 
 signal command(cmd: String)
@@ -31,6 +32,7 @@ var can_move = true # CanMove
 var can_out_of_window = false # CanOutOfWindow
 var below: Control = null # beim Zeigen unter diesem Dialog / Steuerelement anordnen (aui_manager.gd _place)
 var fill_screen = false # ganze Oberfläche (Ladebildschirm, B8): aui_manager.gd _place ruft fit
+var fill_width = false # ganze Breite, Höhe aus dem XML (CDlgWinTop / CDlgExpBar / CDlgExpGrid::Resize; GUI-Fahrplan G1): fit_width
 var _base_size = Vector2.ZERO # Größe aus dem XML (für fit)
 var _base_rects = {} # Steuerelement -> Lage und Größe aus dem XML (für fit)
 var _drag_from = Vector2.ZERO # Maus relativ zum Dialog beim Greifen
@@ -99,6 +101,13 @@ func fit(room: Vector2) -> void:
 		left.size.x += grow
 		right.size.x += grow
 		right.position.x -= grow
+
+# Auf die Breite w strecken, Höhe wie im XML (Win_Main1 / Win_ExpBar / Win_ExpGird: das Original setzt die Breite des Dialogs
+# auf die des Fensters und streckt die Balken mit Breite / Breite im XML)
+func fit_width(w: float) -> void:
+	if _base_size == Vector2.ZERO:
+		_base_size = content.size
+	fit(Vector2(w, _base_size.y))
 
 # an die Stelle p (Koordinaten der Ebene) schieben; ohne CanOutOfWindow ganz im Fenster
 func move_to(p: Vector2) -> void:

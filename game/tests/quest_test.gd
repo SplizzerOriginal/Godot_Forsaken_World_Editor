@@ -55,6 +55,8 @@ class FakeStats:
 	var task_factor = [3.0, 5.0, 6.0] # Quest-EXP, Stufe 1 - 3 (wie die echten Werte)
 	func exp_next(_level) -> int:
 		return 100000000
+	func exp_split(_level) -> int:
+		return 0
 
 class FakeInventory:
 	var bags = {} # Figur -> {Gegenstand: Anzahl}

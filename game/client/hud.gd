@@ -14,8 +14,12 @@ extends Node
 #                    Schwächungen ab der nächsten vollen Reihe (je 10, rechts beginnend); Restzeit Txt_Time
 #                    (h / m / s, unter 30 s rot), Stapel auf dem Symbol, Sammelplätze bei zu vielen. Art / Symbol /
 #                    Text aus Plugin Data/angelica_buffs.gd (setzt die Welt); Tooltip: Text des Effekts und Restzeit
-#   Win_QuickBar0/1  Schnellleisten (0 unten, 1 rechts, je 10 Plätze Sc_1..10 mit Fertigkeiten), EXP-Balken
-#                    Pro_Exp (EXP / EXP bis zur Stufe)
+#   Win_QuickBar0/1  Schnellleisten (0 unten, 1 rechts, je 10 Plätze Sc_1..10 mit Fertigkeiten); die EXP-Teile von
+#                    2quickbar0.xml sind aus, die Leiste sitzt auf dem EXP-Balken
+#   Win_ExpBar       EXP-Balken über die ganze Unterkante (exp bzw. Skin 1, CDlgExpBar: Pro_Exp EXP / EXP der Stufe, mit
+#   Win_ExpGird      der Breite gestreckt), darüber Win_ExpGird: Marke an der nächsten Abschnittsgrenze (split_exp), Tooltip
+#                    "Aktuelle EXP / EXP bis zum nächsten Level" (EXP_BAR_NORMAL_HINT, folgt der Maus)
+#   Win_Main1        obere Leiste über die ganze Breite (CDlgWinTop::Resize)
 #   Win_BaseSkill    Fertigkeiten (K / Knopf): 15 je Seite (Cmd_01.. Symbol, Txt_01.. Name und Stufe), Tooltip mit
 #                    der Beschreibung (SkillDesc, Kontext Fenster), Ziehen in eine Schnellleiste
 #   Win_NewSKill     neu gelernte Fertigkeiten (Img_Skill1..16, wie CDlgSkill_learnNew): zum Ziehen in die
@@ -105,8 +109,17 @@ const LocalPlayer = preload("local_player.gd")
 const LUA = "res://addons/PWE-Manager/Data/angelica_lua.gd"
 const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
 const DOMAIN = "res://addons/PWE-Manager/Data/angelica_domain.gd" # Gebiete der Weltkarte (data\domain.dat)
+const EXP_BAR = "ExpBar" # Win_ExpBar (GUI-Fahrplan G1): EXP-Balken über die ganze Unterkante (CDlgExpBar)
+const EXP_GRID = "ExpGrid" # Win_ExpGird: Marke am nächsten EXP-Abschnitt und Tooltip (CDlgExpGrid, CECGameUIMan Tick)
 const SHOWN = ["CharHead", "Chat", "ChatInfo", "MiniMap", "QuickBar0", "QuickBar1", "WinMain1", "WinMain3",
-	"WinMain4", "QuestMinion", "Buff"]
+	"WinMain4", "QuestMinion", "Buff", EXP_BAR, EXP_GRID]
+# Dateien, die Skin 2 nicht hat (das Original lädt sie aus gameui.dcf bzw. Skin 1): Kurzname -> Name ohne Skin-Ziffer;
+# gesucht wird im eigenen Skin, dann im anderen, dann ohne Ziffer (Skin 1 vor "exp.xml": Raster und Marke wie im Video)
+const SKINLESS = {EXP_BAR: "exp", EXP_GRID: "expgrid"}
+const STRETCHED = ["WinMain1", EXP_BAR, EXP_GRID] # volle Breite (CDlgWinTop::Resize, CDlgExpBar / CDlgExpGrid::Resize)
+const EXP_BAR_POS = Vector2i(0, -2) # gameui.dcf "exp.xml 0 -2": unten bündig; Win_ExpGird ebenso (RearrangeWindows)
+# EXP-Teile der Schnellleiste (2quickbar0.xml, 535 px): mit Win_ExpBar aus, die Leiste sitzt auf dem Balken (Original-Video)
+const QUICKBAR_EXP = ["Pro_Exp", "Pro_Exp2", "Pro_Exp3", "Img_Exp", "Img_Exppass", "Pro_ExpGird", "Img_Pos"]
 const TARGETS = {"monster": "TargetMonster", "npc": "TargetNPC", "player": "TargetPlayer"}
 const MENU = "Quit"
 const NPC = "NPC"
@@ -756,9 +769,9 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	for short in SHOWN + TARGETS.values() + [MENU, NPC, QUEST, QUEST_DES, INVENTORY, CHARACTER, PROGRESS, REVIVE, SKILLS, NEW_SKILLS,
 			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, MIDMAP, TRANSFER,
 			ZONE]:
-		var d = aui.dialog("%d%s.xml" % [skin, short])
+		var d = aui.dialog(_dialog_file(short))
 		if d == null:
-			warnings.append("Dialog %d%s.xml fehlt" % [skin, short])
+			warnings.append("Dialog %s fehlt" % _dialog_file(short))
 			continue
 		dialogs[short] = d
 		_hide_items(short, d)
@@ -789,6 +802,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	_setup_minimap()
 	_setup_midmap()
 	_setup_transfer()
+	_setup_exp_bar()
 	for w in aui.warnings:
 		warnings.append(w)
 	return ""
@@ -796,15 +810,37 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 func dlg(short: String):
 	return dialogs.get(short)
 
+# Datei eines Dialogs: <Skin><Name>.xml; fehlt sie (SKINLESS), die des anderen Skins bzw. die ohne Ziffer
+func _dialog_file(short: String) -> String:
+	var base: String = SKINLESS.get(short, short)
+	if SKINLESS.has(short):
+		for f in ["%d%s.xml" % [skin, base], "%d%s.xml" % [3 - skin, base], base + ".xml"]:
+			if aui.ui.interface_file(f) != "":
+				return f
+	return "%d%s.xml" % [skin, base]
+
 func texts() -> Dictionary:
 	return TEXTS.get(language, TEXTS["Deu"])
 
 # Lage wie RearrangeWindows als Listen-Position (bleibt beim Ändern der Fenstergröße erhalten):
 # unten bündig heißt y < -1, darüber liegende Fenster haben y = y des unteren - dessen Höhe
 func _arrange() -> void:
+	for short in STRETCHED:
+		if dialogs.has(short):
+			dialogs[short].fill_width = true
+	# Win_ExpBar / Win_ExpGird unten über die ganze Breite; Chat und Minikarte stehen in der .dcf schon 13 px darüber
+	var bar_h = 0
+	for short in [EXP_BAR, EXP_GRID]:
+		var d = dlg(short)
+		if d != null:
+			d.layout_pos = EXP_BAR_POS
+			bar_h = maxi(bar_h, int(d.size.y))
 	var q = dlg("QuickBar0")
 	if q != null:
-		q.layout_pos = Vector2i(-1, -2)
+		q.layout_pos = Vector2i(-1, -2 - bar_h) # mittig, unten auf dem EXP-Balken
+		if dialogs.has(EXP_BAR):
+			for item_name in QUICKBAR_EXP:
+				q.show_item(item_name, false)
 	var head = dlg("CharHead")
 	if head != null:
 		for short in TARGETS.values():
@@ -856,10 +892,66 @@ func set_stats(s: Dictionary) -> void:
 		d.set_progress("Prgs_Xp", 0.0)
 		d.set_text("Txt_XP", "0/100")
 		d.set_frame("Img_Doubleexp", 0)
+	_update_exp_bar()
+
+
+# ====================================================
+# EXP-BALKEN (Win_ExpBar / Win_ExpGird, GUI-Fahrplan G1 / G3)
+# ====================================================
+# Wie CECGameUIMan Tick: Pro_Exp = EXP / EXP der Stufe, Pro_Exp2 = (EXP + Rückhol-EXP * 3) / Stufe (Rückhol-EXP gibt es hier
+# nicht: wie Pro_Exp), Pro_Exp3 nur beim EXP-Aufsaugen, Img_Exppass nur mit Straf-EXP (beides gibt es nicht);
+# Pro_ExpGird = nächste Abschnittsgrenze (PlayerUtil::GetNextSecExp, split_exp der Stufe) mit der Marke, Tooltip
+# EXP_BAR_NORMAL_HINT (folgt der Maus wie SetHintFollow)
+var _exp_hover = false
+
+func _setup_exp_bar() -> void:
+	var d = dlg(EXP_BAR)
+	if d != null:
+		for item_name in ["Pro_Exp3", "Img_Exppass"]:
+			d.show_item(item_name, false)
+	var g = dlg(EXP_GRID)
+	var grid = g.item("Pro_ExpGird") if g != null else null
+	if grid is Control:
+		grid.tooltip_text = ""
+		grid.mouse_filter = Control.MOUSE_FILTER_STOP
+		grid.mouse_entered.connect(func():
+			_exp_hover = true
+			show_tooltip(Hud_bbcode(exp_hint_text())))
+		grid.mouse_exited.connect(func():
+			_exp_hover = false
+			hide_tooltip())
+		grid.gui_input.connect(func(e):
+			if e is InputEventMouseMotion and _exp_hover:
+				show_tooltip(Hud_bbcode(exp_hint_text())))
+	_update_exp_bar()
+
+func _update_exp_bar() -> void:
+	var cur = float(stats.get("exp", 0))
+	var nxt = float(stats.get("exp_next", 0))
+	var f = 100.0 * cur / nxt if nxt > 0.0 else 100.0
+	var d = dlg(EXP_BAR)
+	if d != null:
+		d.set_progress("Pro_Exp", f)
+		d.set_progress("Pro_Exp2", f)
 	var q = dlg("QuickBar0")
-	if q != null:
-		var nxt = int(stats.get("exp_next", 0))
-		q.set_progress("Pro_Exp", 100.0 * int(stats.get("exp", 0)) / nxt if nxt > 0 else 100.0)
+	if q != null and d == null:
+		q.set_progress("Pro_Exp", f)
+	var g = dlg(EXP_GRID)
+	if g != null:
+		var split = float(stats.get("exp_split", 0))
+		var sec = nxt
+		if split > 0.0 and nxt > 0.0:
+			sec = clampf((floorf(cur / split) + 1.0) * split, 0.0, nxt)
+		g.set_progress("Pro_ExpGird", 100.0 * sec / nxt if nxt > 0.0 else 100.0)
+	if _exp_hover:
+		show_tooltip(Hud_bbcode(exp_hint_text()))
+
+# EXP_BAR_NORMAL_HINT: aktuelle EXP, EXP der Stufe, EXP-Hilfe (Rückhol-EXP, hier 0)
+func exp_hint_text() -> String:
+	var fmt = game_text("EXP_BAR_NORMAL_HINT")
+	if fmt == "":
+		fmt = "Aktuelle EXP: %s\rEXP bis zum nächsten Level: %s\rEXP-Hilfe: %s"
+	return _c_format(fmt, [str(int(stats.get("exp", 0))), str(int(stats.get("exp_next", 0))), "0"])
 
 
 # ====================================================
