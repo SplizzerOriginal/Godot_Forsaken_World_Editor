@@ -1062,6 +1062,7 @@ func _setup_portrait(data_root: String) -> void:
 		var lua = load(LUA).new(files)
 		if lua.run_file(path) == "":
 			_portrait_table = Portrait.parse_table(lua.value("PlayerDemoCamera"))
+		lua.close() # Kreisverweise der Lua-Maschine lösen (sonst "resources still in use" beim Beenden)
 		break
 	portrait = Portrait.new()
 	portrait.name = "Gesicht"

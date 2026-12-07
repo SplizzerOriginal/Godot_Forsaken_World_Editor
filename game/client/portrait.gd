@@ -129,6 +129,13 @@ func demo_pos(race: int, gender: int) -> Vector3:
 		return pair[clampi(gender, 0, 1)]
 	return FALLBACK_POS
 
+# Beim Beenden das Modell freigeben (sonst hielte es Gitter / Materialien über das Ende hinaus, "resources still in use")
+func _exit_tree() -> void:
+	if model != null:
+		model.free_model()
+		model = null
+	_key = ""
+
 func _take_warnings() -> void:
 	if model == null:
 		return
