@@ -71,6 +71,9 @@ Aufbau
                           Mittel / längstes, Skripte / Physik / Zeichnen, Draw-Calls, Dreiecke, Knoten, Texturen / Puffer,
                           Effekte mit Takt, Kopien an Partikeln GPU / CPU, Animationen): VRAM (Godot), RAM des Prozesses, CPU des
                           Prozesses über alle Kerne, GPU-Auslastung (AMD: gpu_busy_percent, sonst GPU-Zeit je Bild), FPS
+  client/fx_store.gd      Effekt-Vorrat: alle GFX (und Klänge) der Spieler-Fertigkeiten aller Klassen und Rassen
+                          (Plugin Data/skill_gfx.json, Docs/Skill-GFX-Liste.txt), einmal beim Programmstart im Hintergrund
+                          geladen und bis zum Beenden gehalten (Vulkan; Grenze 1,9 GB VRAM)
   client/attack_fx.gd     Angriffs-Effekte: Angriffspunkte der Aktionen, Flug- und Treffer-GFX (.att), Wirkung
                           (Zahl, Leben) erst beim Einschlag; Fertigkeiten mit Zauberzeit starten ihren Angriff schon mit
                           der Aktion (launch, das Geschoss fliegt mit der Bewegung), der Treffer des Servers wird daran
@@ -595,6 +598,11 @@ In der Welt
   Glaubenswahl ab Stufe 60 bleibt eine Wahl), der zweite alle Klassen-Fertigkeiten der Fertigkeitsbücher aus
   EXP-Schriftrollen auf ihrer höchsten Buch-Stufe, unabhängig von der Figurenstufe. Fertigkeiten, die es nur aus Büchern
   gibt, stehen bis dahin grau im K-Fenster ("Buch", der Tooltip nennt die Stufe des ersten Buchs).
+  Effekt-Vorrat: alle Effekte der Spieler-Fertigkeiten (1.730 GFX aller Klassen, Rassen und Geschlechter, Liste in
+  Docs/Skill-GFX-Liste.txt; neu erzeugen mit tools/player_data/skill_gfx.gd) lädt der Client beim Programmstart im
+  Hintergrund, während Anmeldung und Figurenauswahl laufen, und hält sie bis zum Beenden auf der Grafikkarte (~300 MB VRAM,
+  ~1,3 GB RAM; Grenze 1,9 GB VRAM) - auch die Effekte anderer Klassen ruckeln beim ersten Zaubern nicht mehr. Nur
+  umgewandelte Effekte (Leiste EXPORT) und nur mit Vulkan; der erste Ladebildschirm wartet, bis der Vorrat fertig ist.
   Lebens- und Manatränke: im Reiter "Erhalten" von Shylias Markt gratis und beliebig oft je 100 Stück, die Sorte
   passend zur Stufe der Figur (Einfacher ... Ultimativer Lebens- / Manatrank). Rechtsklick trinkt: sofort ein Teil, dann
   drei weitere Gaben alle 3 s (Symbol in der Effektleiste), danach 10 s Abklingzeit je Sorte, wie im Original. Die Tränke

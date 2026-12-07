@@ -11,6 +11,21 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
+<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory</summary>
+
+**Performance**
+- Every skill effect of every class, race and gender (about 1,700 effects: casting, projectile, hit and status effects)
+  is now loaded once when the game starts, in the background while you log in and pick a character, and stays in video
+  memory until you quit – across every loading screen and world change. A werewolf no longer stutters the first time a
+  bard casts next to him: loading one of these effects on first use used to take 40–290 ms. They take about 300 MB of video
+  memory (limit 1.9 GB, so 2 GB cards keep some room) and about 1.3 GB of RAM. The first loading screen waits until they are
+  all there. This needs the Vulkan renderer and converted effects (**EXPORT** tab).
+- A new editor tool (`tools/player_data/skill_gfx.gd`) writes the list of these effects for the game and a readable list
+  per class and skill.
+
+</details>
+
+<details>
 <summary><b>2026-12-05</b> – area names on entering and in every language, original loading screens, game cursors and click arrow, original name font, billboard decals, combat rules without weapon, basic actions on the quick bars, no walking while attacking, skills back to back, swimming and diving, stealthed assassins keep their daggers in hand, full-width top and EXP bars, interface scaling, more quick bars, quest bag, quest rewards for the own class, chat channels, faces, class bars, skill-book skills in the skill window, potions for main-quest and skill-book skills, monsters stay on the ground, fewer corpse knock-backs, health and mana potions</summary>
 
 **Interface**
