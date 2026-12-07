@@ -59,6 +59,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Switching between the *Basics* and class tabs of the skill window keeps the window where it is instead of moving it to
   the screen centre; the round "+" buttons for learning the next skill level are round again instead of oval.
 
+<img width="720" alt="Full-width top and EXP bars, chat with its channels and the world chat window above it" src="screenshots/interface-chat.jpg" />
+<img width="560" alt="Faces in the head frame and in the target frame" src="screenshots/faces.jpg" />
+
 **Quests**
 - Quest rewards only include items for the character's own class, race, gender and level, as in the original: a priest
   no longer gets the trousers of every other class from a main quest. Quests with several reward groups to choose from
@@ -73,12 +76,16 @@ an editor plugin that reads the original game data, plus a playable client/serve
   Catching*, …; the faith choice at level 60 stays a choice), and the *Trank des Wissens* unseals every class skill of the
   skill books from EXP scrolls at its highest book level, whatever the character's level.
 
+<img width="480" alt="Skill window: book skills greyed out and marked Buch" src="screenshots/book-skills.jpg" />
+
 **Potions**
 - Health and mana potions work like in the original: right-clicking a potion in the bag restores part of its amount at once
   and the rest in three more steps every 3 seconds (with the regeneration icon in the effect bar), then that kind of potion
   cools down for 10 seconds. The *Erhalten* tab of Shylia's Market now offers a free health and a free mana potion matching
   the character's level, 100 at a time and as often as wanted. Potions with a reserve (*Lebensquell*, *Lebensnektar*, …) do
   not work yet. *Lebenskraft* and *Kräftig* in that tab only look like potions; they are tokens without an effect.
+
+<img width="600" alt="Shylia's Market, Erhalten tab: free health and mana potions" src="screenshots/free-potions.jpg" />
 
 **Swimming**
 - Characters swim and dive like in the original: as soon as the water is deeper than the character's wading depth (1.3 m
@@ -509,17 +516,12 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Werewolf: Moon Mist.
 - Smoother map streaming (no hitches when large tiles appear), distant terrain outline like the original.
 - Buffs and blessings should not run out while offline.
-- Original mouse cursors; the cursor hides and stays in place while turning the camera.
-- Separate quest bag in the inventory.
-- Combat rules: skills need a weapon, no attacking while running, auto-attack on the hotbar.
-- Quest markers (main quests first), class-specific quest rewards, location-bound quest items.
-- HUD: EXP numbers, portraits, comparison tooltip for equipment.
-- UI scaling with the window size; movable windows (cross handle), extra hotbars and the hotbar lock.
+- Quest markers (main quests first); a choice window for quests with several reward groups.
 - Models: player eyes, missing textures, helmets.
 - Effects: charge effect.
 - Name plates hidden behind buildings; water shader in s31.
-- Chat channels and tabs (system, world, whisper).
-- Class resource bars (warrior stances, assassin orbs, marksman and bard bars).
+- Potions with a reserve (*Lebensquell*, *Lebensnektar*, …).
+- Group, guild and legion chat once groups and guilds exist.
 - Performance: server export for Linux, keep more of the frequently used data in memory.
 
 **Skills**
