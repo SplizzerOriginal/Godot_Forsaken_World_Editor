@@ -9,6 +9,7 @@
 /GFX_Load/
 /addons/PWE-Manager/Server/data/
 /addons/PWE-Manager/Server/*.json
+/addons/PWE-Manager/Data/skill_gfx.json
 
 # Internal notes
 /addons/PWE-Manager/Docs/
