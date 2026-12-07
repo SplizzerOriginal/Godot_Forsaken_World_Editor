@@ -22,6 +22,10 @@ an editor plugin that reads the original game data, plus a playable client/serve
   all there. This needs the Vulkan renderer and converted effects (**EXPORT** tab).
 - A new editor tool (`tools/player_data/skill_gfx.gd`) writes the list of these effects for the game and a readable list
   per class and skill.
+- A new effect test bench (`game/tests/fx_bench.gd`) casts skills like in the game – a mage at the wild boars and a warrior
+  next to him – and measures every frame: the longest frame, stutters, shader pipelines compiled on the spot and effects
+  loaded late. It showed where the first-cast stutter really comes from: shaders and pipelines compiled the first time an
+  effect is drawn (up to 0.45 s with Vulkan, 1–10 s with OpenGL), not loading.
 
 </details>
 
