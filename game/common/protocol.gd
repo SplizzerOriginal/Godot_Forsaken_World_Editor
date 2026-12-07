@@ -150,6 +150,7 @@ extends RefCounted
 #   debug_world {world, pos} (Tests, nur mit debug_commands; Performance-Fahrplan P5-A): Weltwechsel ohne Teleporter wie
 #   transmit mit change (Antwort change, map, world, pos, enter)
 #   debug_pos {pos} (Tests, nur mit debug_commands; Schwimmen): in derselben Map versetzen -> pos_correct dorthin
+#   debug_refresh {} (Tests, nur mit debug_commands; Effekt-Prüfstand P8): Abklingzeiten weg, HP / MP voll -> stats
 # Welt (nach world_ready):
 #   MOVE   Client -> Server, unzuverlässig, 10 / s: Position x, y, z, Richtung (Bogenmaß), Zustand
 #   STATE  Server -> Client, unzuverlässig, bis 10 / s: [[id, x, y, z, Richtung, Zustand], ...] der

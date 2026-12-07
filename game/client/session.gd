@@ -240,6 +240,10 @@ func quest_where(kind: String, id: int, quest: int = 0) -> Dictionary:
 func debug_skill(id: int, level: int = 1) -> Dictionary:
 	return await net.request("debug_skill", {"id": id, "level": level})
 
+# Test: Abklingzeiten weg, HP / MP voll (nur Testserver mit debug_commands; Effekt-Prüfstand)
+func debug_refresh() -> Dictionary:
+	return await net.request("debug_refresh", {})
+
 func say(text: String, channel: int = Proto.CHAT_SAY, to: String = "") -> Dictionary:
 	return await net.request("chat", {"channel": channel, "text": text, "to": to})
 
