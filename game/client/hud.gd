@@ -111,7 +111,7 @@ const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
 const DOMAIN = "res://addons/PWE-Manager/Data/angelica_domain.gd" # Gebiete der Weltkarte (data\domain.dat)
 const EXP_BAR = "ExpBar" # Win_ExpBar (GUI-Fahrplan G1): EXP-Balken über die ganze Unterkante (CDlgExpBar)
 const EXP_GRID = "ExpGrid" # Win_ExpGird: Marke am nächsten EXP-Abschnitt und Tooltip (CDlgExpGrid, CECGameUIMan Tick)
-const SHOWN = ["CharHead", "Chat", "ChatInfo", "MiniMap", "QuickBar0", "QuickBar1", "WinMain1", "WinMain3",
+const SHOWN = ["CharHead", "Chat", "ChatInfo", "ChatInfo2", "MiniMap", "QuickBar0", "QuickBar1", "WinMain1", "WinMain3",
 	"WinMain4", "QuestMinion", "Buff", EXP_BAR, EXP_GRID]
 # Dateien, die Skin 2 nicht hat (das Original lädt sie aus gameui.dcf bzw. Skin 1): Kurzname -> Name ohne Skin-Ziffer;
 # gesucht wird im eigenen Skin, dann im anderen, dann ohne Ziffer (Skin 1 vor "exp.xml": Raster und Marke wie im Video)
@@ -330,6 +330,23 @@ const MARKS = {"npc": "InGame\\MiniMapMark\\NPC.tga", "monster": "InGame\\MiniMa
 	"player": "InGame\\MiniMapMark\\TeamMate.tga", "target": "InGame\\MiniMapMark\\Target.tga",
 	"route": "InGame\\MiniMapMark\\AutoMove.tga"}
 const CHAT_LINES = 200
+# Chat-Kanäle wie GP_CHAT_* (CChatChannelColor in DlgChat.cpp; GUI-Fahrplan G8)
+enum {CH_LOCAL, CH_FARCRY, CH_TEAM, CH_FACTION, CH_WHISPER, CH_DAMAGE, CH_UNDERCITY, CH_TASK, CH_SYSTEM, CH_BROADCAST, CH_MISC,
+	CH_FAMILY, CH_BATTLE, CH_RAID}
+# Reiter Btn_Set1 - 6 von Win_ChatInfo = USERCHANNEL_NORMAL .. _WORLD (EC_Configs DefaultUserSettings bChannel mit den Nachträgen:
+# Normal auch TASK, Kampf ohne SYSTEM), Win_ChatInfo2 oben = USERCHANNEL_CUSTOMIZE (Rufen, Systemmeldungen, Ankündigungen)
+const CHAT_TABS = [[CH_LOCAL, CH_TEAM, CH_FACTION, CH_WHISPER, CH_UNDERCITY, CH_TASK, CH_FAMILY, CH_BATTLE, CH_RAID],
+	[CH_TEAM, CH_UNDERCITY, CH_RAID], [CH_FACTION, CH_FAMILY], [CH_WHISPER], [CH_LOCAL, CH_TEAM, CH_DAMAGE, CH_BATTLE, CH_RAID],
+	[CH_TASK, CH_MISC]]
+const CHAT_TOP = [CH_FARCRY, CH_UNDERCITY, CH_SYSTEM, CH_BROADCAST, CH_MISC]
+# Farben der Kanäle (CChatChannelColor::s_strColor) für Rufen und PN; Sagen bleibt Name gelb / Text weiß wie bisher
+const CHANNEL_COLOR = {CH_FARCRY: "00ffff", CH_WHISPER: "ff7fff", CH_TEAM: "ffaf14", CH_FACTION: "64ff82"}
+# Auswahl der Eingabe (Txt_Speakway, CDlgChat: gameui.stf 441 - 446 Normal, Gruppe, PN, Gilde, Legion, Welt) -> Kanal
+const SPEAK_WAYS = [CH_LOCAL, CH_TEAM, CH_WHISPER, CH_FACTION, -1, CH_FARCRY]
+# Größe ziehen (Img_ZoomIn, CDlgChat::OnEventMouseMove_Img_ZoomIn): Breite 326 - 800, Höhe ab 100, bis Fenster - anderes - 50
+const CHAT_MIN = Vector2(326, 100)
+const CHAT_MAX_W = 800.0
+const CHAT_GAP = 50.0
 const CHAT_NAME_COLOR = "ffde5a"
 const CHAT_TEXT_COLOR = "ffffff"
 const SYSTEM_COLOR = "ff6a6a"
@@ -345,7 +362,7 @@ const TEXTS = {
 		"basic_attack": "Normaler Angriff", "basic_walk": "Gehen / Laufen", "basic_assist": "Unterstützen",
 		"basic_pickup": "Aufheben", "basic_invite": "Einladen", "basic_leave": "Gruppe verlassen", "basic_trade": "Handeln",
 		"basic_stall": "Verkaufsstand", "basic_interrupt": "Zaubern abbrechen",
-		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "resmon": "Ressourcenmonitor", "ui_scale": "Oberflächengröße", "equipped": "Aktuell angelegt:", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
+		"skill_level": "Stufe %d", "not_yet": "Noch nicht verfügbar.", "map_not_here": "Das Gebiet %s ist in diesem Client noch nicht umgewandelt (Leiste ECM-GFX-MAP bzw. EXPORT).", "renderer": "Grafik:", "resmon": "Ressourcenmonitor", "ui_scale": "Oberflächengröße", "equipped": "Aktuell angelegt:", "whisper_to": "An %s", "whisper_from": "%s flüstert", "no_team": "Ihr seid in keiner Gruppe.", "no_guild": "Ihr seid in keiner Gilde.", "whisper_who": "An wen? PN mit /Name Text.", "restart_ask": "Die Grafik-Schnittstelle wechselt beim nächsten Start. Jetzt neu starten?", "self": "Ihr", "end_talk": "Gespräch beenden", "talk_to": "Sprecht mit %s", "return_to": "Zurück zu %s",
 		"quest_new": "Neue Quest: %s", "quest_done": "Quest erfüllt: %s", "quest_failed": "Quest gescheitert: %s", "abandon_ask": "Wollt Ihr den ausgewählten Quest wirklich aufgeben?",
 		"gain_exp": "Ihr erhaltet %d EXP.", "gain_item": "Ihr erhaltet: %s x%d", "gain_gold": "Goldmünzen erhalten: %s.", "gain_bind": "Seelenmünzen erhalten: %s.",
 		"level_up": "Ihr habt Stufe %d erreicht!", "done_mark": "(erfüllt)", "quests_title": "Quests",
@@ -372,7 +389,7 @@ const TEXTS = {
 		"basic_attack": "Normal attack", "basic_walk": "Walk / Run", "basic_assist": "Assist",
 		"basic_pickup": "Pick up", "basic_invite": "Invite", "basic_leave": "Leave group", "basic_trade": "Trade",
 		"basic_stall": "Stall", "basic_interrupt": "Interrupt casting",
-		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "resmon": "Resource monitor", "ui_scale": "Interface size", "equipped": "Currently equipped:", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
+		"skill_level": "Level %d", "not_yet": "Not available yet.", "map_not_here": "Region %s has not been converted for this client yet (ECM-GFX-MAP or EXPORT dock).", "renderer": "Graphics:", "resmon": "Resource monitor", "ui_scale": "Interface size", "equipped": "Currently equipped:", "whisper_to": "To %s", "whisper_from": "%s whispers", "no_team": "You are not in a party.", "no_guild": "You are not in a guild.", "whisper_who": "To whom? Whisper with /Name text.", "restart_ask": "The graphics API changes on the next start. Restart now?", "self": "You", "end_talk": "End conversation", "talk_to": "Talk to %s", "return_to": "Return to %s",
 		"quest_new": "New quest: %s", "quest_done": "Quest completed: %s", "quest_failed": "Quest failed: %s", "abandon_ask": "Do you really want to abandon the selected quest?",
 		"gain_exp": "You receive %d EXP.", "gain_item": "You receive: %s x%d", "gain_gold": "Gold Coins received: %s.", "gain_bind": "Soul Coins received: %s.",
 		"level_up": "You have reached level %d!", "done_mark": "(done)", "quests_title": "Quests",
@@ -399,7 +416,7 @@ const TEXTS = {
 		"basic_attack": "Attaque normale", "basic_walk": "Marcher / Courir", "basic_assist": "Assister",
 		"basic_pickup": "Ramasser", "basic_invite": "Inviter", "basic_leave": "Quitter le groupe", "basic_trade": "Échanger",
 		"basic_stall": "Échoppe", "basic_interrupt": "Interrompre le sort",
-		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "resmon": "Moniteur de ressources", "ui_scale": "Taille de l'interface", "equipped": "Équipement actuel :", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
+		"skill_level": "Niveau %d", "not_yet": "Pas encore disponible.", "map_not_here": "La région %s n'est pas encore convertie pour ce client (panneau ECM-GFX-MAP ou EXPORT).", "renderer": "Graphisme :", "resmon": "Moniteur de ressources", "ui_scale": "Taille de l'interface", "equipped": "Équipement actuel :", "whisper_to": "À %s", "whisper_from": "%s chuchote", "no_team": "Vous n'êtes pas dans un groupe.", "no_guild": "Vous n'êtes pas dans une guilde.", "whisper_who": "À qui ? Chuchotez avec /Nom texte.", "restart_ask": "L'API graphique change au prochain démarrage. Redémarrer maintenant ?", "self": "Vous", "end_talk": "Terminer la conversation",
 		"talk_to": "Parlez à %s", "return_to": "Retournez voir %s", "quest_new": "Nouvelle quête : %s", "quest_done": "Quête accomplie : %s",
 		"quest_failed": "Quête échouée : %s", "abandon_ask": "Voulez-vous vraiment abandonner la quête sélectionnée ?", "gain_exp": "Vous recevez %d EXP.", "gain_item": "Vous recevez : %s x%d",
 		"gain_gold": "Écus d'or reçus : %s.", "gain_bind": "Écus psy reçus : %s.", "level_up": "Vous avez atteint le niveau %d !", "done_mark": "(accomplie)",
@@ -437,7 +454,7 @@ void fragment() {
 """
 
 signal target_requested(id: int)
-signal say_requested(text: String)
+signal say_requested(text: String, channel: int, to: String)
 signal leave_requested
 signal quit_requested
 signal skin_requested(skin: int)
@@ -651,7 +668,13 @@ var map_title = ""
 var target_id = 0
 var target_kind = ""
 var stats = {} # name, level, class, hp, max_hp, mp, max_mp, exp, exp_next
-var chat_lines: Array = []
+var chat_lines: Array = [] # alle Zeilen (Text mit ^-Farben), auch für Tests
+var chat_log: Array = [] # [Kanal, Zeile, Nummer] je Zeile (Filter der Reiter)
+var chat_tab = 0 # gewählter Reiter von Win_ChatInfo (Btn_Set1 = 0)
+var _chat_serial = 0
+var _chat_cleared = {} # Fenster / Reiter -> Nummer: davor geleert (Btn_Clear)
+var _chat_resize = {} # Größe ziehen: {short, from: Maus, size}
+var whisper_to = "" # letzter Partner im Kanal PN
 var warnings: Array = []
 var _hide_re = RegEx.new()
 var _chat_edit: LineEdit
@@ -1330,15 +1353,30 @@ func _setup_chat() -> void:
 	var info = dlg("ChatInfo")
 	if info != null:
 		info.check_item("Btn_Set1", true)
-		var content = info.item("Txt_Content")
+	for short in ["ChatInfo", "ChatInfo2"]:
+		var ci = dlg(short)
+		var content = ci.item("Txt_Content") if ci != null else null
 		if content is RichTextLabel:
 			content.scroll_following = true
-		# Kanal der Eingabe: "Sagen" heißt im Verlauf wie der erste Reiter ("Normal")
-		var way = d.item("Txt_Speakway")
-		if way is OptionButton and info.get_text("Btn_Set1") != "":
-			way.clear()
-			way.add_item(info.get_text("Btn_Set1"))
-			way.select(0)
+		var zoom = ci.item("Img_ZoomIn") if ci != null else null
+		if zoom is Control:
+			zoom.mouse_filter = Control.MOUSE_FILTER_STOP
+			zoom.tooltip_text = ""
+			zoom.mouse_default_cursor_shape = Control.CURSOR_FDIAGSIZE
+			zoom.gui_input.connect(_on_chat_zoom.bind(short))
+	# Kanal der Eingabe wie Txt_Speakway des Originals (gameui.stf 441 - 446); Gruppe / Gilde / Legion gibt es noch nicht
+	var way = d.item("Txt_Speakway")
+	if way is OptionButton:
+		way.clear()
+		for i in SPEAK_WAYS.size():
+			var label = aui.text(441 + i)
+			way.add_item(label if label != "" else str(i))
+		way.select(0)
+	var s = _settings()
+	for pair in [["ChatInfo", "chat_size"], ["ChatInfo2", "chat2_size"]]:
+		var v = s.value(pair[1])
+		if v is Vector2 and v != Vector2.ZERO:
+			_chat_set_size(pair[0], v)
 
 func chat_focused() -> bool:
 	return _chat_edit != null and _chat_edit.has_focus()
@@ -1364,40 +1402,160 @@ func _on_chat_input(event: InputEvent) -> void:
 		_chat_edit.accept_event()
 		close_chat()
 
+# Senden im gewählten Kanal (Txt_Speakway); "/Name Text" ist eine PN an Name (CDlgChat::DetermineChannelByText), PN ohne Namen geht
+# an den letzten Partner; Gruppe / Gilde / Legion gibt es noch nicht
 func _send_chat() -> void:
 	if _chat_edit == null:
 		return
 	var text = _chat_edit.text.strip_edges()
 	_chat_edit.text = ""
 	close_chat()
+	if text == "":
+		return
+	var channel = CH_LOCAL
+	var way = dlg("Chat").item("Txt_Speakway") if dlg("Chat") != null else null
+	if way is OptionButton and way.selected >= 0 and way.selected < SPEAK_WAYS.size():
+		channel = SPEAK_WAYS[way.selected]
+	var to = ""
+	if text.begins_with("/") and text.find(" ") > 1:
+		to = text.substr(1, text.find(" ") - 1)
+		text = text.substr(text.find(" ") + 1).strip_edges()
+		channel = CH_WHISPER
+	elif channel == CH_WHISPER:
+		to = whisper_to
+	if channel in [CH_TEAM, CH_FACTION, -1]:
+		add_system(texts()["no_team"] if channel == CH_TEAM else texts()["no_guild"])
+		return
+	if channel == CH_WHISPER and to == "":
+		add_system(texts()["whisper_who"])
+		return
 	if text != "":
-		say_requested.emit(text)
+		say_requested.emit(text, channel, to)
 
-# Nachricht eines Spielers im Verlauf
-func add_chat(from_name: String, text: String) -> void:
-	_add_line("^%s%s^%s: %s" % [CHAT_NAME_COLOR, _escape(from_name), CHAT_TEXT_COLOR, _escape(text)])
+# Nachricht eines Spielers im Verlauf (Kanal CH_LOCAL Sagen, CH_FARCRY Welt, CH_WHISPER PN; to = Empfänger der eigenen PN)
+func add_chat(from_name: String, text: String, channel: int = CH_LOCAL, to: String = "") -> void:
+	if channel == CH_WHISPER:
+		var who = texts()["whisper_to"] % _escape(to) if to != "" else texts()["whisper_from"] % _escape(from_name)
+		_add_line("^%s%s: %s" % [CHANNEL_COLOR[CH_WHISPER], who, _escape(text)], channel)
+		if to == "":
+			whisper_to = from_name
+		return
+	if CHANNEL_COLOR.has(channel):
+		_add_line("^%s[%s] %s: %s" % [CHANNEL_COLOR[channel], _speak_way_name(channel), _escape(from_name), _escape(text)], channel)
+		return
+	_add_line("^%s%s^%s: %s" % [CHAT_NAME_COLOR, _escape(from_name), CHAT_TEXT_COLOR, _escape(text)], channel)
 
+# Meldung des Spiels (Fehler, Hinweise) rot: Kanal MISC (Reiter System und oben)
 func add_system(text: String) -> void:
-	_add_line("^%s%s" % [SYSTEM_COLOR, _escape(text)])
+	_add_line("^%s%s" % [SYSTEM_COLOR, _escape(text)], CH_MISC)
 
-# Hinweis des Spiels (Quests, Belohnungen) in Gelb
-func add_info(text: String) -> void:
-	_add_line("^%s%s" % [INFO_COLOR, _escape(text)])
+# Hinweis des Spiels in Gelb: Belohnungen, EXP ... MISC; Quests CH_TASK (Reiter Normal und System)
+func add_info(text: String, channel: int = CH_MISC) -> void:
+	_add_line("^%s%s" % [INFO_COLOR, _escape(text)], channel)
+
+func _speak_way_name(channel: int) -> String:
+	var i = SPEAK_WAYS.find(channel)
+	return aui.text(441 + i) if i >= 0 else ""
 
 # Verlauf übernehmen (Skin-Wechsel)
-func set_chat_lines(lines: Array) -> void:
+func set_chat_lines(lines: Array, log: Array = []) -> void:
 	chat_lines = lines.duplicate()
-	var info = dlg("ChatInfo")
-	if info != null:
-		info.set_text("Txt_Content", "\n".join(chat_lines))
+	chat_log = log.duplicate() if not log.is_empty() else lines.map(func(l): return [CH_LOCAL, l, 0])
+	_chat_serial = chat_log.size()
+	_refresh_chat()
 
-func _add_line(line: String) -> void:
+func _add_line(line: String, channel: int = CH_LOCAL) -> void:
 	chat_lines.append(line)
 	if chat_lines.size() > CHAT_LINES:
 		chat_lines = chat_lines.slice(chat_lines.size() - CHAT_LINES)
+	_chat_serial += 1
+	chat_log.append([channel, line, _chat_serial])
+	if chat_log.size() > CHAT_LINES * 3:
+		chat_log = chat_log.slice(chat_log.size() - CHAT_LINES * 3)
+	if channel in CHAT_TABS[chat_tab] or channel in CHAT_TOP:
+		_refresh_chat()
+
+# Zeilen eines Fensters: Reiter (ChatInfo) bzw. oben (ChatInfo2), ohne die geleerten
+func chat_view(short: String) -> Array:
+	var chans: Array = CHAT_TOP if short == "ChatInfo2" else CHAT_TABS[chat_tab]
+	var key = short if short == "ChatInfo2" else "tab%d" % chat_tab
+	var from = int(_chat_cleared.get(key, 0))
+	var out = chat_log.filter(func(e): return int(e[0]) in chans and int(e[2]) > from).map(func(e): return e[1])
+	return out.slice(maxi(0, out.size() - CHAT_LINES))
+
+func _refresh_chat() -> void:
+	for short in ["ChatInfo", "ChatInfo2"]:
+		var d = dlg(short)
+		if d != null:
+			d.set_text("Txt_Content", "\n".join(chat_view(short)))
+
+func select_chat_tab(i: int) -> void:
+	chat_tab = clampi(i, 0, CHAT_TABS.size() - 1)
 	var info = dlg("ChatInfo")
 	if info != null:
-		info.set_text("Txt_Content", "\n".join(chat_lines))
+		info.check_item("Btn_Set%d" % (chat_tab + 1), true)
+	_refresh_chat()
+
+# Btn_Clear: das Fenster bzw. den Reiter leeren (CDlgChat::OnCommand_clear)
+func clear_chat(short: String) -> void:
+	_chat_cleared[short if short == "ChatInfo2" else "tab%d" % chat_tab] = _chat_serial
+	_refresh_chat()
+
+# Griff Img_ZoomIn ziehen: Breite nach rechts, Höhe nach oben (unten bleibt bündig); beim Loslassen gespeichert
+func _on_chat_zoom(event: InputEvent, short: String) -> void:
+	var d = dlg(short)
+	if d == null:
+		return
+	var at = (d.get_parent() as CanvasItem).make_canvas_position_local((event as InputEventMouse).global_position) \
+		if event is InputEventMouse else Vector2.ZERO
+	var mb = event as InputEventMouseButton
+	if mb != null and mb.button_index == MOUSE_BUTTON_LEFT:
+		if mb.pressed:
+			_chat_resize = {"short": short, "from": at, "size": d.size}
+		elif not _chat_resize.is_empty():
+			_chat_resize = {}
+			var s = _settings()
+			s.set_value("chat_size" if short == "ChatInfo" else "chat2_size", d.size)
+			s.save()
+		d.accept_event()
+		return
+	if event is InputEventMouseMotion and _chat_resize.get("short", "") == short:
+		var size: Vector2 = _chat_resize["size"] + Vector2(at.x - _chat_resize["from"].x, _chat_resize["from"].y - at.y)
+		_chat_set_size(short, size)
+		d.accept_event()
+
+func _chat_set_size(short: String, want: Vector2) -> void:
+	var d = dlg(short)
+	if d == null:
+		return
+	var other = dlg("ChatInfo2" if short == "ChatInfo" else "ChatInfo")
+	var limit_h = aui.size.y - (other.size.y if other != null else 0.0) - CHAT_GAP - 21.0 - 11.0 # Eingabe, EXP-Balken
+	var size = Vector2(clampf(want.x, CHAT_MIN.x, CHAT_MAX_W), clampf(want.y, CHAT_MIN.y, maxf(CHAT_MIN.y, limit_h))).round()
+	d.size = size
+	d.content.size = size
+	var title = d.item("Img_Title")
+	var top = 0.0
+	if title is Control:
+		title.size.x = size.x - 31.0
+		top = title.size.y
+	var back = d.item("Img_Back")
+	if back is Control:
+		back.size = Vector2(size.x, size.y - back.position.y)
+	var txt = d.item("Txt_Content")
+	if txt is Control:
+		txt.size = Vector2(size.x - (31.0 if short == "ChatInfo2" else 0.0), size.y - txt.position.y - (3.0 if short == "ChatInfo2" else 0.0))
+	var comp = d.item("Img_Compart")
+	if comp is Control:
+		comp.size.x = size.x - comp.position.x * 2.0
+		if short == "ChatInfo2":
+			comp.position.y = size.y - comp.size.y
+	var zoom = d.item("Img_ZoomIn")
+	if zoom is Control:
+		zoom.position.x = size.x - zoom.size.x
+	_arrange()
+	for s in ["ChatInfo", "ChatInfo2"]:
+		if dlg(s) != null:
+			aui._place(dlg(s))
 
 static func _escape(s: String) -> String:
 	return s.replace("^", "^^")
@@ -1749,6 +1907,11 @@ func _on_command(cmd: String, short: String) -> void:
 		"Chat":
 			if cmd == "speak":
 				_send_chat()
+		"ChatInfo":
+			if cmd.begins_with("Btn_Set") and cmd.substr(7).is_valid_int():
+				select_chat_tab(int(cmd.substr(7)) - 1)
+			elif cmd == "Btn_Clear":
+				clear_chat("ChatInfo")
 		QUEST_DES:
 			if cmd in ["Btn_Close", "IDCANCEL"]:
 				close_des()

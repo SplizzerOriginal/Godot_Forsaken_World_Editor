@@ -689,6 +689,7 @@ func _hud(w, other) -> void:
 	await other.say("Hallo zurück vom Gast")
 	var theirs = func(): return h.chat_lines.any(func(l): return l.contains("Hallo zurück vom Gast") and l.contains("Gast"))
 	_check("Nachricht des zweiten im Verlauf", await _until_ok(theirs, 3.0))
+	await _chat_channels(w, other)
 	await _shot("4_chat")
 	# Skin wechseln und zurück
 	var lines = h.chat_lines.size()
@@ -2444,6 +2445,64 @@ func _quest_bag(h) -> void:
 	_check("Quest-Tasche: %d Quest-Gegenstände dort (alle Quest-Art %s), in der Tasche %d; Reiter Quest zeigt %d an Platz %d, Belegung aus %s, nicht ziehbar %s; zurück zu Normal %s" % [
 		task.size(), in_task, in_bag.size(), shown, first, not bag_num, drag == null, back], not task.is_empty() and in_task
 		and in_bag.is_empty() and shown == int(task[first][0]) and not bag_num and drag == null and back)
+
+# GUI-Fahrplan G8: Reiter filtern nach Kanal (Normal: Sagen und Quests, System: Quests und Meldungen), Win_ChatInfo2 oben zeigt
+# Welt-Chat und Meldungen; PN mit /Name, Welt über Txt_Speakway; Größe am Griff Img_ZoomIn (unten bleibt bündig)
+func _chat_channels(w, other) -> void:
+	var h = w.hud
+	var gast = str(w.remotes.values()[0].label.text).get_slice("\n", 0) if not w.remotes.is_empty() else ""
+	h.add_system("Systemmeldung-Probe")
+	h.add_info("Quest-Probe", h.CH_TASK)
+	h.select_chat_tab(0)
+	var normal = h.chat_view("ChatInfo")
+	h.select_chat_tab(5)
+	var system = h.chat_view("ChatInfo")
+	var top = h.chat_view("ChatInfo2")
+	var has = func(view: Array, t: String): return view.any(func(l): return l.contains(t))
+	_check("Chat-Reiter: Normal mit Sagen %s / Quest %s / ohne Meldung %s; System mit Meldung %s / Quest %s / ohne Sagen %s; oben Meldung %s; ChatInfo2 sichtbar %s" % [
+		has.call(normal, "Hallo zurück"), has.call(normal, "Quest-Probe"), not has.call(normal, "Systemmeldung-Probe"),
+		has.call(system, "Systemmeldung-Probe"), has.call(system, "Quest-Probe"), not has.call(system, "Hallo zurück"),
+		has.call(top, "Systemmeldung-Probe"), h.dlg("ChatInfo2") != null and h.dlg("ChatInfo2").visible],
+		has.call(normal, "Hallo zurück") and has.call(normal, "Quest-Probe") and not has.call(normal, "Systemmeldung-Probe")
+		and has.call(system, "Systemmeldung-Probe") and has.call(system, "Quest-Probe") and not has.call(system, "Hallo zurück")
+		and has.call(top, "Systemmeldung-Probe") and h.dlg("ChatInfo2").visible)
+	h.chat_lines = h.chat_lines.filter(func(l): return not l.contains("Systemmeldung-Probe")) # keine Fehlermeldung für spätere Prüfungen
+	h.select_chat_tab(0)
+	# PN an den Gast mit /Name, Welt-Chat über die Auswahl der Eingabe
+	h._chat_edit.text = "/%s Flüster-Probe" % gast
+	h._send_chat()
+	var whisper = func(): return other_pushes.any(func(e): return e[0] == "chat" and e[1]["text"] == "Flüster-Probe" and int(e[1]["channel"]) == 4)
+	var got_pn = await _until_ok(whisper, 3.0)
+	await _until(func(): return h.chat_log.any(func(e): return int(e[0]) == h.CH_WHISPER and str(e[1]).contains("Flüster-Probe")), 3.0)
+	var echo = h.chat_log.any(func(e): return int(e[0]) == h.CH_WHISPER and str(e[1]).contains(gast))
+	var way: OptionButton = h.dlg("Chat").item("Txt_Speakway")
+	way.select(5)
+	h._chat_edit.text = "Welt-Probe"
+	h._send_chat()
+	way.select(0)
+	var world = func(): return other_pushes.any(func(e): return e[0] == "chat" and e[1]["text"] == "Welt-Probe" and int(e[1]["channel"]) == 1)
+	var got_world = await _until_ok(world, 3.0)
+	await _until(func(): return has.call(h.chat_view("ChatInfo2"), "Welt-Probe"), 3.0)
+	_check("PN an '%s': angekommen %s, eigene Zeile 'An ...' %s; Welt: angekommen %s, oben %s, nicht im Reiter Normal %s; Auswahl %s" % [gast,
+		got_pn, echo, got_world, has.call(h.chat_view("ChatInfo2"), "Welt-Probe"), not has.call(h.chat_view("ChatInfo"), "Welt-Probe"),
+		way.get_item_text(5)], gast != "" and got_pn and echo and got_world and has.call(h.chat_view("ChatInfo2"), "Welt-Probe")
+		and not has.call(h.chat_view("ChatInfo"), "Welt-Probe") and way.item_count == 6)
+	# Größe ziehen: unten bündig, ChatInfo2 darüber
+	var info = h.dlg("ChatInfo")
+	var top_dlg = h.dlg("ChatInfo2")
+	var size0: Vector2 = info.size
+	var bottom0 = info.position.y + info.size.y
+	h._chat_set_size("ChatInfo", Vector2(500, 260))
+	var grown = info.size
+	var bottom1 = info.position.y + info.size.y
+	var above = is_equal_approx(top_dlg.position.y + top_dlg.size.y, info.position.y)
+	var txt_w = info.item("Txt_Content").size.x
+	h._chat_set_size("ChatInfo", Vector2(2000, 10))
+	var clamped = info.size
+	h._chat_set_size("ChatInfo", size0)
+	_check("Chat-Größe: %s -> %s (unten %.0f -> %.0f, Text %.0f breit, ChatInfo2 darüber %s), Grenzen %s, zurück %s" % [size0, grown,
+		bottom0, bottom1, txt_w, above, clamped, info.size], grown == Vector2(500, 260) and is_equal_approx(bottom0, bottom1) and above
+		and txt_w == 500.0 and clamped == Vector2(h.CHAT_MAX_W, h.CHAT_MIN.y) and info.size == size0.max(h.CHAT_MIN)) # XML 325 < 326
 
 func _skill_chain(w) -> void:
 	var h = w.hud

@@ -36,6 +36,8 @@ const DEFAULTS = {
 		"sunflare": true, # Linsenreflex der Sonne (Chk_Sunflare, client/lens_flare.gd; im Original Standard an)
 		"ui_scale": 100, # Größe der Oberfläche in Prozent (50 - 150) zum Maßstab aus der Fenstergröße (GUI-Fahrplan G5)
 		"equip_compare": true, # Ausrüstungsvergleich im Tooltip (Chk_EquipCompare, bShowEquipCompare; GUI-Fahrplan G10)
+		"chat_size": Vector2.ZERO, # Größe von Win_ChatInfo / Win_ChatInfo2 (Griff Img_ZoomIn; 0 = wie im XML; GUI-Fahrplan G8)
+		"chat2_size": Vector2.ZERO,
 		"quickbar_lock": false, # Schloss der Schnellleisten (Chk_Lock, bLockQuickBar): nichts herausziehen, nichts überschreiben
 	},
 	"server": {

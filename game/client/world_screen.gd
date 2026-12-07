@@ -981,10 +981,11 @@ func _switch_skin(skin: int) -> void:
 	login.settings.set_value("ui_skin", skin)
 	login.settings.save()
 	var lines: Array = hud.chat_lines
+	var log: Array = hud.chat_log
 	remove_child(hud)
 	hud.queue_free()
 	_make_hud()
-	hud.set_chat_lines(lines)
+	hud.set_chat_lines(lines, log)
 	if target_id != 0:
 		select_target(target_id)
 
@@ -1301,7 +1302,8 @@ func _on_pushed(what: String, data: Dictionary) -> void:
 					attacking = 0
 		"chat":
 			if hud != null:
-				hud.add_chat(str(data.get("name", "?")), str(data.get("text", "")))
+				hud.add_chat(str(data.get("name", "?")), str(data.get("text", "")), int(data.get("channel", 0)),
+					str(data.get("to", "")))
 		"quests":
 			if quest_data != null:
 				quest_data.set_state(data)
@@ -3836,13 +3838,13 @@ func _quest_event(d: Dictionary) -> void:
 	match str(d.get("kind", "")):
 		"new":
 			if shown:
-				hud.add_info(tx["quest_new"] % Hud._plain(str(t["name"])))
+				hud.add_info(tx["quest_new"] % Hud._plain(str(t["name"])), Hud.CH_TASK)
 		"done":
 			if shown:
-				hud.add_info(tx["quest_done"] % Hud._plain(str(t["name"])))
+				hud.add_info(tx["quest_done"] % Hud._plain(str(t["name"])), Hud.CH_TASK)
 		"failed":
 			if shown:
-				hud.add_info(tx["quest_failed"] % Hud._plain(str(t["name"])))
+				hud.add_info(tx["quest_failed"] % Hud._plain(str(t["name"])), Hud.CH_TASK)
 	if int(d.get("exp", 0)) != 0:
 		hud.add_info(tx["gain_exp"] % int(d["exp"]))
 		if int(d["exp"]) > 0:
@@ -3958,8 +3960,8 @@ func _refresh_mine_glow() -> void:
 			_mine_glow[id].queue_free()
 			_mine_glow.erase(id)
 
-func _say(text: String) -> void:
-	var r = await session.say(text)
+func _say(text: String, channel: int = Proto.CHAT_SAY, to: String = "") -> void:
+	var r = await session.say(text, channel, to)
 	if r["code"] != Proto.Code.OK and hud != null:
 		hud.add_system(Proto.text(r["code"], login.language))
 

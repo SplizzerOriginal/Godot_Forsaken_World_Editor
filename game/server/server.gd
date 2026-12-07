@@ -724,7 +724,7 @@ func _target(_id: int, p: Dictionary, args: Dictionary) -> Array:
 	return game_world.select_target(_id, target) if game_world.has(_id) else [Proto.Code.NOT_IN_WORLD, {}]
 
 func _chat(id: int, _p: Dictionary, args: Dictionary) -> Array:
-	return game_world.say(id, args.get("channel"), args.get("text"))
+	return game_world.say(id, args.get("channel"), args.get("text"), args.get("to", ""))
 
 # Quest beim NPC annehmen / abschließen ({npc: Objekt-ID, id: Quest}), aufgeben ({id})
 func _quest_accept(id: int, _p: Dictionary, args: Dictionary) -> Array:

@@ -534,12 +534,22 @@ func map_of_world(tag: int) -> String:
 			return str(m)
 	return ""
 
-func say(peer: int, channel, text) -> Array:
+# Chat: Sagen (Umkreis SAY_RANGE derselben Map), Welt (alle Figuren), PN (eine Figur nach Namen, dazu der Sender mit to);
+# Gruppe / Gilde gibt es noch nicht (GUI-Fahrplan G8)
+func say(peer: int, channel, text, to = "") -> Array:
 	var p = players.get(peer)
 	if p == null:
 		return [Proto.Code.NOT_IN_WORLD, {}]
-	if not channel is int or channel != Proto.CHAT_SAY or not text is String:
+	if not channel is int or not channel in [Proto.CHAT_SAY, Proto.CHAT_WORLD, Proto.CHAT_WHISPER] or not text is String \
+			or not to is String:
 		return [Proto.Code.CHAT_INVALID, {}]
+	var target = -1
+	if channel == Proto.CHAT_WHISPER:
+		for other in players:
+			if str(players[other]["name"]).to_lower() == to.strip_edges().to_lower():
+				target = other
+		if target < 0:
+			return [Proto.Code.CHAT_NO_TARGET, {}]
 	var clean = ""
 	for ch in text:
 		var u = ch.unicode_at(0)
@@ -558,9 +568,16 @@ func say(peer: int, channel, text) -> Array:
 	clean = filter_words(clean)
 	var msg = {"channel": channel, "id": p["id"], "name": p["name"], "text": clean}
 	var heard = 0
-	for other in players:
+	if channel == Proto.CHAT_WHISPER:
+		net.push(target, "chat", msg)
+		if target != peer:
+			var echo = msg.duplicate()
+			echo["to"] = players[target]["name"]
+			net.push(peer, "chat", echo)
+		heard = 1
+	for other in (players if channel != Proto.CHAT_WHISPER else {}):
 		var o = players[other]
-		if o["map"] == p["map"] and o["pos"].distance_to(p["pos"]) <= Proto.SAY_RANGE:
+		if channel == Proto.CHAT_WORLD or (o["map"] == p["map"] and o["pos"].distance_to(p["pos"]) <= Proto.SAY_RANGE):
 			net.push(other, "chat", msg)
 			heard += 1
 	log_line.call("Chat %s (%s, %d hören): %s" % [p["name"], p["map"], heard, clean])

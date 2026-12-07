@@ -240,8 +240,8 @@ func quest_where(kind: String, id: int, quest: int = 0) -> Dictionary:
 func debug_skill(id: int, level: int = 1) -> Dictionary:
 	return await net.request("debug_skill", {"id": id, "level": level})
 
-func say(text: String, channel: int = Proto.CHAT_SAY) -> Dictionary:
-	return await net.request("chat", {"channel": channel, "text": text})
+func say(text: String, channel: int = Proto.CHAT_SAY, to: String = "") -> Dictionary:
+	return await net.request("chat", {"channel": channel, "text": text, "to": to})
 
 func send_move(pos: Vector3, dir: float, state: int) -> void:
 	net.send_move(pos, dir, state)

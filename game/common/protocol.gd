@@ -31,11 +31,14 @@ extends RefCounted
 #                                          kind "monster" / "npc" (dazu tid) oder "player" (dazu name,
 #                                          race, class); nur sichtbare und wählbare Figuren, auch die
 #                                          eigene, sonst TARGET_INVALID; id 0 = abwählen -> {id: 0}
-#   chat    {channel, text}            -> {}     channel CHAT_SAY ("Sagen"): geht als Meldung
+#   chat    {channel, text, to}        -> {}     channel CHAT_SAY ("Sagen"): geht als Meldung
 #                                          chat {channel, id, name, text} an alle Figuren derselben Map
-#                                          im Umkreis SAY_RANGE, auch an den Sender; Text 1 - CHAT_MAX
-#                                          Zeichen ohne Steuerzeichen (sonst CHAT_INVALID), höchstens
-#                                          CHAT_BURST Nachrichten in CHAT_WINDOW s (sonst CHAT_TOO_FAST)
+#                                          im Umkreis SAY_RANGE, auch an den Sender; CHAT_WORLD ("Welt"): an alle
+#                                          Figuren in der Welt; CHAT_WHISPER ("PN"): an die Figur to (Name, ohne
+#                                          Groß- / Kleinschreibung; nicht da -> CHAT_NO_TARGET) und an den Sender
+#                                          (mit to); Text 1 - CHAT_MAX Zeichen ohne Steuerzeichen (sonst
+#                                          CHAT_INVALID), höchstens CHAT_BURST Nachrichten in CHAT_WINDOW s (sonst
+#                                          CHAT_TOO_FAST)
 #   quest_accept   {npc, id}           -> {id}   Quest beim NPC (Objekt-ID) annehmen (NPC_GIVE_TASK)
 #   quest_complete {npc, id}           -> {id}   laufende Quest beim NPC abschließen (NPC_COMPLETE_TASK)
 #   quest_abandon  {id}                -> {id}   Quest der obersten Ebene aufgeben (nur mit giveup)
@@ -176,11 +179,13 @@ extends RefCounted
 #   Vollendung: nach 2 s Höchststufe wie ein Aufstieg, stats) bzw. LEVEL_MAX, wenn die Figur sie schon hat
 # Version 27 (Video-Fahrplan V5): npc_leave mit info (Rückstoß der Leiche, Seelen-Kugeln zum Spieler)
 # Version 28 (Schwimmen): Zustände MOVE_SWIM / MOVE_FLOAT (wie GP_MOVE_WATER des Originals) in MOVE und STATE
+# Version 29 (GUI-Fahrplan): chat-Kanäle CHAT_WORLD (alle Figuren) und CHAT_WHISPER (to: Name) mit CHAT_NO_TARGET; Schnellleisten
+#   0 - 5; inventory mit task / task_size (Quest-Tasche); stats mit exp_split
 # VERSION bei jeder Änderung erhöhen, die ältere Clients nicht verstehen.
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 28
+const VERSION = 29
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach
@@ -205,6 +210,8 @@ const MOVE_RATE = 10.0 # Positionen je Sekunde (MOVE und STATE)
 const VIEW_RANGE = 120.0 # m: Figuren, NPCs und Monster in diesem Umkreis sieht der Spieler
 const NPC_ID_BASE = 1 << 30 # IDs von NPCs und Monstern (Figuren haben kleinere)
 const CHAT_SAY = 0 # Kanal "Sagen" (GP_CHAT_LOCAL)
+const CHAT_WORLD = 1 # Kanal "Welt" (GP_CHAT_FARCRY): alle Figuren in der Welt
+const CHAT_WHISPER = 4 # Kanal "PN" (GP_CHAT_WHISPER): eine Figur nach Namen
 const SAY_RANGE = 120.0 # m
 const CHAT_MAX = 120 # Zeichen je Nachricht
 const CHAT_BURST = 5 # Nachrichten ...
@@ -305,6 +312,7 @@ enum Code {
 	TRANSMIT_TOO_FAR = 91,
 	TRANSMIT_LEVEL = 92,
 	TRANSMIT_WORLD = 93,
+	CHAT_NO_TARGET = 94, # PN an eine Figur, die nicht angemeldet ist
 }
 
 const TEXTS = {
@@ -386,6 +394,7 @@ const TEXTS = {
 	Code.TRANSMIT_TOO_FAR: "Ihr seid zu weit vom Teleporter entfernt.",
 	Code.TRANSMIT_LEVEL: "Euer Level ist zu niedrig, um teleportiert zu werden.",
 	Code.TRANSMIT_WORLD: "Dieses Gebiet gibt es auf dem Server noch nicht.",
+	Code.CHAT_NO_TARGET: "Diese Figur ist nicht angemeldet.",
 }
 
 # Texte in den anderen Sprachordnern der Spieldaten (fehlt einer, gilt der deutsche)
@@ -469,6 +478,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.TRANSMIT_TOO_FAR: "You are too far away from the teleporter.",
 		Code.TRANSMIT_LEVEL: "Your level is too low to be teleported.",
 		Code.TRANSMIT_WORLD: "This region does not exist on the server yet.",
+		Code.CHAT_NO_TARGET: "This character is not online.",
 	},
 	"Franz": {
 		Code.OK: "OK",
@@ -549,6 +559,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.TRANSMIT_TOO_FAR: "Vous êtes trop loin du téléporteur.",
 		Code.TRANSMIT_LEVEL: "Votre niveau est trop bas pour être téléporté.",
 		Code.TRANSMIT_WORLD: "Cette région n'existe pas encore sur le serveur.",
+		Code.CHAT_NO_TARGET: "Ce personnage n'est pas connecté.",
 	},
 }
 
