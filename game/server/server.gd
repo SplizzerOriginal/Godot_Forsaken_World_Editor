@@ -968,20 +968,25 @@ func _debug_item(id: int, _p: Dictionary, args: Dictionary) -> Array:
 	log_line("Test: %s bekommt %d x %d" % [pl["name"], count, tid])
 	return [Proto.Code.OK, {"pos": int(put[0][0])}]
 
-# Eigenen Gegenstand gratis in die Tasche {id} (custom_items.gd free: Trank der Vollendung aus Shylias Markt) -> {pos}
+# Gegenstand gratis in die Tasche {id} (Shylias Markt): eigener Gegenstand mit free (Trank der Vollendung ...) einmal, ein
+# Gratis-Trank (custom_items.gd FREE_POTIONS) FREE_POTION_COUNT mal -> {pos, count}
 func _free_item(id: int, _p: Dictionary, args: Dictionary) -> Array:
 	if not game_world.has(id) or inventory == null:
 		return [Proto.Code.NOT_IN_WORLD, {}]
 	var tid = args.get("id")
-	if not tid is int or not CustomItems.has(tid) or not CustomItems.item(tid).get("free", false):
+	var potion = tid is int and tid in CustomItems.free_potion_ids()
+	if not tid is int or (not potion and (not CustomItems.has(tid) or not CustomItems.item(tid).get("free", false))):
 		return [Proto.Code.BAD_REQUEST, {}]
+	var count = CustomItems.FREE_POTION_COUNT if potion else 1
 	var pl: Dictionary = game_world.players[id]
-	var put: Array = inventory.add(pl, tid, 1)
+	if not inventory.can_add(pl, [[tid, count]]):
+		return [Proto.Code.BAG_FULL, {}]
+	var put: Array = inventory.add(pl, tid, count)
 	if put.is_empty():
 		return [Proto.Code.BAG_FULL, {}]
 	inventory.push(id, pl)
-	log_line("Gratis: %s bekommt %d" % [pl["name"], tid])
-	return [Proto.Code.OK, {"pos": int(put[0][0])}]
+	log_line("Gratis: %s bekommt %d x %d" % [pl["name"], count, tid])
+	return [Proto.Code.OK, {"pos": int(put[0][0]), "count": count}]
 
 func _peer_of_player(pl: Dictionary) -> int:
 	for peer in game_world.players:

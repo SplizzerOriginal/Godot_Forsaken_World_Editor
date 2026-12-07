@@ -3815,7 +3815,7 @@ func _free_item(id: int) -> void:
 	if r["code"] != Proto.Code.OK:
 		hud.add_system(Proto.text(r["code"], login.language))
 	elif item_data != null:
-		hud.add_info(hud.texts()["gain_item"] % [item_data.info(id)["name"], 1])
+		hud.add_info(hud.texts()["gain_item"] % [item_data.info(id)["name"], int(r["data"].get("count", 1))])
 
 func _abandon(id: int) -> void:
 	var r = await session.quest_abandon(int(quest_data.top_of(quest_data.task(id)).get("id", id)) if quest_data != null else id)

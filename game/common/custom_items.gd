@@ -14,6 +14,9 @@ extends RefCounted
 #   Trank des Wissens (TOME_SKILLS_POTION): lehrt alle Fertigkeiten der Fertigkeitsbücher, die es sonst über EXP-Schriftrollen
 #   gibt, auf der höchsten Buch-Stufe, unabhängig von der Figurenstufe (server/skills.gd tome_list). Beide: SKILLS_KNOWN,
 #   wenn die Figur schon alle kennt.
+# Gratis-Tränke (Wunsch des Spielers 07.12.): Lebens- und Manatränke der Spieldaten (MEDICINE_ESSENCE, Zeit-Tränke Art 3 / 4:
+# sofort eine Gabe, dann drei weitere alle 3 s; server/inventory.gd drink) im Reiter "Erhalten" von Shylias Markt, je Klick
+# FREE_POTION_COUNT Stück, die Stufe passend zur Figur (potion_for: der stärkste, dessen require_level erreicht ist).
 # ====================================================
 
 const MAX_LEVEL_POTION = 900001
@@ -57,6 +60,40 @@ const ITEMS = {
 		"limit": {"Deu": "unbegrenzt", "Eng": "unlimited", "Franz": "illimité"},
 	},
 }
+
+const FREE_POTION_COUNT = 100
+const FREE_POTION_TAB = 8 # Shylias Markt "Erhalten"
+# [require_level, Gegenstand] je Art, aufsteigend (Einfacher ... Ultimativer Lebens- / Manatrank)
+const FREE_POTIONS = {
+	"hp": [[1, 4534], [10, 4535], [20, 4536], [30, 4537], [40, 4538], [50, 4539], [60, 8561], [70, 8562], [80, 8563], [90, 8566],
+		[100, 9375], [110, 9376]],
+	"mp": [[1, 4540], [10, 4541], [20, 4542], [30, 4543], [40, 4544], [50, 4545], [60, 8548], [70, 8550], [80, 8551], [90, 8552],
+		[100, 9371], [110, 9372]],
+}
+const FREE_POTION_TEXT = {
+	"price": {"Deu": "Gratis", "Eng": "Free", "Franz": "Gratuit"},
+	"count": {"Deu": "Anzahl: %d", "Eng": "Quantity: %d", "Franz": "Quantité : %d"},
+	"limit": {"Deu": "unbegrenzt", "Eng": "unlimited", "Franz": "illimité"},
+}
+
+# Gratis-Trank der Art kind ("hp" / "mp") für eine Figur der Stufe level
+static func potion_for(kind: String, level: int) -> int:
+	var best = 0
+	for e in FREE_POTIONS.get(kind, []):
+		if int(e[0]) <= level:
+			best = int(e[1])
+	return best
+
+static func free_potion_ids() -> Array:
+	var out = []
+	for kind in FREE_POTIONS:
+		for e in FREE_POTIONS[kind]:
+			out.append(int(e[1]))
+	return out
+
+static func potion_text(key: String, language: String) -> String:
+	var t: Dictionary = FREE_POTION_TEXT.get(key, {})
+	return str(t.get(language, t.get("Eng", "")))
 
 static func has(id: int) -> bool:
 	return ITEMS.has(id)

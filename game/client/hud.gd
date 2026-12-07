@@ -2884,6 +2884,9 @@ func _load_lvup() -> void:
 				list.append({"Name": CustomItems.text(id, "name", language), "itemid": id, "Num": 1,
 					"Price": CustomItems.text(id, "price", language), "level": 1, "other": CustomItems.text(id, "count", language),
 					"warning": CustomItems.text(id, "limit", language), "custom": id})
+		if n == CustomItems.FREE_POTION_TAB: # Gratis-Lebens- und -Manatrank, Stufe nach der Figur (refresh_lvup)
+			for kind in ["hp", "mp"]:
+				list.append({"potion": kind})
 		_lvup["tables"][n] = list
 		var label = lua.value("DESIGNER_STRING_TABLE.Gift_Rdo1_Table_String_%d" % n)
 		if label != null:
@@ -2908,6 +2911,9 @@ func refresh_lvup() -> void:
 	if r1 is BaseButton:
 		(r1 as BaseButton).set_pressed_no_signal(true)
 	_lvup_entries = _lvup["tables"].get(lvup_tab, [])
+	for e in _lvup_entries:
+		if e.has("potion"):
+			_fill_potion_entry(e)
 	for i in LVUP_SLOTS:
 		var n = i + 1
 		var e: Dictionary = _lvup_entries[i] if i < _lvup_entries.size() else {}
@@ -2931,6 +2937,24 @@ func refresh_lvup() -> void:
 		d.set_text("Btn_%d" % n, str(_lvup["btn"].get(state if state in [2, 4] else 1, "")))
 	var essence = items.info(ESSENCE)["name"] if items != null else "Essenz"
 	d.set_text("Warning", "%s: %d" % [_plain(str(essence)), int(item_count.call(ESSENCE))])
+
+
+# Gratis-Trank im Markt (custom_items.gd FREE_POTIONS): der stärkste, den die Figur schon trinken darf
+func _fill_potion_entry(e: Dictionary) -> void:
+	var level = int(stats.get("level", me.get("level", 1)))
+	var id = CustomItems.potion_for(str(e["potion"]), level)
+	var lv = 1
+	for t in CustomItems.FREE_POTIONS.get(str(e["potion"]), []):
+		if int(t[1]) == id:
+			lv = int(t[0])
+	e["itemid"] = id
+	e["custom"] = id
+	e["Num"] = CustomItems.FREE_POTION_COUNT
+	e["Name"] = str(items.info(id)["name"]) if items != null else str(id)
+	e["level"] = lv
+	e["Price"] = CustomItems.potion_text("price", language)
+	e["other"] = CustomItems.potion_text("count", language) % CustomItems.FREE_POTION_COUNT
+	e["warning"] = CustomItems.potion_text("limit", language)
 
 
 # ====================================================

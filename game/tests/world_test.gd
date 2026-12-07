@@ -283,6 +283,7 @@ func _run(game: Node) -> void:
 	if ls.world != null and h2 != null:
 		await _prayer(ls.world) # erst hier: vorher würde der Testbefehl Gebet vor der Quest-Belohnung lehren
 		await _market(ls.world)
+		await _free_potions(ls.world)
 		await _potion(ls.world)
 		_swim_done = false
 		await _swim(ls.world, other)
@@ -3296,6 +3297,56 @@ func _market(w) -> void:
 	_check("Rechtsklick: Leiste '%s' (%s), danach Cocktail weg, Chat %s" % [desc, str(bar), str(gained.map(func(l): return Hud_plain(l)))],
 		bar and desc != "" and not h.progress_shown() and count.call(9056) == 0 and not gained.is_empty() and not h.lvup_open())
 	await _items(w)
+
+# Gratis-Tränke (custom_items.gd FREE_POTIONS, 07.12.): im Reiter "Erhalten" ein Lebens- und ein Manatrank nach der Stufe der
+# Figur ("Gratis", Knopf frei); Knopf -> 100 Stück in der Tasche; Rechtsklick trinkt (ein Stück weg, keine Meldung), sofort
+# nochmal -> "noch nicht wieder bereit" (Abklingzeit 10 s)
+func _free_potions(w) -> void:
+	var h = w.hud
+	var count_of = func(id: int) -> int:
+		var n = 0
+		for p in h.inventory["bag"]:
+			if int(h.inventory["bag"][p][0]) == id:
+				n += int(h.inventory["bag"][p][1])
+		return n
+	var pos_of = func(id: int) -> int:
+		for p in h.inventory["bag"]:
+			if int(h.inventory["bag"][p][0]) == id:
+				return p
+		return -1
+	h.open_lvup(CustomItems.FREE_POTION_TAB)
+	await _frames(2)
+	var d = h.dlg(h.LVUP)
+	var level = int(h.stats.get("level", 1))
+	var want = [CustomItems.potion_for("hp", level), CustomItems.potion_for("mp", level)]
+	var got = h._lvup_entries.filter(func(e): return e.has("potion")).map(func(e): return int(e.get("custom", 0)))
+	var idx = h._lvup_entries.map(func(e): return int(e.get("custom", 0))).find(want[0]) + 1
+	var names = got.map(func(id): return d.get_text("Name_%d" % (h._lvup_entries.map(func(e): return int(e.get("custom", 0))).find(id) + 1)))
+	_check("Erhalten: Gratis-Tränke %s %s für Stufe %d (erwartet %s), Knopf frei" % [str(got), str(names), level, str(want)],
+		got == want and idx > 0 and names == want.map(func(id): return str(w.item_data.info(id)["name"]))
+		and (d.item("Btn_%d" % idx) as BaseButton).disabled == false)
+	if idx <= 0:
+		return
+	var n0 = count_of.call(want[0])
+	d.send("Btn_%d" % idx)
+	await _until(func(): return count_of.call(want[0]) == n0 + CustomItems.FREE_POTION_COUNT, 5.0)
+	h.close_lvup()
+	var n1 = count_of.call(want[0])
+	_check("Knopf: %d Lebenstränke in der Tasche (vorher %d)" % [n1, n0], n1 == n0 + CustomItems.FREE_POTION_COUNT)
+	if not h.window_open(h.INVENTORY):
+		h.open_window(h.INVENTORY)
+	var lines = h.chat_lines.size()
+	_right_click(h._slot_control("bag", pos_of.call(want[0])))
+	await _until(func(): return count_of.call(want[0]) == n1 - 1, 3.0)
+	var n2 = count_of.call(want[0])
+	_right_click(h._slot_control("bag", pos_of.call(want[0])))
+	await _frames(20)
+	var said = h.chat_lines.slice(lines).map(func(l): return Hud_plain(l))
+	var cooling = Proto.text(Proto.Code.ITEM_COOLDOWN, w.login.language)
+	_check("Rechtsklick trinkt (noch %d), gleich nochmal: %s" % [n2, str(said)], n2 == n1 - 1 and count_of.call(want[0]) == n2
+		and said.any(func(l): return l.contains(cooling)))
+	if h.window_open(h.INVENTORY):
+		h.close_window(h.INVENTORY)
 
 # Trank der Vollendung (eigener Gegenstand, game/common/custom_items.gd): im Reiter "Gratis EXP" von Shylias Markt als letzter
 # Eintrag ("Gratis", Knopf frei); Knopf -> Trank in der Tasche (free_item), Tooltip mit Namen; Rechtsklick -> Leiste
