@@ -117,6 +117,23 @@ const SHOWN = ["CharHead", "Chat", "ChatInfo", "ChatInfo2", "MiniMap", "QuickBar
 # gesucht wird im eigenen Skin, dann im anderen, dann ohne Ziffer (Skin 1 vor "exp.xml": Raster und Marke wie im Video)
 const SKINLESS = {EXP_BAR: "exp", EXP_GRID: "expgrid", "Warrior": "warrior", "MusicBox1": "musicbox1"}
 const ClassBars = preload("class_bars.gd") # Klassenleisten (GUI-Fahrplan G9)
+const Portrait = preload("portrait.gd") # Gesicht im Kopf-Fenster (GUI-Fahrplan G4)
+const HEAD_MASK = "InGame\\Charhead_Frame.tga" # CHAR_HEAD_FRAME (DlgHost.cpp): Alpha = Maske des Gesichts
+# Diese Client-Version hat Charhead_Frame.tga nicht: dann ein Kreis wie der dunkle Kreis des Kopfrahmens (Mitte und Radius in
+# Pixeln von Pic_HeadFrame, am Bild von 2charhead.xml ausgemessen) mit weichem Rand
+const HEAD_CIRCLE = Vector3(34.0, 58.0, 26.0)
+const MASK_SHADER = """
+shader_type canvas_item;
+uniform sampler2D mask : filter_linear;
+uniform bool use_mask = true;
+uniform vec2 rect_size = vec2(68.0, 80.0);
+uniform vec3 circle = vec3(34.0, 58.0, 26.0);
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	float a = use_mask ? texture(mask, UV).a : 1.0 - smoothstep(circle.z - 1.5, circle.z, length(UV * rect_size - circle.xy));
+	COLOR = vec4(c.rgb, c.a * a);
+}
+"""
 const NOTES_POS = Vector2i(10, -260) # 1gameui.dcf "1MusicBox1.xml 10 -260" (Skin 2 hat die Noten nicht in der Liste)
 const STRETCHED = ["WinMain1", EXP_BAR, EXP_GRID] # volle Breite (CDlgWinTop::Resize, CDlgExpBar / CDlgExpGrid::Resize)
 const EXP_BAR_POS = Vector2i(0, -2) # gameui.dcf "exp.xml 0 -2": unten bündig; Win_ExpGird ebenso (RearrangeWindows)
@@ -851,6 +868,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	_setup_transfer()
 	_setup_exp_bar()
 	class_bars = ClassBars.new(self)
+	_setup_portrait(data_root)
 	_apply_bar_lock.call_deferred() # Schloss aus den Einstellungen (world_screen.gd setzt settings nach setup)
 	for w in aui.warnings:
 		warnings.append(w)
@@ -955,6 +973,10 @@ func set_stats(s: Dictionary) -> void:
 # EXP_BAR_NORMAL_HINT (folgt der Maus wie SetHintFollow)
 var _exp_hover = false
 var class_bars = null # class_bars.gd
+var portrait = null # portrait.gd: eigenes Gesicht
+var target_portrait = null # portrait.gd: Gesicht einer gewählten Figur (Win_TargetPlayer, Kamera-Art 2)
+const TARGET_HEAD_CIRCLE = Vector3(32.0, 44.0, 28.0) # Kreis in Pic_HeadFrame von Win_TargetPlayer (64 x 80)
+var _portrait_table = {} # PlayerDemoCamera.lua
 
 func _setup_exp_bar() -> void:
 	var d = dlg(EXP_BAR)
@@ -1023,9 +1045,124 @@ func show_target(t: Dictionary, display_name: String, color: Color) -> void:
 	d.set_text("Lab_Level", str(t.get("level", ""))) # Win_TargetPlayer
 	if t.has("class"):
 		d.set_frame("Pic_Prof", int(t["class"]) - 1)
+	_target_head(d, str(t.get("icon", "")))
 	d.set_progress("Prg_HP", 100.0 * int(t.get("hp", 0)) / maxi(1, int(t.get("max_hp", 1))))
 	d.set_progress("Prg_MP", 100.0 * int(t.get("mp", 0)) / maxi(1, int(t.get("max_mp", 1))) if int(t.get("max_mp", 0)) > 0 else 0.0)
 	aui.show_dialog(d)
+
+# Gesicht der eigenen Figur (GUI-Fahrplan G4): Modell in portrait.gd, in Pic_HeadFrame des Kopfes mit der Maske
+# Charhead_Frame.tga über dem Rahmenbild (RenderHostDemo: erst das Bild, dann das Gesicht)
+func _setup_portrait(data_root: String) -> void:
+	var files = load(FILES).new(data_root)
+	for base in [language + "/script", "resources/" + language + "/script"]:
+		var dir = files.resolve(base)
+		var path = files.resolve("playerdemocamera.lua", dir) if dir != "" else ""
+		if path == "":
+			continue
+		var lua = load(LUA).new(files)
+		if lua.run_file(path) == "":
+			_portrait_table = Portrait.parse_table(lua.value("PlayerDemoCamera"))
+		break
+	portrait = Portrait.new()
+	portrait.name = "Gesicht"
+	add_child(portrait)
+	portrait.setup(data_root, _portrait_table, 0)
+	var head = dlg("CharHead")
+	_add_face(head.item("Pic_HeadFrame") if head != null else null, portrait, HEAD_CIRCLE)
+
+func _add_face(frame, p, circle: Vector3) -> void:
+	if frame is Control:
+		var face = TextureRect.new()
+		face.name = "Gesicht"
+		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		face.stretch_mode = TextureRect.STRETCH_SCALE
+		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		face.size = frame.size
+		face.texture = p.texture()
+		var mat = ShaderMaterial.new()
+		var sh = Shader.new()
+		sh.code = MASK_SHADER
+		mat.shader = sh
+		var mask = aui.texture(HEAD_MASK) if aui.ui.surface(HEAD_MASK) != "" else null
+		mat.set_shader_parameter("use_mask", mask != null)
+		mat.set_shader_parameter("mask", mask)
+		mat.set_shader_parameter("rect_size", frame.size)
+		mat.set_shader_parameter("circle", circle)
+		face.material = mat
+		if mask == null:
+			# Gesicht in die Mitte des Kreises (das Original rendert es mittig ins Feld der Maske)
+			p.center_y = circle.y / frame.size.y
+		frame.add_child(face)
+
+# Figur fürs Gesicht (world_screen.gd nach me / Ausrüstung): Rasse, Geschlecht, Klasse, Aussehen, angelegte Teile
+func update_portrait() -> void:
+	if portrait == null or me.is_empty():
+		return
+	var err = portrait.show_char(int(me.get("race", 1)), int(me.get("gender", 0)), int(me.get("class", 1)),
+		me.get("appearance", {}), equip_models.call(inventory["equip"]))
+	if err != "" and not err in warnings:
+		warnings.append("Gesicht: " + err)
+
+# Gesicht einer gewählten Figur (Win_TargetPlayer, PlayerRenderDemonstration RENDER_TYPE_OTHER_HEAD): look = {race, gender,
+# class, appearance, equip {Platz: Modellpfad}}; {} = keins
+func show_target_face(look: Dictionary) -> void:
+	var d = dlg(TARGETS["player"])
+	var frame = d.item("Pic_HeadFrame") if d != null else null
+	if not frame is Control:
+		return
+	if target_portrait == null:
+		target_portrait = Portrait.new()
+		target_portrait.name = "Gesicht des Ziels"
+		add_child(target_portrait)
+		target_portrait.setup(_data_root, _portrait_table, 2)
+		_add_face(frame, target_portrait, TARGET_HEAD_CIRCLE)
+	var face = frame.get_node_or_null("Gesicht")
+	if look.is_empty():
+		target_portrait.set_active(false)
+		if face != null:
+			face.visible = false
+		return
+	var err = target_portrait.show_char(int(look.get("race", 1)), int(look.get("gender", 0)), int(look.get("class", 1)),
+		look.get("appearance", {}), look.get("equip", {}))
+	target_portrait.set_active(err == "")
+	if face != null:
+		face.visible = err == ""
+
+# Kopfbild des Ziels (GUI-Fahrplan G4): Bild file_icon der Monster- / NPC-Vorlage als Cover über Pic_HeadFrame (CDlgTarget
+# SetCover(m_pIconFile)); ohne Bild bleibt nur der Rahmen
+var _head_icons = {} # Pfad -> Texture2D (oder null)
+
+func _target_head(d, icon_path: String) -> void:
+	var frame = d.item("Pic_HeadFrame")
+	if not frame is Control:
+		return
+	var cover = frame.get_node_or_null("Kopf") as TextureRect
+	if cover == null:
+		cover = TextureRect.new()
+		cover.name = "Kopf"
+		cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cover.size = frame.size
+		frame.add_child(cover)
+	cover.texture = head_icon(icon_path)
+	cover.visible = cover.texture != null
+
+func head_icon(icon_path: String) -> Texture2D:
+	if icon_path == "":
+		return null
+	if not _head_icons.has(icon_path):
+		var rel = icon_path.replace("/", "\\")
+		if rel.to_lower().begins_with("surfaces\\"):
+			rel = rel.substr(9)
+		_head_icons[icon_path] = aui.texture(rel) if aui.ui.surface(rel) != "" else null
+	return _head_icons[icon_path]
+
+func target_head_texture() -> Texture2D:
+	var d = dlg(TARGETS.get(target_kind, ""))
+	var frame = d.item("Pic_HeadFrame") if d != null else null
+	var cover = frame.get_node_or_null("Kopf") if frame is Control else null
+	return cover.texture if cover is TextureRect and cover.visible else null
 
 # Leben / Mana des Ziels nach einem Treffer
 func update_target(hp: int, max_hp: int) -> void:
@@ -1055,6 +1192,8 @@ func d_revive_enable(on: bool) -> void:
 func clear_target() -> void:
 	target_id = 0
 	target_kind = ""
+	if target_portrait != null:
+		target_portrait.set_active(false)
 	for short in TARGETS.values():
 		if dialogs.has(short):
 			aui.hide_dialog(dialogs[short])
@@ -2977,8 +3116,11 @@ func set_inventory(state: Dictionary) -> void:
 	var task = {}
 	for e in state.get("task", []):
 		task[int(e[0])] = [int(e[1]), int(e[2])]
+	var equip_changed = equip != inventory.get("equip", {})
 	inventory = {"size": int(state.get("size", 24)), "bag": bag, "equip": equip, "task": task,
 		"task_size": int(state.get("task_size", 20))}
+	if equip_changed and portrait != null and portrait.model != null:
+		portrait.set_equipment(equip_models.call(equip))
 	refresh_inventory()
 	refresh_lvup()
 	refresh_character()

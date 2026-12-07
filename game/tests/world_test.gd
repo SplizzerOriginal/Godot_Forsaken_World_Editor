@@ -783,6 +783,7 @@ func _quests(w) -> void:
 	_exp_bar(h)
 	await _bars_and_links(w)
 	_class_bars(h)
+	await _faces(w)
 	await _until(func(): return vestry.quest_icon != null and vestry.quest_icon.visible, 3.0)
 	_check("Lady Vestry bietet die Folgequest an (Symbol)", vestry.quest_icon != null and vestry.quest_icon.visible)
 	# Folgequest annehmen
@@ -2533,6 +2534,39 @@ func _class_bars(h) -> void:
 	_check("Klassenleisten: sichtbar %s (Krieger, Assassine, Schütze, Melodie, Noten), Haltung Stufe 3 %s, Kugeln 3/2 %s, 12 Kugeln %s, Melodie %s, Krieger unter dem Kopf %s; ohne Effekte %s" % [
 		shown, stance, orbs, bullets, melody, under, hidden], shown == [true, true, true, true, true] and stance and orbs and bullets
 		and melody and under and hidden == [false, false, false, false, false])
+
+# GUI-Fahrplan G4: eigenes Gesicht im Kopf (3D wie RenderHostDemo, Kamera aus PlayerDemoCamera.lua), Kopfbild eines Monsters / NPCs
+# (file_icon) und Gesicht der eigenen Figur als Ziel (F1)
+func _faces(w) -> void:
+	var h = w.hud
+	var prev = w.target_id # Lady Vestry (der Test danach wählt sie ein zweites Mal: erst das öffnet das Gespräch)
+	var p = h.portrait
+	var face = h.dlg("CharHead").item("Pic_HeadFrame").get_node_or_null("Gesicht")
+	var own = (p != null and p.model != null and p.model.root != null and face != null and face.visible and face.texture != null
+		and p.demo_pos(int(h.me["race"]), int(h.me["gender"])) != p.FALLBACK_POS)
+	var pick = 0
+	for want_npc in [false, true]: # erst ein Monster (ein NPC in Reichweite öffnet sein Fenster)
+		for id in w.npcs:
+			var i = w.npc_data.info(w.npcs[id].tid)
+			if pick == 0 and str(i.get("icon", "")) != "" and str(i.get("name", "")) != "" and i.get("npc", false) == want_npc \
+					and (want_npc or i.get("tab", false)) and w.npcs[id].global_position.distance_to(w.player.global_position) < 80.0:
+				pick = id
+	var icon_ok = false
+	if pick != 0:
+		w.select_target(pick)
+		await _until(func(): return h.target_id == pick, 3.0)
+		icon_ok = h.target_head_texture() != null
+	w.select_target(w.my_id)
+	await _until(func(): return h.target_id == w.my_id, 3.0)
+	var tp = h.target_portrait
+	var self_face = tp != null and tp.model != null and tp.kind == 2
+	w.select_target(prev)
+	await _until(func(): return h.target_id == prev, 2.0)
+	if h.npc_open():
+		h.close_npc()
+	await _frames(2)
+	_check("Gesichter: eigenes im Kopf %s, Kopfbild des Ziels %d %s, eigene Figur als Ziel %s" % [own, pick, icon_ok, self_face],
+		own and pick != 0 and icon_ok and self_face)
 
 func _skill_chain(w) -> void:
 	var h = w.hud

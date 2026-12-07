@@ -926,6 +926,7 @@ func _make_hud() -> void:
 	hud.me = {"name": c["name"], "level": int(c.get("level", 1)), "race": int(c["race"]), "class": int(c["class"]),
 		"gender": int(c["gender"]), "appearance": c.get("appearance", {})}
 	hud.equip_models = func(e: Dictionary): return equip_models(e, int(c["race"]), int(c["class"]), int(c["gender"]))
+	hud.update_portrait() # Gesicht im Kopf-Fenster (GUI-Fahrplan G4)
 	hud.equip_requested.connect(_equip)
 	hud.use_requested.connect(_use_bag)
 	hud.destroy_requested.connect(_destroy)
@@ -1769,7 +1770,10 @@ func select_target(id: int) -> void:
 		var i = npc_data.info(int(t.get("tid", 0)))
 		shown_name = npc_data.display_name(i, int(t.get("level", 1)))
 		color = npc_data.name_color(i, int(t.get("level", 1)))
+		t["icon"] = str(i.get("icon", ""))
 	hud.show_target(t, shown_name, color)
+	if target_kind == "player":
+		hud.show_target_face(_face_of(id))
 	hud.set_target_buffs(buffs.get(id, []))
 
 func _clear_target() -> void:
@@ -1861,6 +1865,21 @@ func _update_ring() -> void:
 		at = hit["position"]
 	var b = Basis(Quaternion(Vector3.UP, up)).scaled(Vector3.ONE * _ring_def * sc)
 	_ring.global_transform = Transform3D(b, at + up * RING_UP)
+
+# Aussehen einer Figur fürs Gesicht im Ziel-Fenster (GUI-Fahrplan G4): andere aus remote_player.gd, die eigene aus info
+func _face_of(id: int) -> Dictionary:
+	if id == my_id:
+		var c: Dictionary = info["char"]
+		return {"race": int(c["race"]), "gender": int(c["gender"]), "class": int(c["class"]), "appearance": c.get("appearance", {}),
+			"equip": equip_models(hud.inventory["equip"], int(c["race"]), int(c["class"]), int(c["gender"]))}
+	var r = remotes.get(id)
+	if r == null or not is_instance_valid(r):
+		return {}
+	var eq = {}
+	for e in r.equip:
+		eq[int(e[0])] = int(e[1])
+	return {"race": r.race, "gender": r.gender, "class": r.cls, "appearance": r.appearance,
+		"equip": equip_models(eq, r.race, r.cls, r.gender)}
 
 # Mauszeiger über der Welt (Bug-Fahrplan B3) wie CECHostPlayer::EstimateCursor: unter dem Zeiger ein Sammelpunkt -> dig0 +
 # cursor_type, wenn er sammelbar ist (ohne task_in oder mit dieser Quest, CanGatherMatter), ein Dienst-NPC -> talk, ein

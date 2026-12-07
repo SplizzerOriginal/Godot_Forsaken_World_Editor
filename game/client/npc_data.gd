@@ -63,6 +63,8 @@ func info(tid: int) -> Dictionary:
 		"level_names": [], "name_color": 0, "scale": 1.0, "scene": models.get(tid, ""),
 		"tab": t == "MONSTER_ESSENCE" and int(r.get("can_select_by_tab", 1)) != 0}
 	if t == "NPC_ESSENCE" or t == "MONSTER_ESSENCE":
+		# Kopfbild im Ziel-Fenster (GUI-Fahrplan G4, CDlgTarget: file_icon als Cover von Pic_HeadFrame)
+		out["icon"] = elements.path_of(int(r.get("file_icon", 0))) if int(r.get("file_icon", 0)) != 0 else ""
 		# Zielring (Video-Fahrplan V5, CECHostPlayer::UpdateGFXs): 目标被选中<id_circle + 1>.gfx, Maßstab scale_circle
 		out["circle"] = int(r.get("id_circle", 0))
 		out["circle_scale"] = float(r.get("scale_circle", 1.0))
