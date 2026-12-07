@@ -567,7 +567,9 @@ In der Welt
   Reiter Grundlagen auf die Schnellleisten ziehen. Wer angreift, läuft nicht: Monster stehen ihren Angriff (2 s) zu Ende,
   bevor sie nachlaufen, die eigene Figur ihre Angriffsaktion. Gehaltene Bewegungstasten beenden einen Normalangriff
   sofort; während eine Fertigkeit gewirkt wird (außer Sofort-Fertigkeiten), bewegen Tasten und Klick die Figur nicht -
-  wie im Original, wo Laufen das Zaubern nicht abbricht.
+  wie im Original, wo Laufen das Zaubern nicht abbricht. Fertigkeiten gehen direkt nacheinander: eine, die während des
+  Zauberns gedrückt wird, beginnt gleich danach, ohne Normalangriff dazwischen. Wie im Original beendet eine Fertigkeit
+  einen laufenden Normalangriff, und der Normalangriff holt 0,7 s aus, bevor er zuschlägt.
   Trank der Vollendung: im Reiter "Gratis EXP" von Shylias Markt gratis und beliebig oft; Rechtsklick in der
   Tasche trinkt ihn (2 s) und setzt die Figur auf die Höchststufe 80.
   Die Startmap muss im Editor importiert sein (Leiste ECM-GFX-MAP), z.B. s9 für Menschen und Zwerge,
