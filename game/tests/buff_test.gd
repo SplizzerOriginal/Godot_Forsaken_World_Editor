@@ -108,7 +108,36 @@ func _initialize() -> void:
 	_shields(mage)
 	_look()
 	_stealth_ends()
+	_knock_rules()
 	_end()
+
+# Rückstoß der Leiche (combat.gd knock_allowed, Wunsch des Spielers 07.12.): nur von vorne, nicht durch Effekte, nicht von
+# Fertigkeiten um das Ziel (Eisfurie 256: Reichweiten-Art 3), mit KNOCK_CHANCE
+func _knock_rules() -> void:
+	var o = {"pos": Vector3.ZERO, "dir": 0.0} # blickt nach +z
+	var front = Vector3(0, 0, 5)
+	var behind = Vector3(0, 0, -5)
+	var side = Vector3(5, 0, 0.5)
+	var low = Combat.KNOCK_CHANCE * 0.5
+	var high = minf(1.0, Combat.KNOCK_CHANCE + 0.1)
+	var skills = JSON.parse_string(FileAccess.get_file_as_string("res://addons/PWE-Manager/Server/skill_templates.json"))
+	var ranges = {}
+	for sk in skills.get("skills", []):
+		if int(sk["id"]) in [154, 256, 785]:
+			ranges[int(sk["id"])] = int(sk["range"].get("approach", 0))
+	var cases = [
+		["Normalangriff von vorne", Combat.knock_allowed(front, o, false, -1, low), true],
+		["von vorne, Wurf darüber", Combat.knock_allowed(front, o, false, -1, high), false],
+		["von hinten", Combat.knock_allowed(behind, o, false, -1, 0.0), false],
+		["von der Seite (leicht vorne)", Combat.knock_allowed(side, o, false, -1, 0.0), true],
+		["Tod durch Effekt", Combat.knock_allowed(front, o, true, -1, 0.0), false],
+		["Feuerball 154", Combat.knock_allowed(front, o, false, int(ranges.get(154, -2)), 0.0), true],
+		["Eisfurie 256 (von oben)", Combat.knock_allowed(front, o, false, int(ranges.get(256, -2)), 0.0), false],
+		["Schwertzyklon 785 (um den Zaubernden)", Combat.knock_allowed(front, o, false, int(ranges.get(785, -2)), 0.0), true],
+	]
+	var wrong = cases.filter(func(c): return c[1] != c[2]).map(func(c): return c[0])
+	_check("Rückstoß der Leiche: %d Fälle, falsch %s (Reichweiten-Arten %s, Chance %.2f)" % [cases.size(), str(wrong), str(ranges),
+		Combat.KNOCK_CHANCE], wrong.is_empty() and ranges.size() == 3)
 
 # Video-Fahrplan V9: Tarnung (74 Pirschender Schatten: invisible) und Verwandlung (2881 Werwolf: changeShape 44132,
 # Zauberzeit 15 % kürzer) -> look_of, Meldung buffs mit look; ein Angriff / eine Fertigkeit beendet die Tarnung

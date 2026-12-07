@@ -1192,10 +1192,11 @@ func _combat(w) -> void:
 				var kv = Vector3(kp[0], kp[1], kp[2]) if kp.size() == 3 else Vector3.INF
 				var at = Vector2(dead_boar.global_position.x - kv.x, dead_boar.global_position.z - kv.z).length() if is_instance_valid(dead_boar) and kp.size() == 3 else INF
 				var away = Vector2(kv.x - w.player.global_position.x, kv.z - w.player.global_position.z).length() if kp.size() == 3 else 0.0
-				# ohne Beute (Seelen-Energie und Geld gewürfelt, combat.gd) stößt der Server nicht zurück - dann auch keine Kugeln
-				var no_loot = kp.size() != 3 and not deaths.get(bid, {}).has("soul")
+				# ohne Beute (Seelen-Energie und Geld gewürfelt) stößt der Server nicht zurück, mit Beute nur von vorne und mit
+				# KNOCK_CHANCE (combat.gd knock_allowed, im Statuseffekte-Test geprüft)
+				var no_knock = kp.size() != 3
 				_check("Leiche: Rückstoß zum Ziel des Servers (%.1f m von der Figur, nach 0,6 s %.2f m davon entfernt)%s" % [away, at,
-					" - keine Beute gewürfelt, kein Rückstoß" if no_loot else ""], (kp.size() == 3 and away > 3.0 and at < 0.3) or no_loot)
+					" - kein Rückstoß gewürfelt" if no_knock else ""], (kp.size() == 3 and away > 3.0 and at < 0.3) or no_knock)
 				var faded = [false]
 				var fade_end = Time.get_ticks_msec() + 4000
 				while Time.get_ticks_msec() < fade_end and is_instance_valid(dead_boar):

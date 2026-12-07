@@ -41,7 +41,10 @@ extends RefCounted
 # fliegt als Kugeln zum Spieler (GM_MSG_RECV_ENERGY_BEGIN -> drop_energy nur mit grünen; die gelbe Art 1 zeigt der Client
 # dann als eine Kugel - bei uns, wenn es Seelenmünzen gab, die weiter aus money kommen). Fällt etwas (grün oder Seelenmünzen)
 # und ist das Monster kein Boss, stößt der Tod die Leiche KNOCK_DIST m vom Angreifer weg (KnockBack, auf der Wegekarte bis
-# vor das erste Hindernis, npcs.gd knock_back_pos). Beides geht mit dem Tod an die Zuschauer (npcs.gd death_info:
+# vor das erste Hindernis, npcs.gd knock_back_pos). Anders als im Original (dort bei jeder Energie) nur, wenn der tödliche
+# Treffer von vorne kommt, und dann mit KNOCK_CHANCE (Wunsch des Spielers 07.12., knock_allowed): der Angreifer steht vor dem
+# Monster (Blickrichtung +- 90°), kein Tod durch Effekte (Brennen ...) und keine Fertigkeit, die von oben / um das Ziel wirkt
+# (Reichweiten-Art KNOCK_NOT_FRONT, z.B. Eisfurie). Beides geht mit dem Tod an die Zuschauer (npcs.gd death_info:
 # {knock: [x, y, z], soul: {to, n: [grün, gelb]}}). Grüne Energie selbst (Anima-Leiste, InjectEnergy) und die Strafe nach
 # Stufenabstand (GetEnergyDropPunishment) fehlen noch.
 # ====================================================
@@ -62,6 +65,10 @@ const REVIVE_HP = 0.1
 const AI_RATE = 0.25 # s zwischen den Entscheidungen der Monster
 const IMMUNE = {"dmg": 0, "miss": false, "crit": false, "immune": true} # Treffer auf ein unverwundbares Opfer
 const KNOCK_DIST = 10.0 # m Rückstoß der Leiche (gnpc_imp::OnDeath: KnockBack(..., 10.f))
+const KNOCK_CHANCE = 0.35 # Anteil der Tode von vorne mit Rückstoß
+# Reichweiten-Arten (skill.h rangetype, skill_templates range.approach) ohne Stoß von vorne: 3 Kugel um das Ziel (Eisfurie,
+# Donnerschlag), 9 um eine gewählte Stelle, 10 Herr, 12 Begleiter
+const KNOCK_NOT_FRONT = [3, 9, 10, 12]
 
 var world # world.gd
 var net
@@ -275,7 +282,7 @@ func hit_monster(peer: int, p: Dictionary, nm, o: Dictionary, r: Dictionary, now
 	_to_viewers(p["map"], o["pos"], "hit", msg)
 	_hit_events(p, o, r)
 	if int(o["hp"]) <= 0:
-		_monster_dies(peer, p, nm, o, now)
+		_monster_dies(peer, p, nm, o, now, extra)
 
 # Endbedingungen der Effekte (buffs.gd END_EVENTS) bei einem Schlag: der Angreifer hat getroffen (z.B. der Angriffs-Bonus der
 # Tarnung endet), der Getroffene wurde getroffen / verletzt (z.B. Tarnung, Schlaf)
@@ -297,7 +304,8 @@ func _absorb(vic: Dictionary, r: Dictionary) -> void:
 		r["dmg"] = int(r["dmg"]) - absorbed
 		r["absorb"] = absorbed
 
-func _monster_dies(peer: int, p: Dictionary, nm, o: Dictionary, now: float) -> void:
+# how: wodurch {skill: ID} (Fertigkeit), {state: true} (Effekt wie Brennen), {} Normalangriff
+func _monster_dies(peer: int, p: Dictionary, nm, o: Dictionary, now: float, how: Dictionary = {}) -> void:
 	var mp = monster_props(nm, o)
 	if buffs != null:
 		buffs.forget(o)
@@ -321,7 +329,11 @@ func _monster_dies(peer: int, p: Dictionary, nm, o: Dictionary, now: float) -> v
 	var energy = roll_energy(mp.get("soul", []))
 	var info = {}
 	var away = Vector2(o["pos"].x - p["pos"].x, o["pos"].z - p["pos"].z)
-	if (energy[0] > 0 or bind > 0) and not mp.get("boss", false) and away.length() > 0.001:
+	var range_type = -1
+	if how.has("skill") and casting != null:
+		range_type = int(casting.templates.get(int(how["skill"]), {}).get("range", {}).get("approach", 0))
+	if (energy[0] > 0 or bind > 0) and not mp.get("boss", false) and away.length() > 0.001 \
+			and knock_allowed(p["pos"], o, how.get("state", false), range_type, randf()):
 		var to: Vector3 = nm.knock_back_pos(o["pos"], away, KNOCK_DIST)
 		info["knock"] = [to.x, to.y, to.z]
 	if energy[0] > 0:
@@ -330,6 +342,17 @@ func _monster_dies(peer: int, p: Dictionary, nm, o: Dictionary, now: float) -> v
 		nm.death_info[int(o["id"])] = info
 	if quests != null:
 		quests.kill(peer, p, int(o["tid"]))
+
+# Rückstoß der Leiche erlaubt? Angreifer an att vor dem Monster (o dir: Blickrichtung, atan2(x, z)), nicht durch einen Effekt
+# (by_state), Fertigkeit mit Reichweiten-Art range_type (-1 = Normalangriff) nicht von oben / um das Ziel, roll < KNOCK_CHANCE
+static func knock_allowed(att: Vector3, o: Dictionary, by_state: bool, range_type: int, roll: float) -> bool:
+	if by_state or range_type in KNOCK_NOT_FRONT:
+		return false
+	var to_att = Vector2(att.x - o["pos"].x, att.z - o["pos"].z)
+	var dir = float(o.get("dir", 0.0))
+	if to_att.length() > 0.01 and Vector2(sin(dir), cos(dir)).dot(to_att.normalized()) < 0.0:
+		return false # von hinten / der Seite hinter der Schulter
+	return roll < KNOCK_CHANCE
 
 # Seelen-Energie eines Todes wie gnpc_imp::DispatchEnergy (ohne Stufenstrafe): soul = [[prop, average, var], ...] der Vorlage
 # -> [grün, gelb]; je Art mit Wahrscheinlichkeit prop gleichverteilt average +- var, mindestens 0, grün höchstens 255
@@ -498,7 +521,7 @@ func monster_killed(src_id: int, map_name: String, o: Dictionary) -> void:
 	var now = Time.get_ticks_msec() / 1000.0
 	var p = _player_by_id(src_id)
 	if p != null and p["map"] == map_name:
-		_monster_dies(_peer_of(p), p, nm, o, now)
+		_monster_dies(_peer_of(p), p, nm, o, now, {"state": true})
 		return
 	if buffs != null:
 		buffs.forget(o)

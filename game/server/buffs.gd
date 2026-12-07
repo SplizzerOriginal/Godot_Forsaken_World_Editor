@@ -815,7 +815,9 @@ func _repel(obj: Dictionary, b: Dictionary, meters: float) -> void:
 	var nm = world.npc_maps.get(str(obj.get("buff_map", ""))) if world != null else null
 	if nm == null:
 		return
-	if nm.terrain != null:
+	if nm.has_method("knock_back_pos"): # wie die Leiche: auf der Wegekarte bis vor das erste Hindernis, Höhe vom Boden
+		to = nm.knock_back_pos(obj["pos"], away, meters)
+	elif nm.terrain != null:
 		to.y = nm.terrain.height(to.x, to.z) + (obj["pos"].y - nm.terrain.height(obj["pos"].x, obj["pos"].z))
 	obj["to"] = to
 	obj["speed"] = meters / 0.3
