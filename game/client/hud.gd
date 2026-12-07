@@ -115,7 +115,9 @@ const SHOWN = ["CharHead", "Chat", "ChatInfo", "ChatInfo2", "MiniMap", "QuickBar
 	"WinMain4", "QuestMinion", "Buff", EXP_BAR, EXP_GRID]
 # Dateien, die Skin 2 nicht hat (das Original lädt sie aus gameui.dcf bzw. Skin 1): Kurzname -> Name ohne Skin-Ziffer;
 # gesucht wird im eigenen Skin, dann im anderen, dann ohne Ziffer (Skin 1 vor "exp.xml": Raster und Marke wie im Video)
-const SKINLESS = {EXP_BAR: "exp", EXP_GRID: "expgrid"}
+const SKINLESS = {EXP_BAR: "exp", EXP_GRID: "expgrid", "Warrior": "warrior", "MusicBox1": "musicbox1"}
+const ClassBars = preload("class_bars.gd") # Klassenleisten (GUI-Fahrplan G9)
+const NOTES_POS = Vector2i(10, -260) # 1gameui.dcf "1MusicBox1.xml 10 -260" (Skin 2 hat die Noten nicht in der Liste)
 const STRETCHED = ["WinMain1", EXP_BAR, EXP_GRID] # volle Breite (CDlgWinTop::Resize, CDlgExpBar / CDlgExpGrid::Resize)
 const EXP_BAR_POS = Vector2i(0, -2) # gameui.dcf "exp.xml 0 -2": unten bündig; Win_ExpGird ebenso (RearrangeWindows)
 # EXP-Teile der Schnellleiste (2quickbar0.xml, 535 px): mit Win_ExpBar aus, die Leiste sitzt auf dem Balken (Original-Video)
@@ -810,7 +812,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 			return "Dialog-Liste gameui fehlt"
 	for short in SHOWN + TARGETS.values() + [MENU, NPC, QUEST, QUEST_DES, INVENTORY, CHARACTER, PROGRESS, REVIVE, SKILLS, NEW_SKILLS,
 			BASE_SKILLS, TALENT_HINT, LVUP, DESTROY, CHARACTER_DETAIL, QUEST_OPTION, QUEST_MINION_OPTION, SETTINGS, SETTINGS_VIDEO,
-			MIDMAP, TRANSFER, ZONE] + BAR_DIALOGS.slice(2):
+			MIDMAP, TRANSFER, ZONE] + BAR_DIALOGS.slice(2) + ClassBars.DIALOGS:
 		var d = aui.dialog(_dialog_file(short))
 		if d == null:
 			warnings.append("Dialog %s fehlt" % _dialog_file(short))
@@ -848,6 +850,7 @@ func setup(data_root: String, p_language: String, p_skin: int, p_map: String, wo
 	_setup_midmap()
 	_setup_transfer()
 	_setup_exp_bar()
+	class_bars = ClassBars.new(self)
 	_apply_bar_lock.call_deferred() # Schloss aus den Einstellungen (world_screen.gd setzt settings nach setup)
 	for w in aui.warnings:
 		warnings.append(w)
@@ -881,6 +884,8 @@ func _arrange() -> void:
 		if d != null:
 			d.layout_pos = EXP_BAR_POS
 			bar_h = maxi(bar_h, int(d.size.y))
+	if dialogs.has("MusicBox1") and dialogs["MusicBox1"].layout_pos == Vector2i(-1, -1):
+		dialogs["MusicBox1"].layout_pos = NOTES_POS
 	var q = dlg("QuickBar0")
 	if q != null:
 		q.layout_pos = Vector2i(-1, -2 - bar_h) # mittig, unten auf dem EXP-Balken
@@ -949,6 +954,7 @@ func set_stats(s: Dictionary) -> void:
 # Pro_ExpGird = nächste Abschnittsgrenze (PlayerUtil::GetNextSecExp, split_exp der Stufe) mit der Marke, Tooltip
 # EXP_BAR_NORMAL_HINT (folgt der Maus wie SetHintFollow)
 var _exp_hover = false
+var class_bars = null # class_bars.gd
 
 func _setup_exp_bar() -> void:
 	var d = dlg(EXP_BAR)
@@ -1103,6 +1109,8 @@ func _prep_buff(c, kind: String, idx: int) -> void:
 func set_buffs(list: Array) -> void:
 	my_buffs = list
 	refresh_buffs()
+	if class_bars != null:
+		class_bars.refresh() # Klassenleisten wie CECHostPlayer nach jedem Effekt-Update
 
 func set_target_buffs(list: Array) -> void:
 	target_buffs = list
@@ -1267,6 +1275,8 @@ func _update_buff_times() -> void:
 
 func _process(delta: float) -> void:
 	_place_extra_bars()
+	if class_bars != null:
+		class_bars.tick(delta)
 	if _zone_left > 0.0:
 		_zone_left -= delta
 		if _zone_left <= 0.0:

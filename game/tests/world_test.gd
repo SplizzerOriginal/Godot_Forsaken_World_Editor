@@ -782,6 +782,7 @@ func _quests(w) -> void:
 		and int(h.stats.get("level", 1)) == 2 and absf(h.dlg("ExpBar").item("Pro_Exp").value - 100.0 * 50 / 140) < 1.0)
 	_exp_bar(h)
 	await _bars_and_links(w)
+	_class_bars(h)
 	await _until(func(): return vestry.quest_icon != null and vestry.quest_icon.visible, 3.0)
 	_check("Lady Vestry bietet die Folgequest an (Symbol)", vestry.quest_icon != null and vestry.quest_icon.visible)
 	# Folgequest annehmen
@@ -2503,6 +2504,35 @@ func _chat_channels(w, other) -> void:
 	_check("Chat-Größe: %s -> %s (unten %.0f -> %.0f, Text %.0f breit, ChatInfo2 darüber %s), Grenzen %s, zurück %s" % [size0, grown,
 		bottom0, bottom1, txt_w, above, clamped, info.size], grown == Vector2(500, 260) and is_equal_approx(bottom0, bottom1) and above
 		and txt_w == 500.0 and clamped == Vector2(h.CHAT_MAX_W, h.CHAT_MIN.y) and info.size == size0.max(h.CHAT_MIN)) # XML 325 < 326
+
+# GUI-Fahrplan G9: Klassenleisten nach den Effekten (eingespielt): Haltung Stufe 3, Qual 3 / Explosion 2, 12 Kugeln, Melodie,
+# Noten; ohne Effekte wieder aus (der Schütze bliebe als Zwerg ab Stufe 5 an - die Testfigur ist ein Mensch)
+func _class_bars(h) -> void:
+	var keep: Array = h.my_buffs.duplicate()
+	var learned: Dictionary = h.skill_state["skills"].duplicate()
+	var now = Time.get_ticks_msec()
+	h.skill_state["skills"][1777] = 1
+	h.set_buffs([[197, 3, 0, 0, -1], [133, 3, now + 20000, 30000, -1], [134, 2, now + 20000, 30000, -1], [86, 12, 0, 0, -1],
+		[803, 1, now + 6000, 10000, -1], [1131, 1, now + 15000, 30000, -1]])
+	var war = h.dlg("Warrior")
+	var ass = h.dlg("Assassin")
+	var bul = h.dlg("Bullet")
+	var mel = h.dlg("MusicBox2")
+	var notes = h.dlg("MusicBox1")
+	var shown = [war, ass, bul, mel, notes].map(func(d): return d != null and d.visible)
+	var stance = war != null and war.is_shown("Buff_197_3") and not war.is_shown("Buff_197_1")
+	var orbs = ass != null and ass.is_shown("Buff_133_3") and not ass.is_shown("Buff_133_4") and ass.is_shown("Buff_134_2")
+	var bullets = bul != null and bul.is_shown("Bullet_12") and not bul.is_shown("Bullet_13") and h.class_bars.bullet_count() == 12
+	var melody = mel != null and mel.is_shown("Img_1777") and mel.is_shown("Prgs_1131") and not mel.is_shown("Img_1779")
+	var lock = h.dlg("CharHead").item("Chk_AutoLock")
+	var under = war != null and war.position.y > h.dlg("CharHead").position.y + lock.position.y
+	h.skill_state["skills"] = learned # ohne gelernte Melodie
+	h.set_buffs([])
+	var hidden = [war, ass, bul, mel, notes].map(func(d): return d != null and d.visible)
+	h.set_buffs(keep)
+	_check("Klassenleisten: sichtbar %s (Krieger, Assassine, Schütze, Melodie, Noten), Haltung Stufe 3 %s, Kugeln 3/2 %s, 12 Kugeln %s, Melodie %s, Krieger unter dem Kopf %s; ohne Effekte %s" % [
+		shown, stance, orbs, bullets, melody, under, hidden], shown == [true, true, true, true, true] and stance and orbs and bullets
+		and melody and under and hidden == [false, false, false, false, false])
 
 func _skill_chain(w) -> void:
 	var h = w.hud
