@@ -88,6 +88,7 @@ var npc_out = {} # NPC-Vorlage -> [Quest-IDs]
 var npc_in = {}
 var auto_list: Array = [] # automatisch vergebbare Quests der obersten Ebene
 var grant_list: Array = [] # versteckte automatische Quests, die nur eine Fertigkeit geben (sofort erfüllt)
+var _main_skills = {} # "Klasse_Rasse_Geschlecht" -> main_quest_skills
 var _auto_busy = false # auto_deliver läuft (Vergaben darin rufen es wieder auf)
 var _auto_again = false
 
@@ -834,6 +835,54 @@ func add_exp(p: Dictionary, amount: int) -> void:
 		need = stats.exp_next(p["level"])
 	if int(p["level"]) > was and on_level_up.is_valid():
 		on_level_up.call(p)
+
+# Fertigkeiten aus Hauptquests für Klasse, Rasse und Geschlecht der Figur (Trank der Überlieferung, custom_items.gd)
+# -> [[ID, Stufe]]: die Rassen-Fertigkeiten (skills.gd RACE_SKILLS; die Segen kommen aus versteckten Automatik-Quests) und
+# jede Belohnung "skill" einer Hauptquest-Kette (key in der Kette, ohne block / "N/A", Mindeststufe erreichbar), deren
+# Rasse / Klasse / Geschlecht passt und deren Fertigkeit zur Figur gehört: Klassen-Fertigkeiten (Klasse unter 44) der
+# eigenen Klasse und Rasse, keine Rassen-Fertigkeit einer anderen Rasse (die Startketten 5680, 5688 ... haben keine
+# Rassen-Bedingung); ohne die Glaubenswahl (Klasse 68: Dyos ODER Nyos, 13725 / 13726). Z.B. Kindred-Vampir: 2499, 1960,
+# 1867 Vampir (Vampirgestalt, 7140), 1889 Erste Begegnung (6954), 1288 Seelenfang I (8905)
+func main_quest_skills(p: Dictionary) -> Array:
+	var cls = int(p.get("class", 0))
+	var race = int(p.get("race", 0))
+	var gender = int(p.get("gender", 0))
+	var key = "%d_%d_%d" % [cls, race, gender]
+	if _main_skills.has(key) or skills == null:
+		return _main_skills.get(key, [])
+	var out = {}
+	for e in skills.race_skills(p):
+		out[int(e[0])] = 1
+	var others = skills.all_race_skills()
+	var top_level = stats.max_level() if stats != null else 1000
+	for id in tasks:
+		var sk: Array = tasks[id].get("award", {}).get("skill", [])
+		if sk.size() < 2:
+			continue
+		var s: Dictionary = skills.templates.get(int(sk[0]), {})
+		if s.is_empty() or out.has(int(sk[0])) or int(sk[0]) in others or int(s["class"]) == 68:
+			continue
+		if int(s["class"]) < 44 and (int(s["class"]) != cls or not int(s["race"]) in [0, race]):
+			continue
+		var main = false
+		var ok = true
+		var t: Dictionary = tasks[id]
+		while ok and not t.is_empty():
+			main = main or t.get("key", false)
+			var g = int(t.get("gender", 0))
+			var lv: Array = t.get("lv", [0, 0])
+			ok = not t.has("block") and not str(t.get("name", "")).begins_with("N/A") and int(lv[0]) <= top_level \
+				and (not t.has("race") or _has(t["race"], race)) and (not t.has("occ") or _has(t["occ"], cls)) \
+				and not (g == 1 and gender != 0) and not (g == 2 and gender != 1)
+			t = tasks.get(int(t.get("p", 0)), {})
+		if main and ok:
+			out[int(sk[0])] = maxi(int(out.get(int(sk[0]), 0)), int(sk[1]))
+	var list = []
+	for sid in out:
+		list.append([sid, out[sid]])
+	list.sort()
+	_main_skills[key] = list
+	return list
 
 # Stufe direkt setzen (Trank der Vollendung, custom_items.gd): EXP 0, Werte der neuen Stufe, volle HP / MP; höher als
 # vorher wie ein Aufstieg (on_level_up: Fertigkeiten bis Stufe 20) und die automatischen Quests der Stufe (Essenz-Geschenke);

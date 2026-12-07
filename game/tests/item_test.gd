@@ -18,6 +18,14 @@ extends SceneTree
 #   Trank           Trank der Vollendung (eigener Gegenstand, game/common/custom_items.gd): Benutzungszeit 2 s, danach ein
 #                   Stück weg und die Figur auf der Höchststufe 80 (EXP 0, volle HP / MP, Werte der Stufe, stats gemeldet);
 #                   auf der Höchststufe -> LEVEL_MAX, der Trank bleibt
+#   Fertigkeits-Tränke (eigene Gegenstände, mit den echten Fertigkeiten server/skills.gd): Trank der Überlieferung für eine
+#                   Kindred-Vampirin: Hauptquest-Fertigkeiten (quests.gd main_quest_skills) = Rassen-Fertigkeiten 2499 / 1960,
+#                   1867 Vampir, 1889 Erste Begegnung, 1288 Seelenfang I - ohne fremde Rassen-Fertigkeiten (1958) und
+#                   ohne Glaubenswahl (3687 / 3688); nach 2 s alle gelernt, skill_catalog gemeldet, ein Trank weg; nochmal ->
+#                   SKILLS_KNOWN, der Trank bleibt. Trank des Wissens für einen menschlichen Assassinen: Bücher der EXP-Schriftrollen
+#                   (skills.gd tome_skills) mit Ermorden 176 bis Stufe 10 und Schattenbruch 792 (nur die Menschen-Variante, nicht
+#                   1993); im K-Fenster-Katalog Schattenbruch grau mit Buch ab Stufe 65, Ermorden ohne Buch-Wert; nach dem
+#                   Trinken 176 auf 10, 792 auf 4, nochmal SKILLS_KNOWN
 #   Werwolf-Kette   (Bug-Fahrplan B17, dazu die echten Effekte server/buffs.gd und das echte Zaubern server/skill_cast.gd mit
 #                   skill_templates.json / state_templates.json) 15358 "Segen des Wolfs" händigt das Blut des Werwolfgottes
 #                   44134 aus; das Blut per Rechtsklick (item_use): wirkt 4572 (Zaubern 500 ms, Antwort mit skill / time),
@@ -48,6 +56,7 @@ const SkillCast = preload("../server/skill_cast.gd")
 const Npcs = preload("../server/npcs.gd")
 const Proto = preload("../common/protocol.gd")
 const CustomItems = preload("../common/custom_items.gd")
+const Skills = preload("../server/skills.gd")
 const WOLF_BLESSING = 15358
 const WOLF_CALL = 15396
 const WOLF_WISH = 15790
@@ -157,6 +166,7 @@ func _initialize() -> void:
 	_use()
 	_potion()
 	_werewolf()
+	_skill_potions()
 	_abandon_items()
 	_end()
 
@@ -261,6 +271,63 @@ func _potion() -> void:
 	r = inv.use(1, p, _pos_of(p, potion))
 	_check("auf der Höchststufe nochmal: %s, Trank bleibt (%d)" % [_code(r[0]), _count(p, potion)],
 		r[0] == Proto.Code.LEVEL_MAX and _count(p, potion) == 1 and p["use"].is_empty())
+
+# Fertigkeits-Tränke (Trank der Überlieferung / des Wissens) mit den echten Fertigkeiten (Vorlagen aus _werewolf)
+func _skill_potions() -> void:
+	if casting == null or casting.templates.is_empty():
+		_check("Fertigkeits-Tränke: Fertigkeiten nicht geladen", false)
+		return
+	var sk = Skills.new(FakeDb.new(), net, func(_s): pass)
+	sk.templates = casting.templates
+	sk.tomes = inv.scroll_tomes()
+	q.skills = sk
+	var p = _player()
+	p["race"] = 5
+	p["class"] = 7
+	p["gender"] = 1
+	p["skills_new"] = {}
+	var main = q.main_quest_skills(p).map(func(e): return int(e[0]))
+	_check("Hauptquest-Fertigkeiten Kindred-Vampirin: %s" % str(main), main.size() >= 5
+		and [2499, 1960, 1867, 1889, 1288].all(func(id): return id in main)
+		and not [1958, 3687, 3688, 2497].any(func(id): return id in main))
+	var potion = CustomItems.QUEST_SKILLS_POTION
+	inv.add(p, potion, 2)
+	net.pushed.clear()
+	var r = inv.use(1, p, _pos_of(p, potion))
+	var secs = int(r[1].get("time", 0))
+	p["use"]["end"] = 0
+	inv.tick(1, p, null)
+	var cat = net.pushed.any(func(m): return m[1] == "skill_catalog")
+	var learned = main.filter(func(id): return p["skills"].has(id))
+	_check("Trank der Überlieferung (%s, %d s): gelernt %s von %d, Katalog %s, noch %d" % [_code(r[0]), secs, str(learned),
+		main.size(), str(cat), _count(p, potion)], r[0] == Proto.Code.OK and secs == 2 and learned.size() == main.size() and cat
+		and _count(p, potion) == 1)
+	r = inv.use(1, p, _pos_of(p, potion))
+	_check("nochmal: %s, Trank bleibt (%d)" % [_code(r[0]), _count(p, potion)], r[0] == Proto.Code.SKILLS_KNOWN
+		and _count(p, potion) == 1 and p["use"].is_empty())
+	p = _player()
+	p["class"] = 3
+	p["skills_new"] = {}
+	var books = sk.tome_skills(p)
+	var catalog = {}
+	for e in sk.catalog(p):
+		catalog[int(e[0])] = e
+	_check("Bücher menschlicher Assassine: %d Fertigkeiten, Ermorden 176 %s, Schattenbruch 792 %s, 1993 %s; Katalog 792 %s, 176 Buch %s" % [
+		books.size(), str(books.get(176)), str(books.get(792)), str(books.get(1993)), str(catalog.get(792)), str(catalog.get(176, [0]).back())],
+		books.size() >= 15 and books.get(176, [0])[0] == 10 and books.get(792, [0])[0] == 4 and not books.has(1993)
+		and catalog.has(792) and int(catalog[792][1]) == 0 and int(catalog[792][8]) == 65 and catalog.has(176) and int(catalog[176][8]) == 0)
+	potion = CustomItems.TOME_SKILLS_POTION
+	inv.add(p, potion, 2)
+	r = inv.use(1, p, _pos_of(p, potion))
+	p["use"]["end"] = 0
+	inv.tick(1, p, null)
+	var missing = sk.missing(p, sk.tome_list(p))
+	_check("Trank des Wissens (%s): Ermorden %d, Schattenbruch %d, fehlt noch %s, noch %d" % [_code(r[0]), int(p["skills"].get(176, 0)),
+		int(p["skills"].get(792, 0)), str(missing), _count(p, potion)], r[0] == Proto.Code.OK and int(p["skills"].get(176, 0)) == 10
+		and int(p["skills"].get(792, 0)) == 4 and missing.is_empty() and _count(p, potion) == 1)
+	r = inv.use(1, p, _pos_of(p, potion))
+	_check("nochmal: %s, Trank bleibt (%d)" % [_code(r[0]), _count(p, potion)], r[0] == Proto.Code.SKILLS_KNOWN and _count(p, potion) == 1)
+	q.skills = null
 
 # Werwolf-Kette (B17) mit echten Effekten und echtem Zaubern
 func _werewolf() -> void:

@@ -8,9 +8,17 @@ extends RefCounted
 #   Trank der Vollendung (MAX_LEVEL_POTION): Rechtsklick, 2 s "Trinken" wie die EXP-Cocktails, danach steht die Figur auf
 #   der Höchststufe der EXP-Tabelle (Server stats.gd max_level: 80) - wie ein Aufstieg mit vollen HP / MP, Fertigkeiten bis
 #   Stufe 20 und den Geschenken der Stufe. free: gratis im Reiter "Gratis EXP" von Shylias Markt (Anfrage free_item).
+#   Trank der Überlieferung (QUEST_SKILLS_POTION, Wunsch des Spielers 07.12.): lehrt alle Fertigkeiten, die die Figur sonst
+#   aus Hauptquests bekommt (server/quests.gd main_quest_skills: Rassen-Fertigkeiten, Klassen-Fertigkeiten der Ketten wie
+#   Vampir (Vampirgestalt), Seelenfang I ...).
+#   Trank des Wissens (TOME_SKILLS_POTION): lehrt alle Fertigkeiten der Fertigkeitsbücher, die es sonst über EXP-Schriftrollen
+#   gibt, auf der höchsten Buch-Stufe, unabhängig von der Figurenstufe (server/skills.gd tome_list). Beide: SKILLS_KNOWN,
+#   wenn die Figur schon alle kennt.
 # ====================================================
 
 const MAX_LEVEL_POTION = 900001
+const QUEST_SKILLS_POTION = 900002
+const TOME_SKILLS_POTION = 900003
 const ITEMS = {
 	MAX_LEVEL_POTION: {
 		"icon_of": 9061, # Lila EXP-Cocktail
@@ -20,6 +28,30 @@ const ITEMS = {
 			"Deu": "Ein Schluck, und die Figur erreicht sofort die Höchststufe.\nRechtsklick: trinken.",
 			"Eng": "One sip and the character reaches the maximum level at once.\nRight-click: drink.",
 			"Franz": "Une gorgée et le personnage atteint aussitôt le niveau maximal.\nClic droit : boire."},
+		"price": {"Deu": "Gratis", "Eng": "Free", "Franz": "Gratuit"},
+		"count": {"Deu": "Anzahl: 1", "Eng": "Quantity: 1", "Franz": "Quantité : 1"},
+		"limit": {"Deu": "unbegrenzt", "Eng": "unlimited", "Franz": "illimité"},
+	},
+	QUEST_SKILLS_POTION: {
+		"icon_of": 9058, # Blauer EXP-Cocktail
+		"quality": 5, "pile": 10, "use_time": 2, "effect": "quest_skills", "free": true,
+		"name": {"Deu": "Trank der Überlieferung", "Eng": "Potion of Legacy", "Franz": "Potion de l'héritage"},
+		"desc": {
+			"Deu": "Lehrt alle Fertigkeiten, die man sonst durch die Hauptquests bekommt (Rasse und Klasse).\nRechtsklick: trinken.",
+			"Eng": "Teaches every skill normally earned through the main quests (race and class).\nRight-click: drink.",
+			"Franz": "Enseigne toutes les compétences obtenues d'habitude par les quêtes principales (race et classe).\nClic droit : boire."},
+		"price": {"Deu": "Gratis", "Eng": "Free", "Franz": "Gratuit"},
+		"count": {"Deu": "Anzahl: 1", "Eng": "Quantity: 1", "Franz": "Quantité : 1"},
+		"limit": {"Deu": "unbegrenzt", "Eng": "unlimited", "Franz": "illimité"},
+	},
+	TOME_SKILLS_POTION: {
+		"icon_of": 9059, # Grüner EXP-Cocktail
+		"quality": 5, "pile": 10, "use_time": 2, "effect": "tome_skills", "free": true,
+		"name": {"Deu": "Trank des Wissens", "Eng": "Potion of Knowledge", "Franz": "Potion du savoir"},
+		"desc": {
+			"Deu": "Entsiegelt alle Fertigkeiten der Klasse, die man sonst über EXP-Schriftrollen erhält, auf ihrer höchsten Stufe.\nRechtsklick: trinken.",
+			"Eng": "Unseals every class skill normally gained from EXP scrolls, at its highest level.\nRight-click: drink.",
+			"Franz": "Descelle toutes les compétences de classe obtenues d'habitude par les parchemins d'EXP, à leur niveau maximal.\nClic droit : boire."},
 		"price": {"Deu": "Gratis", "Eng": "Free", "Franz": "Gratuit"},
 		"count": {"Deu": "Anzahl: 1", "Eng": "Quantity: 1", "Franz": "Quantité : 1"},
 		"limit": {"Deu": "unbegrenzt", "Eng": "unlimited", "Franz": "illimité"},

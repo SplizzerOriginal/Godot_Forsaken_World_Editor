@@ -259,6 +259,37 @@ func tome_skills(p: Dictionary) -> Dictionary:
 		_tome_cache[key] = out
 	return _tome_cache[key]
 
+# Alle Rassen-Fertigkeiten aller Rassen (RACE_SKILLS, beide Geschlechter)
+static func all_race_skills() -> Array:
+	var out = []
+	for race in RACE_SKILLS:
+		for e in RACE_SKILLS[race]:
+			out.append_array(e if e is Array else [e])
+	return out
+
+# Fehlende Fertigkeiten einer Liste [[ID, Stufe]] -> die, deren Stufe die Figur noch nicht hat
+func missing(p: Dictionary, list: Array) -> Array:
+	var known: Dictionary = p.get("skills", {})
+	return list.filter(func(e): return int(known.get(int(e[0]), 0)) < int(e[1]))
+
+# Alle Fertigkeiten einer Liste [[ID, Stufe]] lernen (Tränke, custom_items.gd) -> Anzahl; danach das K-Fenster neu
+func learn_all(peer: int, p: Dictionary, list: Array) -> int:
+	var todo = missing(p, list)
+	for e in todo:
+		learn(peer, p, int(e[0]), int(e[1]))
+	if not todo.is_empty() and peer >= 0:
+		net.push(peer, "skill_catalog", {"list": catalog(p)})
+	return todo.size()
+
+# Fertigkeiten der Bücher als Liste [[ID, höchste Stufe]]
+func tome_list(p: Dictionary) -> Array:
+	var books = tome_skills(p)
+	var out = []
+	for id in books:
+		out.append([id, int(books[id][0])])
+	out.sort()
+	return out
+
 # Bis AUTO_LEARN_LEVEL: alle Lernstufen, deren Figurenstufe erreicht ist, kostenlos (neu -> "Neue Fertigkeiten")
 # -> gelernte [[ID, Stufe]]
 func auto_learn(peer: int, p: Dictionary) -> Array:

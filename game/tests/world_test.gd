@@ -3318,6 +3318,11 @@ func _potion(w) -> void:
 	_check("Gratis EXP: Trank der Vollendung als Eintrag %d ('%s', Preis '%s', Knopf frei)" % [n, d.get_text("Name_%d" % n) if n > 0 else "-",
 		d.get_text("Price_%d" % n) if n > 0 else "-"], n > 0 and d.get_text("Name_%d" % n) == pname and d.is_shown("Name_%d" % n)
 		and (d.item("Btn_%d" % n) as BaseButton).disabled == false and d.get_text("Price_%d" % n) == CustomItems.text(potion, "price", w.login.language))
+	var customs = h._lvup_entries.map(func(e): return int(e.get("custom", 0))).filter(func(x): return x != 0)
+	var names = customs.map(func(id): return d.get_text("Name_%d" % (h._lvup_entries.map(func(e): return int(e.get("custom", 0))).find(id) + 1)))
+	_check("Gratis EXP: eigene Tränke %s %s (Vollendung, Überlieferung, Wissen)" % [str(customs), str(names)],
+		customs == [potion, CustomItems.QUEST_SKILLS_POTION, CustomItems.TOME_SKILLS_POTION]
+		and names == customs.map(func(id): return CustomItems.text(id, "name", w.login.language)))
 	if n <= 0:
 		return
 	d.send("Btn_%d" % n)

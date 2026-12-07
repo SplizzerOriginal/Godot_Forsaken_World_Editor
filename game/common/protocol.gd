@@ -316,6 +316,7 @@ enum Code {
 	TRANSMIT_LEVEL = 92,
 	TRANSMIT_WORLD = 93,
 	CHAT_NO_TARGET = 94, # PN an eine Figur, die nicht angemeldet ist
+	SKILLS_KNOWN = 95, # Fertigkeits-Trank: die Figur kennt alle seine Fertigkeiten schon
 }
 
 const TEXTS = {
@@ -398,6 +399,7 @@ const TEXTS = {
 	Code.TRANSMIT_LEVEL: "Euer Level ist zu niedrig, um teleportiert zu werden.",
 	Code.TRANSMIT_WORLD: "Dieses Gebiet gibt es auf dem Server noch nicht.",
 	Code.CHAT_NO_TARGET: "Diese Figur ist nicht angemeldet.",
+	Code.SKILLS_KNOWN: "Ihr kennt diese Fertigkeiten schon alle.",
 }
 
 # Texte in den anderen Sprachordnern der Spieldaten (fehlt einer, gilt der deutsche)
@@ -482,6 +484,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.TRANSMIT_LEVEL: "Your level is too low to be teleported.",
 		Code.TRANSMIT_WORLD: "This region does not exist on the server yet.",
 		Code.CHAT_NO_TARGET: "This character is not online.",
+		Code.SKILLS_KNOWN: "You already know all of these skills.",
 	},
 	"Franz": {
 		Code.OK: "OK",
@@ -563,6 +566,7 @@ const TEXTS_BY_LANGUAGE = {
 		Code.TRANSMIT_LEVEL: "Votre niveau est trop bas pour être téléporté.",
 		Code.TRANSMIT_WORLD: "Cette région n'existe pas encore sur le serveur.",
 		Code.CHAT_NO_TARGET: "Ce personnage n'est pas connecté.",
+		Code.SKILLS_KNOWN: "Vous connaissez déjà toutes ces compétences.",
 	},
 }
 

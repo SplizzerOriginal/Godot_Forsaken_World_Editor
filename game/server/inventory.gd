@@ -572,7 +572,15 @@ func _effect_ok(p: Dictionary, effect: String) -> int:
 	match effect:
 		"max_level":
 			return Proto.Code.LEVEL_MAX if stats == null or quests == null or int(p["level"]) >= stats.max_level() else Proto.Code.OK
+		"quest_skills", "tome_skills":
+			if quests == null or quests.skills == null:
+				return Proto.Code.ITEM_NOT_USABLE
+			return Proto.Code.OK if not quests.skills.missing(p, _skill_list(p, effect)).is_empty() else Proto.Code.SKILLS_KNOWN
 	return Proto.Code.ITEM_NOT_USABLE
+
+# Fertigkeiten eines Tranks: Hauptquests (quests.gd main_quest_skills) bzw. Fertigkeitsbücher (skills.gd tome_list)
+func _skill_list(p: Dictionary, effect: String) -> Array:
+	return quests.main_quest_skills(p) if effect == "quest_skills" else quests.skills.tome_list(p)
 
 func _use_done(peer: int, p: Dictionary) -> void:
 	var u: Dictionary = p["use"]
@@ -609,6 +617,8 @@ func _effect_done(peer: int, p: Dictionary, u: Dictionary, e) -> void:
 		push(peer, p)
 		if effect == "max_level":
 			quests.set_level(peer, p, stats.max_level())
+		elif effect in ["quest_skills", "tome_skills"]:
+			quests.skills.learn_all(peer, p, _skill_list(p, effect))
 	net.push(peer, "use_end", {"pos": u["pos"], "id": u["id"], "ok": ok})
 	log_line.call("Benutzen: %s %d -> %s (%s)" % [p["name"], int(u["id"]), effect, "ok" if ok else "abgelehnt"])
 
