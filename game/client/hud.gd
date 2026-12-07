@@ -674,6 +674,7 @@ var _zones = {} # Gebiets-ID -> {rect: Rect2, image, cloud, marks: [{pos: Vector
 var _npc_mark_types: Array = [] # [[markType, Name]] (Instance.NpcMark)
 var midmap_zone = -1 # gezeigtes Gebiet der Gebietskarte
 var _midmap_host = -1 # Gebiet der eigenen Figur beim Öffnen
+var midmap_follow = false # wie bHost: die Karte zeigt das Gebiet der Figur und wechselt mit ihr (GUI-Fahrplan G11)
 var _midmap_parent = -1 # übergeordnetes Gebiet einer Detailkarte (Btn_ReturnUp)
 var _midmap_view: MidMapView
 var world_regions: Array = [] # Gebiete der Weltkarte (B31e): {id, label, poly (Pixel von worldmap.dds), world, zone, map}
@@ -4016,6 +4017,7 @@ func update_minimap(pos: Vector3, dir: float, others: Array) -> void:
 	_radar_pos = pos
 	_radar_scale = scale_px
 	_radar_dir = dir
+	_midmap_follow_host()
 	_update_midmap()
 	var marks = []
 	for o in others:
@@ -4171,6 +4173,17 @@ func _midmap_home() -> void:
 	if not _zones[top]["cloud"] and _zones[top]["rect"] != _zones[bottom]["rect"]:
 		parent = bottom
 	show_midmap_zone(top, parent)
+	midmap_follow = true
+
+# Offene Karte des eigenen Gebiets folgt der Figur (CDlgMidMap::RenderMarks: solange bHost, ResetHostMapInfo und bei einem
+# anderen Gebiet UpdateMap), z.B. aus der Stadt / Halle ins Umland; hat der Spieler selbst geblättert, bleibt sie stehen
+func _midmap_follow_host() -> void:
+	if not midmap_follow or _zones.is_empty() or not midmap_open():
+		return
+	var zs = zones_at(_radar_pos.x, _radar_pos.z)
+	var top = int(zs[0]) if not zs.is_empty() else int(_zones.keys()[0])
+	if top != _midmap_host:
+		_midmap_home()
 
 func show_midmap_zone(zone: int, parent: int = -1, world: int = -1, title: String = "") -> void:
 	var d = dlg(MIDMAP)
@@ -4179,6 +4192,7 @@ func show_midmap_zone(zone: int, parent: int = -1, world: int = -1, title: Strin
 	var zones: Dictionary = _zones if world == map_world_id else _other_zones.get(world, {})
 	if d == null or not zones.has(zone):
 		return
+	midmap_follow = false # anderes Gebiet gewählt; _midmap_home schaltet es wieder ein
 	midmap_world = false
 	midmap_world_id = world
 	midmap_zone = zone
@@ -4267,6 +4281,7 @@ func show_midmap_world() -> void:
 	var d = dlg(MIDMAP)
 	if d == null or _midmap_view == null:
 		return
+	midmap_follow = false
 	midmap_world = true
 	midmap_region = -1
 	d.set_image("Img_MidMap", _midmap_world_tex())

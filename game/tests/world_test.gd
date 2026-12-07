@@ -1950,6 +1950,7 @@ func _midmap(w) -> void:
 	_check("Doppelklick auf die NPC-Zeile -> Autoroute '%s' zu %s" % [str(r.get("label", "")), str(r.get("goal"))],
 		r.get("label", "") == rows[0] if not rows.is_empty() else false)
 	w.cancel_route()
+	_midmap_follow(h, p)
 	await _shot("21_midmap")
 	_key(KEY_ESCAPE, true)
 	_key(KEY_ESCAPE, false)
@@ -2340,6 +2341,38 @@ func _bars_and_links(w) -> void:
 	w._update_cursor()
 	_check("Hand über einem Link (%d), danach wieder normal (%d)" % [hand, cur.kind if cur != null else -1],
 		cur != null and hand == LoginScreen.GameCursor.HAND and cur.kind == LoginScreen.GameCursor.NORMAL)
+
+# GUI-Fahrplan G11: die offene Karte des eigenen Gebiets wechselt mit der Figur in ein anderes Gebiet (CDlgMidMap bHost);
+# hat der Spieler selbst geblättert ("Heraus"), bleibt sie stehen. Ohne await: world_screen.gd setzt im nächsten Bild die echte
+# Position zurück
+func _midmap_follow(h, p: Vector3) -> void:
+	var home = h.midmap_zone
+	var other = Vector2.INF
+	var other_top = -1
+	for z in h._zones:
+		var c: Vector2 = (h._zones[z]["rect"] as Rect2).get_center()
+		var zs = h.zones_at(c.x, c.y)
+		if not zs.is_empty() and int(zs[0]) != home:
+			other = c
+			other_top = int(zs[0])
+			break
+	if other_top < 0:
+		_check("Gebietskarte folgt: kein zweites Gebiet auf der Map", false)
+		return
+	h.update_minimap(Vector3(other.x, p.y, other.y), 0.0, [])
+	var moved = h.midmap_zone
+	var follow = h.midmap_follow
+	h.update_minimap(p, 0.0, [])
+	var back = h.midmap_zone
+	h._on_midmap_command("Btn_ReturnUp")
+	var away = h.midmap_zone if not h.midmap_world else -2
+	h.update_minimap(Vector3(other.x, p.y, other.y), 0.0, [])
+	var stays = (h.midmap_zone if not h.midmap_world else -2) == away and not h.midmap_follow
+	h.update_minimap(p, 0.0, [])
+	h._on_midmap_command("Btn_Return")
+	_check("Gebietskarte folgt der Figur: %d -> %d (erwartet %d, folgt %s) -> zurück %d; nach Heraus (%d) bleibt sie %s; Zurück %d" % [
+		home, moved, other_top, follow, back, away, stays, h.midmap_zone], moved == other_top and follow and back == home and stays
+		and h.midmap_zone == home and h.midmap_follow)
 
 func _skill_chain(w) -> void:
 	var h = w.hud
