@@ -181,11 +181,14 @@ extends RefCounted
 # Version 28 (Schwimmen): Zustände MOVE_SWIM / MOVE_FLOAT (wie GP_MOVE_WATER des Originals) in MOVE und STATE
 # Version 29 (GUI-Fahrplan): chat-Kanäle CHAT_WORLD (alle Figuren) und CHAT_WHISPER (to: Name) mit CHAT_NO_TARGET; Schnellleisten
 #   0 - 5; inventory mit task / task_size (Quest-Tasche); stats mit exp_split
+# Version 30 (Fertigkeits-Tränke): skill_catalog / world_ready catalog je Eintrag mit 9. Wert Buch (Figurenstufe des ersten
+#   Fertigkeitsbuchs, wenn es die Fertigkeit nur aus Büchern gibt; grau im K-Fenster); item_use der Tränke
+#   quest_skills / tome_skills -> SKILLS_KNOWN, wenn die Figur alle schon kennt
 # VERSION bei jeder Änderung erhöhen, die ältere Clients nicht verstehen.
 # Die Codes TIMEOUT, DISCONNECTED, NOT_CONNECTED, CONNECT_FAILED setzt der Client selbst.
 # ====================================================
 
-const VERSION = 29
+const VERSION = 30
 const DEFAULT_PORT = 29000
 const REQUEST_TIMEOUT = 10.0 # Sekunden bis eine Anfrage ohne Antwort scheitert
 # ENet-Zeitlimits je Verbindung (ENetPacketPeer.set_timeout): erst nach NET_TIMEOUT_MS ohne Bestätigung (spätestens nach

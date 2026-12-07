@@ -99,6 +99,20 @@ static func _ints(t: Dictionary) -> Dictionary:
 func item(id: int) -> Dictionary:
 	return items.get(id, {})
 
+# Fertigkeitsbücher, zu denen eine EXP-Schriftrolle wird (scroll -> tome; skills.gd tomes) -> [{lv, race, prof, learn}]
+func scroll_tomes() -> Array:
+	var seen = {}
+	var out = []
+	for id in items:
+		var sc: Array = items[id].get("scroll", [])
+		if sc.is_empty() or seen.has(int(sc[0])):
+			continue
+		seen[int(sc[0])] = true
+		var t: Dictionary = items.get(int(sc[0]), {}).get("tome", {})
+		if not t.is_empty():
+			out.append(t)
+	return out
+
 func pile_of(id: int) -> int:
 	return maxi(1, int(item(id).get("pile", 1)))
 

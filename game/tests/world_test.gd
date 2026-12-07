@@ -2910,6 +2910,20 @@ func _skill_window(w) -> void:
 		all_class.size(), shown.size(), unknown_lv], labels == want and ordered and d.visible and all_class.size() >= 13
 		and shown.size() == all_class.size() and shown.has(122) and unknown_lv == t["skill_from"] % 10
 		and d.item("Lv_%d" % (shown.find(124) + 1)).get_theme_color("font_color") == h.SKILL_NEED_COLOR) # noch nicht gelernt: rot
+	# Fertigkeiten nur aus Büchern der EXP-Schriftrollen (catalog Buch): grau mit "Buch", Tooltip mit dem Hinweis
+	var books = all_class.filter(func(x): return int(h.catalog.get(x, {}).get("tome", 0)) > 0 and not h.skill_state["skills"].has(x))
+	var bi = h._view_ids.find(books[0]) if not books.is_empty() else -1
+	var book_lv = d.get_text("Lv_%d" % (bi + 1)) if bi >= 0 else "-"
+	var sym = h.skill_control("skill", bi).get_node_or_null("Symbol") if bi >= 0 else null
+	var book_tip = ""
+	if bi >= 0:
+		h._on_skill_hover("skill", bi)
+		book_tip = h.tooltip_text()
+		h.hide_tooltip()
+	var book_hint = Hud_plain(t["skill_tome_hint"] % int(h.catalog.get(books[0] if bi >= 0 else 0, {}).get("tome", 0)))
+	_check("K: Buch-Fertigkeiten %s, erste '%s' grau (%s), kein Plus, Tooltip-Hinweis '%s' (%s)" % [str(books), book_lv,
+		str(sym.modulate if sym != null else "-"), book_hint, str(book_tip.contains(book_hint))], books.size() >= 2 and book_lv == t["skill_tome"]
+		and sym != null and sym.modulate.r < 0.5 and not d.is_shown("Btn_%d" % (bi + 1)) and book_tip.contains(book_hint))
 	(d.item("Rdo_Race") as BaseButton).button_pressed = true # der kopierte Reiter schaltet selbst um
 	await _frames(2)
 	var race_ids = h._view_ids.filter(func(x): return int(x) != 0)

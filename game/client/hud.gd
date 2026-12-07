@@ -372,7 +372,8 @@ const SYSTEM_COLOR = "ff6a6a"
 const NAME_COLOR = Color(1, 1, 1)
 const TEXTS = {
 	"Deu": {"skill_learned": "Gelernt: %s Stufe %d", "skills_title": "Fertigkeiten", "tab_basic": "Grundlagen", "tab_class": "Klasse", "tab_race": "Rasse",
-		"tab_jobs": "Beruf", "tab_talent": "Talent", "tab_soul": "Seele", "skill_lv": "Lv%d", "skill_from": "Lv%d", "skill_quest": "Quest",
+		"tab_jobs": "Beruf", "tab_talent": "Talent", "tab_soul": "Seele", "skill_lv": "Lv%d", "skill_from": "Lv%d", "skill_quest": "Quest", "skill_tome": "Buch",
+		"skill_tome_hint": "^ffcb4aNur aus dem Fertigkeitsbuch (EXP-Schriftrolle) ab Stufe %d.",
 		"kind_1": "Angriff", "kind_2": "Stärkung", "kind_3": "Fluch", "kind_passive": "Passiv", "kind_switch": "Schalter",
 		"learn_next": "^ffcb4aStufe %d lernen", "learn_need": "Benötigt Stufe %d", "learn_cost": "Seelenmünzen: %s", "learn_gold": "^ffcb4a(Nicht genug Seelenmünzen, Goldmünzen können den Rest decken.)",
 		"learn_poor": "^ff6a6a(Nicht genug Seelen- und Goldmünzen.)", "learn_ask": "Nicht genug Seelenmünzen. Die fehlenden %s mit Goldmünzen ausgleichen?",
@@ -399,7 +400,8 @@ const TEXTS = {
 		"skill_stopped": "Fertigkeit unterbrochen.", "immune": "Immun", "absorb": "Absorbiert", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Restzeit: %s",
 		"cant_destroy": "Dieser Gegenstand kann nicht zerstört werden."},
 	"Eng": {"skill_learned": "Learned: %s level %d", "skills_title": "Skills", "tab_basic": "Basic", "tab_class": "Class", "tab_race": "Race",
-		"tab_jobs": "Jobs", "tab_talent": "Talent", "tab_soul": "Soul", "skill_lv": "Lv%d", "skill_from": "Lv%d", "skill_quest": "Quest",
+		"tab_jobs": "Jobs", "tab_talent": "Talent", "tab_soul": "Soul", "skill_lv": "Lv%d", "skill_from": "Lv%d", "skill_quest": "Quest", "skill_tome": "Book",
+		"skill_tome_hint": "^ffcb4aOnly from the skill book (EXP scroll), level %d and up.",
 		"kind_1": "Attack", "kind_2": "Blessing", "kind_3": "Curse", "kind_passive": "Passive", "kind_switch": "Toggle",
 		"learn_next": "^ffcb4aLearn level %d", "learn_need": "Requires level %d", "learn_cost": "Soul Coins: %s", "learn_gold": "^ffcb4a(Not enough Soul Coins, Gold Coins can cover the rest.)",
 		"learn_poor": "^ff6a6a(Not enough Soul Coins and Gold Coins.)", "learn_ask": "Not enough Soul Coins. Pay the missing %s with Gold Coins?",
@@ -426,7 +428,8 @@ const TEXTS = {
 		"skill_stopped": "Skill interrupted.", "immune": "Immune", "absorb": "Absorbed", "buff_time": ["%d h", "%d m", "%d s"], "buff_left": "Time left: %s",
 		"cant_destroy": "This item cannot be destroyed."},
 	"Franz": {"skill_learned": "Appris : %s niveau %d", "skills_title": "Compétences", "tab_basic": "Base", "tab_class": "Classe", "tab_race": "Race",
-		"tab_jobs": "Métier", "tab_talent": "Talent", "tab_soul": "Âme", "skill_lv": "Niv%d", "skill_from": "Niv%d", "skill_quest": "Quête",
+		"tab_jobs": "Métier", "tab_talent": "Talent", "tab_soul": "Âme", "skill_lv": "Niv%d", "skill_from": "Niv%d", "skill_quest": "Quête", "skill_tome": "Livre",
+		"skill_tome_hint": "^ffcb4aUniquement par le livre de compétence (parchemin d'EXP), à partir du niveau %d.",
 		"kind_1": "Attaque", "kind_2": "Bénédiction", "kind_3": "Malédiction", "kind_passive": "Passive", "kind_switch": "Bascule",
 		"learn_next": "^ffcb4aApprendre le niveau %d", "learn_need": "Niveau requis : %d", "learn_cost": "Écus psy : %s", "learn_gold": "^ffcb4a(Écus psy insuffisants, les écus d'or peuvent payer le reste.)",
 		"learn_poor": "^ff6a6a(Pas assez d'écus psy ni d'écus d'or.)", "learn_ask": "Écus psy insuffisants. Payer les %s manquants avec des écus d'or ?",
@@ -3365,13 +3368,14 @@ func set_skills(state: Dictionary) -> void:
 	refresh_bars()
 	refresh_new_skills()
 
-# Klassen-Fertigkeiten der Figur (catalog [[ID, nächste Stufe, benötigte Stufe, Kosten, max_learn, type, use, ab Stufe]])
+# Klassen-Fertigkeiten der Figur (catalog [[ID, nächste Stufe, benötigte Stufe, Kosten, max_learn, type, use, ab Stufe, Buch]];
+# Buch: Figurenstufe des ersten Fertigkeitsbuchs, wenn es die Fertigkeit nur aus Büchern / EXP-Schriftrollen gibt)
 func set_catalog(list: Array) -> void:
 	catalog = {}
 	for e in list:
 		if e is Array and e.size() >= 8:
 			catalog[int(e[0])] = {"next": int(e[1]), "req": int(e[2]), "cost": int(e[3]), "max": int(e[4]),
-				"type": int(e[5]), "use": int(e[6]), "first": int(e[7])}
+				"type": int(e[5]), "use": int(e[6]), "first": int(e[7]), "tome": int(e[8]) if e.size() >= 9 else 0}
 	refresh_skills()
 
 func add_skill(id: int, level: int, is_new: bool) -> void:
@@ -3460,6 +3464,8 @@ func refresh_skills() -> void:
 				d.set_text("Lv_%d" % n, texts()["skill_lv"] % int(skill_state["skills"][id]))
 			elif c.is_empty(): # Rassen-Fertigkeit, kommt aus einer Quest
 				d.set_text("Lv_%d" % n, texts()["skill_quest"])
+			elif int(c.get("tome", 0)) > 0: # nur aus dem Fertigkeitsbuch (EXP-Schriftrolle)
+				d.set_text("Lv_%d" % n, texts()["skill_tome"])
 			else: # benötigte Stufe, rot
 				d.set_text("Lv_%d" % n, texts()["skill_from"] % int(c.get("first", 1)))
 			if lv != null:
@@ -3898,7 +3904,10 @@ func _on_skill_hover(kind: String, idx: int) -> void:
 	var context = 1 if kind.begins_with("bar") else 0 # SkillDesc.CONTEXT: QUICK_BAR / SKILL_INTERFACE
 	var c: Dictionary = catalog.get(id, {})
 	var next_req = int(c["req"]) if not c.is_empty() and int(c["next"]) > 0 else 9999
-	show_tooltip(skills.bbcode(skills.desc(id, int(skill_state["skills"].get(id, 1)), context, next_req)))
+	var text = skills.bbcode(skills.desc(id, int(skill_state["skills"].get(id, 1)), context, next_req))
+	if int(c.get("tome", 0)) > 0 and not skill_state["skills"].has(id): # noch nicht gelernt, gibt es nur aus Büchern
+		text += "\n" + Hud_bbcode(texts()["skill_tome_hint"] % int(c["tome"]))
+	show_tooltip(text)
 
 func _skill_drag(_at: Vector2, kind: String, idx: int):
 	var id = skill_at(kind, idx)

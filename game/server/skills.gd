@@ -20,7 +20,10 @@ extends RefCounted
 #   AUTO_LEARN_LEVEL von selbst (beim Betreten der Welt und beim Stufenaufstieg: auto_learn); darüber lernt die Figur
 #   mit learn_request gegen Gold: cost_money * learn_money_factor[benötigte Stufe - 1] (class_templates.json).
 #   catalog(p) -> [[ID, nächste Stufe (0 = ausgelernt), benötigte Stufe, Kosten Kupfer, max_learn, type, use, Stufe der
-#   ersten Lernstufe]] für das K-Fenster (auch noch nicht gelernte: Reihenfolge, passiv / Schalter, ab welcher Stufe);
+#   ersten Lernstufe, Buch]] für das K-Fenster (auch noch nicht gelernte: Reihenfolge, passiv / Schalter, ab welcher Stufe);
+#   Buch: Figurenstufe des ersten Fertigkeitsbuchs, wenn es die Fertigkeit nur aus Büchern gibt (sonst 0).
+#   Fertigkeitsbücher (tome_skills): die EXP-Schriftrollen der Klasse werden zu Büchern (SKILLTOME_ESSENCE), die Stufen
+#   über max_learn (z.B. Ermorden 7 - 10) oder ganz neue Fertigkeiten lehren (Schattenbruch, Aura des Schattens ...).
 #   Rassen- und andere Fertigkeiten kommen aus Quests (quests.gd award skill / del_skill: learn / forget).
 #   race_skills(p) -> [[ID, type, use]]: die Rassen-Fertigkeiten der Figur (RACE_SKILLS) für den K-Reiter "Rasse", auch
 #   noch nicht erhaltene.
@@ -45,6 +48,8 @@ var info_of: Callable # (p, ID) -> Werte der Fertigkeit (skill_cast.gd info), Me
 var on_learn: Callable # (p, ID) nach dem Lernen / einer neuen Stufe (skill_cast.gd apply_passive: Dauer-Effekte, F7)
 var templates = {} # ID -> Fertigkeit (skill_cast.gd templates, setzt der Server)
 var _class_cache = {} # "Klasse_Rasse_Anzahl" -> class_skills (sortierte IDs)
+var tomes: Array = [] # Fertigkeitsbücher aus EXP-Schriftrollen (inventory.gd scroll_tomes, setzt der Server): [{lv, race, prof, learn}]
+var _tome_cache = {} # "Klasse_Rasse_Anzahl" -> tome_skills
 var learn_factor: Array = [] # class_templates.json learn_money_factor (je Figurenstufe)
 var stats_push: Callable # (peer, p): Geld nach dem Lernen
 
@@ -220,11 +225,39 @@ func _prereq_ok(p: Dictionary, s: Dictionary) -> bool:
 
 func catalog(p: Dictionary) -> Array:
 	var out = []
-	for id in class_skills(p):
+	var cls = class_skills(p)
+	for id in cls:
 		var n = next_learn(p, id)
 		var s: Dictionary = templates[id]
-		out.append([id, n[0], n[1], n[2], int(s.get("max_learn", 0)), int(s["type"]), int(s["use"]), int(s["require_level"][0])])
+		out.append([id, n[0], n[1], n[2], int(s.get("max_learn", 0)), int(s["type"]), int(s["use"]), int(s["require_level"][0]), 0])
+	var books = tome_skills(p)
+	for id in books: # nur aus Büchern: im K-Fenster grau, bis gelernt (kein Lehrer, kein "+")
+		if not id in cls:
+			var s: Dictionary = templates[id]
+			var lv = int(books[id][1])
+			out.append([id, 0, lv, 0, int(s.get("max_learn", 0)), int(s["type"]), int(s["use"]), lv, lv])
 	return out
+
+# Fertigkeiten aus den Fertigkeitsbüchern der EXP-Schriftrollen für Klasse und Rasse der Figur (prof_mask / race_mask:
+# Bit = Klasse / Rasse; je Buch die Variante der eigenen Rasse) -> {ID: [höchste Buch-Stufe, Figurenstufe des ersten Buchs]}
+func tome_skills(p: Dictionary) -> Dictionary:
+	var cls = int(p["class"])
+	var race = int(p["race"])
+	var key = "%d_%d_%d" % [cls, race, templates.size()]
+	if not _tome_cache.has(key):
+		var out = {}
+		for t in tomes:
+			if (int(t["prof"]) >> cls) & 1 == 0 or (int(t["race"]) >> race) & 1 == 0:
+				continue
+			for e in t["learn"]:
+				var id = int(e[0])
+				var s: Dictionary = templates.get(id, {})
+				if s.is_empty() or int(s["class"]) != cls or not int(s["race"]) in [0, race]:
+					continue
+				var o: Array = out.get(id, [0, 1000])
+				out[id] = [maxi(int(o[0]), int(e[1])), mini(int(o[1]), int(t["lv"]))]
+		_tome_cache[key] = out
+	return _tome_cache[key]
 
 # Bis AUTO_LEARN_LEVEL: alle Lernstufen, deren Figurenstufe erreicht ist, kostenlos (neu -> "Neue Fertigkeiten")
 # -> gelernte [[ID, Stufe]]

@@ -3908,7 +3908,7 @@ func _skills_export() -> Dictionary:
 	var cat = []
 	for id in hud.catalog:
 		var c: Dictionary = hud.catalog[id]
-		cat.append([id, c["next"], c["req"], c["cost"], c["max"], c["type"], c["use"], c["first"]])
+		cat.append([id, c["next"], c["req"], c["cost"], c["max"], c["type"], c["use"], c["first"], c.get("tome", 0)])
 	var race = hud.race_list.map(func(id): return [id, int(hud.race_info.get(id, {}).get("type", 2)), int(hud.race_info.get(id, {}).get("use", 2))])
 	return {"skills": sk, "new": st["new"].duplicate(), "shortcuts": sc, "switched": hud.switched.keys(), "catalog": cat, "race": race}
 
