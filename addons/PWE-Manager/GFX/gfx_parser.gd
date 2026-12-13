@@ -60,6 +60,15 @@ static func _decoder():
 		_text = preload("../Data/angelica_files.gd").new()
 	return _text
 
+# Verlustfreies Modell einer .gfx (Performance-Fahrplan 3, E1) über die native Laufzeit (FwGfxRuntime.read_gfx, Aufbau in
+# Runtime/rust/src/model.rs): {"version", "header": [{"k", "v"}...], "elements": [{"id", "name", "lines": [Zeile oder Block]}],
+# "refs": {textures, shaders, gfx, models, sounds, ecm}} - alle Zeilen in der Reihenfolge der Datei, auch unbekannte.
+# {} wenn die Datei fehlt oder die native Laufzeit nicht geladen ist. Die Knoten-GFX baut weiter _parse_full_gfx_file_chunked.
+static func read_model(file_path: String) -> Dictionary:
+	if not ClassDB.class_exists("FwGfxRuntime") or not _decoder().file_exists(file_path):
+		return {}
+	return ClassDB.class_call_static("FwGfxRuntime", "read_gfx", "\n".join(_decoder().read_lines(file_path)))
+
 # Den Dekodierer freigeben (Ende eines Imports, Plugin entladen): als statische Variable hielte er
 # sonst die Skripte bis zum Beenden fest ("resources still in use at exit")
 static func release_decoder() -> void:
