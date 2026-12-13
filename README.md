@@ -62,6 +62,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
   and water waves go through the effect manager too, as soon as their effect is native; until then they stay node
   scenes. An effect bound to a figure hides together with it and ends with it.
 - Decals lying on the ground (MatchSurface) now run natively: 16 more effects, including all six target rings.
+- Map effects and effects attached to models and weapons (CoGfx) that are native are swapped for a light placeholder
+  when a map tile, a monster model or a weapon is loaded; the placeholder plays the effect through the effect manager
+  and keeps its place, day/night and distance switching. In Port Kalaires that is 64 of 550 map effects so far (mostly
+  lamp glows); more follow with each new native effect type. Model effects now record their effect path, so imports
+  from before this change are rebuilt by the client until the **EXPORT** dock runs again.
 - Same picture as the node effects: 14 decal effects (one of them a target ring on the ground) at 6 points in time each
   differ by at most 0.4 of 255 on average, under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per
   frame instead of 11.7 ms (Vulkan) and 2.2 ms instead of 5.4 ms (OpenGL).
