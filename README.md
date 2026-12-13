@@ -46,7 +46,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
   is compiled into a compact binary file, and the runtime computes corners, texture frames and colours on the CPU each
   frame, like the original's vertex buffer – no nodes and no shader per element.
 - Compiled effects are stored as packs: one file holds many effects with a shared list of texture paths and an index
-  to find an effect by its path. All 425 effects that already run natively fit into 490 KB, open in 0.06 ms and are
+  to find an effect by its path. All 441 effects that already run natively fit into 510 KB, open in 0.06 ms and are
   read in 1.5 µs each. A pack from an older format is refused with a clear message instead of being rebuilt at runtime.
 - The **EXPORT** dock compiles all 17,424 effects of the game data in a new step **GFX-Pakete** (11 s): one pack for
   the skill effects and one for all others, stored in the client's data pack. Effects that cannot run natively yet stay
@@ -58,9 +58,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
   RenderingServer from a pool of meshes prepared in advance. In the game, action effects (on the hook, with the model's
   bone scale), projectiles and hit effects that are already native now use it; all others stay node scenes. It draws the
   same pixels as the native player. 300 copies start in 3.4 ms instead of 120 ms as node scenes.
-- Same picture as the node effects: 13 decal effects at 6 points in time each differ by at most 0.4 of 255 on average,
-  under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per frame instead of 11.7 ms (Vulkan) and
-  2.2 ms instead of 5.4 ms (OpenGL).
+- Status effects, level-up, shape change, soul orbs and their swirl, the target ring, the click marker, quest glitter
+  and water waves go through the effect manager too, as soon as their effect is native; until then they stay node
+  scenes. An effect bound to a figure hides together with it and ends with it.
+- Decals lying on the ground (MatchSurface) now run natively: 16 more effects, including all six target rings.
+- Same picture as the node effects: 14 decal effects (one of them a target ring on the ground) at 6 points in time each
+  differ by at most 0.4 of 255 on average, under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per
+  frame instead of 11.7 ms (Vulkan) and 2.2 ms instead of 5.4 ms (OpenGL).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
