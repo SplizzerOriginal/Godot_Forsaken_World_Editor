@@ -12,18 +12,18 @@ extends Node3D
 # Ort: die Ring-Textur ist unregelmäßig, neue Ringe in der jeweils neuen Blickrichtung sahen aus, als drehten sich die Wellen
 # mit der Figur (Vermerk des Spielers 06.12.).
 # update([[Figur, Modell, bewegt sich], ...], Kamera) jedes Bild (world_screen.gd).
+# Native Laufzeit (C1c): über den Effekt-Manager, sobald die GFX nativ sind (attack_fx.gd spawn / place / fade) - dann Griffe.
 # ====================================================
 
-const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd") # die Spur bleibt hinter der Figur
 const Water = preload("water.gd")
 const STILL_GFX = "程序联入/人物游动水圈.gfx"
 const MOVE_GFX = "程序联入/人物游动水波.gfx"
 const DEPTH = 4.0 # m
 const FADE_MS = 500
 
-var attack_fx # attack_fx.gd: GFX-Szenen (_scene) und Ausblenden (fade_out)
+var attack_fx # attack_fx.gd: spawn (mit Lage-Geschichte: die Spur bleibt hinter der Figur), place, fade
 var water # water.gd der Map
-var _waves = {} # Instanz-ID der Figur -> {"still": Halter, "move": Halter}
+var _waves = {} # Instanz-ID der Figur -> {"still": Welle, "move": Welle}; Welle = {n: Knoten oder Griff, gfx, yaw}
 
 func update(figs: Array, camera: Camera3D) -> void:
 	var seen = {}
@@ -45,49 +45,42 @@ func update(figs: Array, camera: Camera3D) -> void:
 			continue
 		var kind = "move" if e[2] else "still"
 		_fade(w, "still" if e[2] else "move")
-		var h = w.get(kind)
-		if h == null or not is_instance_valid(h) or h.has_meta("fading"):
-			h = _start(kind)
-			w[kind] = h
-		if h != null:
+		var at = Vector3(pos.x, wh + (-0.01 if cam_under else 0.01), pos.z)
+		var wave: Dictionary = w.get(kind, {})
+		if wave.is_empty() or not attack_fx.attached(wave["n"]) or attack_fx.fading(wave["n"]):
 			var model = e[1] as Node3D
 			var yaw = model.global_rotation.y if model != null and is_instance_valid(model) else fig.global_rotation.y
-			if not h.has_meta("yaw"):
-				h.set_meta("yaw", yaw)
-			yaw = float(h.get_meta("yaw"))
-			h.global_transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, wh + (-0.01 if cam_under else 0.01), pos.z))
+			w[kind] = _start(kind, yaw, at)
+		else:
+			attack_fx.place(wave["n"], wave["gfx"], Transform3D(Basis(Vector3.UP, wave["yaw"]), at))
 	for key in _waves.keys():
 		if not seen.has(key):
 			_fade(_waves[key], "still")
 			_fade(_waves[key], "move")
 			_waves.erase(key)
 
-# Wellen einer Figur (Test)
+# Wellen einer Figur (Test): Art -> Knoten oder Griff
 func waves_of(fig: Node) -> Dictionary:
 	var out = {}
 	var w: Dictionary = _waves.get(fig.get_instance_id(), {})
 	for k in w:
-		if is_instance_valid(w[k]) and not w[k].has_meta("fading"):
-			out[k] = w[k]
+		var n = w[k].get("n")
+		if n != null and attack_fx.attached(n) and not attack_fx.fading(n):
+			out[k] = n
 	return out
 
-func _start(kind: String) -> Node3D:
-	var scene = attack_fx._scene(MOVE_GFX if kind == "move" else STILL_GFX) if attack_fx != null else null
-	if scene == null:
-		return null
-	var holder = Node3D.new()
-	holder.name = "Welle_" + kind
-	add_child(holder)
-	var gfx = scene.instantiate()
-	holder.add_child(gfx)
-	if gfx is Node3D:
-		WorldTrail.enable(gfx)
-	holder.set_meta("fade_gfx", gfx)
-	holder.set_meta("fade_ms", FADE_MS)
-	return holder
+# Neue Welle mit der Blickrichtung yaw an at -> Welle oder {} (GFX fehlt)
+func _start(kind: String, yaw: float, at: Vector3) -> Dictionary:
+	var path = MOVE_GFX if kind == "move" else STILL_GFX
+	var n = attack_fx.spawn(path, Transform3D(Basis(Vector3.UP, yaw), at), self, true) if attack_fx != null else null
+	if n == null:
+		return {}
+	if n is Node:
+		n.name = "Welle_" + kind
+	return {"n": n, "gfx": path, "yaw": yaw}
 
 func _fade(w: Dictionary, kind: String) -> void:
-	var h = w.get(kind)
+	var wave: Dictionary = w.get(kind, {})
 	w.erase(kind)
-	if h != null and is_instance_valid(h) and attack_fx != null:
-		attack_fx.fade_out(h)
+	if not wave.is_empty() and attack_fx != null:
+		attack_fx.fade(wave["n"], FADE_MS)

@@ -12,11 +12,12 @@ extends Node3D
 #   Ankunft   die Kugel verschwindet, an der Figur spielt 魂吸收.gfx am Haken HH_spine (grüner Wirbel)
 # Das Original dreht die Kugel mit der Figur (SetParentTM); die Kugeln sind rund, hier bleibt die Drehung fest. Ungebundene
 # Partikel der Kugel (der grüne Schweif) bleiben in der Welt zurück (gfx_world_trail.gd, wie bei Fertigkeiten an Figuren).
+# Native Laufzeit (C1c): Kugeln und Wirbel über den Effekt-Manager, sobald ihre GFX nativ sind (attack_fx.gd spawn /
+# attach_for) - dann Griffe statt Knoten.
 # Video 9 (3:53): Kugel erscheint mit dem Rückstoß der Leiche, schwebt ~1 s, fliegt mit grünem Schweif in einer Kurve zur
 # Figur und leuchtet dort ~0,5 s als grüner Wirbel auf.
 # ====================================================
 
-const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd")
 const GFX = ["程序联入/绿魂.gfx", "程序联入/黄魂.gfx", "程序联入/蓝魂.gfx", "程序联入/红魂.gfx"] # RES_GFX_ENERGY1 ... 4
 const ABSORB = "程序联入/魂吸收.gfx" # RES_GFX_ENERGY_IN
 const ABSORB_HOOK = "HH_spine"
@@ -26,11 +27,11 @@ const TARGET_UP = 1.0 # m über den Füßen der Figur
 const ABSORB_MAX = 3.0 # s höchstens (das GFX wiederholt sich sonst)
 const MAX_ORBS = 64 # mehr gleichzeitig nicht (viele Kills auf einmal)
 
-var attack_fx # attack_fx.gd: Szenen (gfx_scene) und attach
+var attack_fx # attack_fx.gd: spawn / place / detach (Kugeln), attach_for (Wirbel)
 var started = 0 # Kugeln gestartet (Tests)
 var absorbed = 0 # Kugeln angekommen
 var absorb_bone = "" # Knochen, an dem der letzte Wirbel hing (Tests)
-var _orbs: Array = [] # {node, fig, pos, ref, left, stage}
+var _orbs: Array = [] # {node (Knoten oder Griff), gfx, fig, pos, ref, left, stage}
 
 
 # Kugeln vom Todesort from zur Figur fig: counts = Anzahl je Art (n aus info.soul), size / delay aus der Monster-Vorlage
@@ -39,20 +40,16 @@ func add(fig: Node3D, from: Vector3, counts: Array, size: float, delay: float) -
 		return 0
 	var n = 0
 	for kind in mini(counts.size(), GFX.size()):
-		var scene: PackedScene = attack_fx._scene(GFX[kind])
-		if scene == null:
-			continue
 		for i in int(counts[kind]):
 			if _orbs.size() >= MAX_ORBS:
 				return n
-			var node: Node3D = scene.instantiate()
-			add_child(node)
-			node.global_position = from # Maßstab der Szene bleibt (DedaultScale)
-			WorldTrail.enable(node)
+			var node = attack_fx.spawn(GFX[kind], Transform3D(Basis.IDENTITY, from), self, true) # Maßstab = DedaultScale
+			if node == null:
+				break
 			var deg = TAU * randf()
 			var radius = size / 8.0 * randf()
 			var ref = from + Vector3(sin(deg) * radius, size, cos(deg) * radius)
-			_orbs.append({"node": node, "fig": fig, "pos": from, "ref": ref, "left": delay,
+			_orbs.append({"node": node, "gfx": GFX[kind], "fig": fig, "pos": from, "ref": ref, "left": delay,
 				"stage": delay - STAGE if delay > STAGE else 0.0, "ctrl": delay <= STAGE})
 			n += 1
 	started += n
@@ -64,8 +61,7 @@ func active() -> int:
 func _process(delta: float) -> void:
 	for o in _orbs.duplicate():
 		var fig = o["fig"]
-		var node: Node3D = o["node"]
-		if not is_instance_valid(fig) or not fig.is_inside_tree() or not is_instance_valid(node):
+		if not is_instance_valid(fig) or not fig.is_inside_tree() or not attack_fx.attached(o["node"]):
 			_drop(o)
 			continue
 		var target: Vector3 = fig.global_position + Vector3.UP * TARGET_UP
@@ -104,7 +100,7 @@ func _process(delta: float) -> void:
 			continue
 		o["pos"] = pos
 		o["left"] = left
-		node.global_position = pos
+		attack_fx.place(o["node"], o["gfx"], Transform3D(Basis.IDENTITY, pos))
 
 # angekommen: Kugel weg, Wirbel an der Figur
 func _arrive(o: Dictionary) -> void:
@@ -113,20 +109,13 @@ func _arrive(o: Dictionary) -> void:
 	var fig = o["fig"]
 	if not is_instance_valid(fig) or not fig.is_inside_tree():
 		return
-	var n = attack_fx.attach(fig, fig.get("model"), ABSORB, ABSORB_HOOK)
-	if n == null:
-		return
-	absorb_bone = str(n.bone_name) if n is BoneAttachment3D else ""
-	var g = n if n.has_method("player_length_ms") else n.find_child("*", false, false)
-	var life = ABSORB_MAX
-	if g != null and g.has_method("player_length_ms"):
-		life = clampf(g.player_length_ms() / 1000.0, 0.3, ABSORB_MAX)
-	get_tree().create_timer(life).timeout.connect(n.queue_free)
+	if attack_fx.attach_for(fig, fig.get("model"), ABSORB, ABSORB_HOOK, 0.3, ABSORB_MAX) != null:
+		absorb_bone = attack_fx.attached_bone
 
 func _drop(o: Dictionary) -> void:
 	_orbs.erase(o)
-	if is_instance_valid(o["node"]):
-		o["node"].queue_free()
+	if attack_fx != null:
+		attack_fx.detach(o["node"])
 
 # alle Kugeln weg (Weltwechsel)
 func clear() -> void:

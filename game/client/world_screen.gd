@@ -293,7 +293,7 @@ var factory # angelica_player.gd, baut alle Figuren (liest .smd / .ski einmal)
 var ready_in_world = false
 var warnings: Array = []
 var _loading # Dialog des Ladebildschirms (loading_screen.gd)
-var move_mark: Node3D # Pfeil am Klickziel (MOVE_TARGET_GFX)
+var move_mark = null # Pfeil am Klickziel (MOVE_TARGET_GFX): Knoten oder Griff des Effekt-Managers
 var _load_screen # loading_screen.gd
 var _send_t = 0.0
 var _last_sent = []
@@ -315,11 +315,10 @@ var load_times = {} # Betreten der Welt: Schritt -> ms seit dem vorigen (Perform
 var _load_mark = 0
 var prewarmed = 0 # hinter dem Ladebildschirm vorgewärmte GFX-Szenen (nur GL, Test)
 var _dice_hint = {} # Hinweis-Modell eines Quest-Würfels: {node, pos, end ms} (B22)
-var _mine_glow = {} # NPC-ID eines Quest-Sammelpunkts -> sein Glitzer-GFX (B10)
+var _mine_glow = {} # NPC-ID eines Quest-Sammelpunkts -> sein Glitzer-GFX (B10; Knoten oder Griff, attack_fx.spawn_on)
 var _waiting = {} # .ecm -> NPC-IDs, die auf das Modell warten
-var _ring: Node3D # GFX des Zielrings (_update_ring)
+var _ring = null # GFX des Zielrings (_update_ring): Knoten oder Griff des Effekt-Managers (attack_fx.spawn)
 var _ring_idx = -1 # welche der RING_COUNT
-var _ring_def = 1.0 # Grundgröße der Szene (DedaultScale)
 var soul_fx # soul_fx.gd: Seelen-Kugeln
 var bubbles # bubble_text.gd: schwebende Zahlen, Lebensbalken des Ziels
 var lens_flare # lens_flare.gd: Linsenreflex der Sonne (über dem 3D-Bild, unter den Zahlen)
@@ -344,7 +343,7 @@ var next_skill = 0 # während des Zauberns gedrückte Fertigkeit: beginnt gleich
 var _casts = {} # Figuren-ID -> {act, start, skill}: Aktion der letzten Fertigkeit (Treffer-Effekte)
 var buffs = {} # Figuren- / Monster-ID -> [[Effekt, Stapel, Ende ms (0 = ohne Ende), Dauer ms, light]] (Statuseffekte)
 var seals = {} # eigene Siegel (Meldung seal): root, silent, melee, idle, diet, disarm, invincible -> bool
-var _buff_gfx = {} # Figuren- / Monster-ID -> {model: Instanz-ID des Modells, nodes: {light: Node3D}}
+var _buff_gfx = {} # Figuren- / Monster-ID -> {model: Instanz-ID des Modells, nodes: {light: Node3D oder Griff (attack_fx.attach)}}
 var _buff_gfx_t = 0.0
 var towns: Array = [] # Stadtpunkte der Welt (world_ready towns, Vector3): Stadtportal / Wiederbeleben zum nächsten
 var precinct = null # Plugin Data/angelica_precinct.gd: Gebiete der Map (Name der Rückkehrstadt)
@@ -1853,10 +1852,7 @@ func tab_candidates(pos: Vector3, cam_dir: Vector3) -> Array:
 func _update_ring() -> void:
 	var node = _target_node()
 	if node == null or not is_instance_valid(node) or attack_fx == null:
-		if _ring != null:
-			_ring.queue_free()
-			_ring = null
-			_ring_idx = -1
+		_drop_ring()
 		return
 	var idx = 0
 	var sc = 1.0
@@ -1866,18 +1862,14 @@ func _update_ring() -> void:
 		sc = float(i.get("circle_scale", 1.0))
 		if sc < 0.1:
 			sc = 1.0
-	if _ring == null or idx != _ring_idx:
-		if _ring != null:
-			_ring.queue_free()
-			_ring = null
-		var scene = attack_fx._scene(RING_GFX[idx])
-		if scene == null:
+	if _ring == null or idx != _ring_idx or not attack_fx.attached(_ring):
+		_drop_ring()
+		_ring = attack_fx.spawn(RING_GFX[idx], Transform3D(Basis.IDENTITY, node.global_position), self)
+		if _ring == null:
 			return
-		_ring = scene.instantiate()
-		_ring.name = "Zielring"
-		add_child(_ring)
+		if _ring is Node:
+			_ring.name = "Zielring"
 		_ring_idx = idx
-		_ring_def = _ring.scale.x
 	# MatchSurface (A3DDecalEx: das Decal folgt dem Boden) hier als Ebene: die des Bodens unter dem Ziel (Strahl auf Ebene 1)
 	var up = Vector3.UP
 	var at: Vector3 = node.global_position
@@ -1886,8 +1878,17 @@ func _update_ring() -> void:
 	if not hit.is_empty() and (hit["normal"] as Vector3).y > 0.5:
 		up = hit["normal"]
 		at = hit["position"]
-	var b = Basis(Quaternion(Vector3.UP, up)).scaled(Vector3.ONE * _ring_def * sc)
-	_ring.global_transform = Transform3D(b, at + up * RING_UP)
+	attack_fx.place(_ring, RING_GFX[idx], Transform3D(Basis(Quaternion(Vector3.UP, up)).scaled(Vector3.ONE * sc), at + up * RING_UP))
+
+# Zielring weg (Knoten oder Griff des Effekt-Managers)
+func _drop_ring() -> void:
+	if typeof(_ring) == TYPE_INT:
+		if attack_fx != null:
+			attack_fx.detach(_ring)
+	elif is_instance_valid(_ring):
+		_ring.queue_free()
+	_ring = null
+	_ring_idx = -1
 
 # Aussehen einer Figur fürs Gesicht im Ziel-Fenster (GUI-Fahrplan G4): andere aus remote_player.gd, die eigene aus info
 func _face_of(id: int) -> Dictionary:
@@ -3146,17 +3147,13 @@ func _on_action_cut() -> void:
 		attack_fx.stop_events(player)
 
 func _on_move_marked(at: Vector3, normal: Vector3) -> void:
-	if move_mark != null and is_instance_valid(move_mark):
-		move_mark.queue_free() # Start(true): von vorn
-	move_mark = null
-	var scene = attack_fx._scene(MOVE_TARGET_GFX) if attack_fx != null else null
-	if scene == null:
+	if attack_fx == null:
 		return
-	move_mark = scene.instantiate()
-	move_mark.name = "Klickziel"
-	add_child(move_mark)
+	attack_fx.detach(move_mark) # Start(true): von vorn
 	var up = normal.normalized() if normal.length() > 0.1 else Vector3.UP
-	move_mark.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, up)) * move_mark.basis, at + up * MOVE_TARGET_UP)
+	move_mark = attack_fx.spawn(MOVE_TARGET_GFX, Transform3D(Basis(Quaternion(Vector3.UP, up)), at + up * MOVE_TARGET_UP), self)
+	if move_mark is Node:
+		move_mark.name = "Klickziel"
 
 # Wellen an der Oberfläche um die eigene und die anderen Figuren im Wasser (water_waves.gd)
 func _update_waves() -> void:
@@ -3169,9 +3166,9 @@ func _update_waves() -> void:
 	waves.update(figs, player.camera)
 
 func _update_move_mark() -> void:
-	if move_mark != null and (not is_instance_valid(move_mark) or player == null or player.target == null):
-		if is_instance_valid(move_mark):
-			move_mark.queue_free()
+	if move_mark != null and (attack_fx == null or not attack_fx.attached(move_mark) or player == null or player.target == null):
+		if attack_fx != null:
+			attack_fx.detach(move_mark)
 		move_mark = null
 
 # Reichweite des Normalangriffs (Waffe, sonst 4 m wie CHARRACTER_CLASS_CONFIG)
@@ -3653,20 +3650,14 @@ static func _loop_moves(m: Node) -> void:
 func _shape_fx(node: Node3D) -> void:
 	if attack_fx == null or attack_fx.importer == null or node.get("model") == null:
 		return
-	var n = attack_fx.attach(node, node.model, SHAPE_GFX, SHAPE_HOOK)
-	if n != null:
-		var g = n if n.has_method("player_length_ms") else n.find_child("*", false, false)
-		var life = SHAPE_GFX_MAX
-		if g != null and g.has_method("player_length_ms"):
-			life = clampf(g.player_length_ms() / 1000.0, 0.5, SHAPE_GFX_MAX)
-		get_tree().create_timer(life).timeout.connect(func(): if is_instance_valid(n): n.queue_free()) # Modell evtl. schon frei
+	attack_fx.attach_for(node, node.model, SHAPE_GFX, SHAPE_HOOK, 0.5, SHAPE_GFX_MAX)
 
 # Figur / Monster aus der Sicht (oder tot): Effekte und ihre GFX weg
 func _forget_buffs(id: int) -> void:
 	buffs.erase(id)
 	for n in _buff_gfx.get(id, {}).get("nodes", {}).values():
-		if is_instance_valid(n):
-			n.queue_free()
+		if attack_fx != null:
+			attack_fx.detach(n)
 	_buff_gfx.erase(id)
 
 # GFX der Effekte am Modell wie CECPlayer / CECNPC::SetNewExtendStates: je sichtbarem Zustand (light der Vorlage) das
@@ -3684,9 +3675,9 @@ func _update_buff_gfx(id: int) -> void:
 			if int(e[4]) >= 0:
 				want[int(e[4])] = true
 	for light in nodes.keys():
-		if not want.has(light) or not is_instance_valid(nodes[light]) or int(g["model"]) != mid:
-			if is_instance_valid(nodes[light]):
-				nodes[light].queue_free()
+		if not want.has(light) or attack_fx == null or not attack_fx.attached(nodes[light]) or int(g["model"]) != mid:
+			if attack_fx != null:
+				attack_fx.detach(nodes[light])
 			nodes.erase(light)
 	g["model"] = mid
 	var rp = Vector2i.ZERO
@@ -3956,17 +3947,11 @@ func _set_stats(d: Dictionary) -> void:
 			hud.add_info(hud.texts()["level_up"] % int(d["level"]))
 			_level_up_fx()
 
-# Stufenaufstieg: GFX am Modell (ohne Haken: an den Füßen, folgt der Figur) für seine Länge, Klang ohne Ort
-func _level_up_fx() -> Node3D:
+# Stufenaufstieg: GFX am Modell (ohne Haken: an den Füßen, folgt der Figur) für seine Länge, Klang ohne Ort -> Knoten oder Griff
+func _level_up_fx() -> Variant:
 	if attack_fx == null or attack_fx.importer == null or player == null:
 		return null
-	var n = attack_fx.attach(player, player.model, LEVELUP_GFX, "")
-	if n != null:
-		var g = n if n.has_method("player_length_ms") else n.find_child("*", false, false)
-		var life = LEVELUP_MAX
-		if g != null and g.has_method("player_length_ms"):
-			life = clampf(g.player_length_ms() / 1000.0, 0.5, LEVELUP_MAX)
-		get_tree().create_timer(life).timeout.connect(n.queue_free)
+	var n = attack_fx.attach_for(player, player.model, LEVELUP_GFX, "", 0.5, LEVELUP_MAX)
 	var stream = attack_fx._sound(LEVELUP_SFX)
 	if stream != null:
 		var sp = AudioStreamPlayer.new()
@@ -3982,9 +3967,8 @@ func _refresh_mine_glow() -> void:
 	if quest_data == null or quest_data.tasks == null or attack_fx == null or attack_fx.importer == null or npc_data == null:
 		return
 	for id in _mine_glow.keys():
-		if not npcs.has(id) or not is_instance_valid(_mine_glow[id]):
-			if is_instance_valid(_mine_glow.get(id)):
-				_mine_glow[id].queue_free()
+		if not npcs.has(id) or not attack_fx.attached(_mine_glow[id]):
+			attack_fx.detach(_mine_glow[id])
 			_mine_glow.erase(id)
 	for id in npcs:
 		var n = npcs[id]
@@ -3992,14 +3976,13 @@ func _refresh_mine_glow() -> void:
 		var task = int(i.get("task", 0))
 		var want = i.get("mine", false) and task != 0 and quest_data.is_active(task) and not quest_data.can_finish(task)
 		if want and not _mine_glow.has(id):
-			var sc: PackedScene = attack_fx._scene(TASK_MINE_GFX)
-			if sc != null:
-				var g = sc.instantiate()
+			var g = attack_fx.spawn_on(TASK_MINE_GFX, n)
+			if g is Node:
 				g.name = "Quest_Glitzer"
-				n.add_child(g)
+			if g != null:
 				_mine_glow[id] = g
 		elif not want and _mine_glow.has(id):
-			_mine_glow[id].queue_free()
+			attack_fx.detach(_mine_glow[id])
 			_mine_glow.erase(id)
 
 func _say(text: String, channel: int = Proto.CHAT_SAY, to: String = "") -> void:

@@ -36,8 +36,10 @@ extends Node3D
 # Native Laufzeit (Performance-Fahrplan 3, C1b): steht eine GFX in den Paketen der Leiste EXPORT (X2) und sind ihre Texturen
 # da, spielen Aktions-Ereignisse, Flug- und Treffer-GFX über den Effekt-Manager fx (FwGfxManager, Runtime/fw_gfx.gd) -
 # Griffnummern statt Knoten, dieselbe Bindung (Haken mit Knochen-Maßstab, Modell, Welt), dasselbe Ende (einmal, TimeSpan,
-# FadeOut). Sonst und mit --fx_nativ=aus die Knoten-Szene wie bisher. attach (Statuseffekte, Stufenaufstieg) bleibt bei
-# den Knoten-Szenen (C1c).
+# FadeOut). Sonst und mit --fx_nativ=aus die Knoten-Szene wie bisher. C1c: attach / attach_for (Statuseffekte, Stufenaufstieg,
+# Verwandlung, Seelen-Wirbel) ebenso - dann ist das Ergebnis ein Griff statt eines Knotens; attached() / detach() behandeln
+# beides gleich (die Welt-GFX in world_screen.gd, soul_fx.gd und water_waves.gd ebenso). Eine an Figur oder Knochen gebundene
+# GFX ist mit dem Knoten unsichtbar (FwGfxManager wie ein Kind-Knoten) und endet mit ihm.
 # ====================================================
 
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -82,6 +84,7 @@ var resolved_shots = 0 # Treffer, die an einen solchen Abschuss gebunden wurden 
 var fx: Node3D = null # FwGfxManager dieser Welt (setup), null = alles als Knoten-Szene
 var _native = {} # GfxPath -> true (über fx) / false (Knoten-Szene)
 var native_played = 0 # über fx abgespielte GFX (Test)
+var attached_bone = "" # Knochen, an den attach zuletzt gehängt hat ("" = an Modell / Figur; Test)
 
 
 func setup(data_root: String) -> String:
@@ -155,14 +158,14 @@ func prewarm_sounds(paths: Array) -> int:
 	_prewarming = false
 	return _snd.size() - n
 
-# Einzelne GFX vorab laden (z.B. die Statuseffekte der eigenen Klasse) -> Anzahl neu geladen
+# Einzelne GFX vorab laden (z.B. die Statuseffekte der eigenen Klasse; nativ samt Vorrat) -> Anzahl neu geladen
 func prewarm_gfx(paths: Array) -> int:
 	_prewarming = true
-	var n = _gfx.size()
+	var n = _gfx.size() + _native.values().count(true)
 	for p in paths:
-		_scene(str(p))
+		_prewarm_one(str(p))
 	_prewarming = false
-	return _gfx.size() - n
+	return _gfx.size() + _native.values().count(true) - n
 
 # Angriff: Aktion action des Modells von attacker auf target; impact kommt mit dem ersten Einschlag.
 # elapsed ms: die Aktion läuft schon so lange (Fertigkeit: Treffer kommt nach dem Zaubern)
@@ -275,7 +278,7 @@ func stop_events(fig: Node) -> void:
 		if not shot["fired"]:
 			_finish_shot(shot) # vor dem Abschuss abgebrochen: nichts fliegt, die Wirkung (falls schon da) sofort
 	for n in _event_nodes.get(key, []).duplicate(): # A3DCombActDynData::Stop ohne bForceStopFx: ausblenden
-		if n is int:
+		if typeof(n) == TYPE_INT:
 			if fx != null:
 				fx.fade_out(n, -1.0) # mit dem FadeOut des Ereignisses (set_life)
 		elif is_instance_valid(n):
@@ -288,7 +291,7 @@ func stop_events(fig: Node) -> void:
 # n: Knoten oder Griff des Effekt-Managers
 func _track(fig: Node, n) -> void:
 	var key = fig.get_instance_id()
-	var list: Array = _event_nodes.get(key, []).filter(func(x): return fx != null and fx.alive(x) if x is int else is_instance_valid(x))
+	var list: Array = _event_nodes.get(key, []).filter(func(x): return fx != null and fx.alive(x) if typeof(x) == TYPE_INT else is_instance_valid(x))
 	list.append(n)
 	_event_nodes[key] = list
 
@@ -476,16 +479,26 @@ static func event_transform(e: Dictionary, def_scale: float = 1.0) -> Transform3
 	return CoGfx.tran_matrix(e, maxf(0.01, def_scale) * maxf(0.01, float(e.get("GfxScale", "1"))))
 
 # Dauer-GFX eines Statuseffekts (CECModel::PlayGfx am Haken, ohne Haken CECPlayer::_PlayBindGfx an der Figur):
-# bleibt, bis der Aufrufer den zurückgegebenen Node freigibt (das GFX wiederholt sich selbst). Fehlt dem Modell
+# bleibt, bis der Aufrufer es mit detach() beendet (das GFX wiederholt sich selbst). Fehlt dem Modell
 # der Haken, sitzt es in halber Höhe der Figur. Ungebundene Partikel (IsBind 0) bekommen die Lage-Geschichte
 # (gfx_world_trail.gd): sie bleiben beim Laufen zurück wie im Original
-func attach(fig: Node3D, model: Node, gfx_path: String, hook: String) -> Node3D:
-	var scene = _scene(gfx_path)
-	if scene == null or not is_instance_valid(fig):
+# Nativ (C1c): ein Griff des Effekt-Managers statt des Knotens, gleiche Lage und Größe; freigeben mit detach()
+func attach(fig: Node3D, model: Node, gfx_path: String, hook: String) -> Variant:
+	attached_bone = ""
+	if not is_instance_valid(fig):
 		return null
-	var node: Node3D = scene.instantiate()
 	var sk = model.get_node_or_null("Skeleton3D") as Skeleton3D if is_instance_valid(model) else null
 	var bone = _bone(sk, hook) if sk != null and hook != "" else -1
+	if bone >= 0:
+		attached_bone = sk.get_bone_name(bone)
+	if native(gfx_path):
+		var h = _attach_native(fig, model, gfx_path, hook, sk, bone)
+		if h >= 0:
+			return h
+	var scene = _scene(gfx_path)
+	if scene == null:
+		return null
+	var node: Node3D = scene.instantiate()
 	if bone >= 0:
 		var ba = BoneAttachment3D.new()
 		ba.bone_name = sk.get_bone_name(bone)
@@ -502,6 +515,124 @@ func attach(fig: Node3D, model: Node, gfx_path: String, hook: String) -> Node3D:
 		node.global_position = fig.global_position + Vector3.UP * _height(fig) * 0.5
 	WorldTrail.enable(node)
 	return node
+
+# attach über den Effekt-Manager: am Knochen mit seinem Maßstab ausgeglichen, sonst am Modell bzw. an der Figur (Haken fehlt:
+# halbe Höhe der Figur), Größe = DedaultScale wie die Wurzel der Szene -> Griff, -1 = ging nicht
+func _attach_native(fig: Node3D, model: Node, file: String, hook: String, sk: Skeleton3D, bone: int) -> int:
+	var size = float(fx.default_scale(file))
+	var h = -1
+	if bone >= 0:
+		var k = CoGfx.bone_scale_at(model, sk, bone) if model is Node3D else 1.0
+		h = fx.play_on_bone(file, sk, bone, Transform3D(Basis.from_scale(Vector3.ONE * size / maxf(0.0001, k)), Vector3.ZERO))
+	else:
+		var parent: Node3D = model if is_instance_valid(model) and model is Node3D else fig
+		var local = Transform3D(Basis.from_scale(Vector3.ONE * size), Vector3.ZERO)
+		if hook != "" and parent.is_inside_tree():
+			local.origin = parent.global_transform.affine_inverse() * (fig.global_position + Vector3.UP * _height(fig) * 0.5)
+		h = fx.play_on_node(file, parent, local)
+	if h >= 0:
+		native_played += 1
+	return h
+
+# Einmal-GFX an der Figur (Stufenaufstieg, Verwandlung, Seelen-Wirbel): attach für einen Durchlauf der .gfx, begrenzt auf
+# min_s - max_s (das GFX wiederholt sich sonst), danach weg -> Griff, Knoten oder null
+func attach_for(fig: Node3D, model: Node, gfx_path: String, hook: String, min_s: float, max_s: float) -> Variant:
+	var n = attach(fig, model, gfx_path, hook)
+	if typeof(n) == TYPE_INT:
+		fx.set_life(n, clampf(float(fx.loop_length_ms(gfx_path)) / 1000.0, min_s, max_s), 0.0)
+	elif n != null:
+		var g = n if n.has_method("player_length_ms") else n.find_child("*", false, false)
+		var life = max_s
+		if g != null and g.has_method("player_length_ms"):
+			life = clampf(g.player_length_ms() / 1000.0, min_s, max_s)
+		get_tree().create_timer(life).timeout.connect(_free_if_valid.bind(n)) # die Figur kann vorher frei werden
+	return n
+
+# Läuft die GFX noch (Griff des Managers oder Knoten)?
+func attached(n) -> bool:
+	if typeof(n) == TYPE_INT:
+		return fx != null and fx.alive(n)
+	return is_instance_valid(n) and n is Node and not n.is_queued_for_deletion() # erst prüfen: "is" auf Freigegebenem ist ein Fehler
+
+# GFX sofort beenden: Griff zurück in den Vorrat, Knoten frei
+func detach(n) -> void:
+	if typeof(n) == TYPE_INT:
+		if fx != null:
+			fx.stop(n)
+	elif is_instance_valid(n) and n is Node and not n.is_queued_for_deletion():
+		n.queue_free()
+
+# Frei stehende GFX (Zielring, Klickziel, Seelen-Kugeln, Wellen; C1c): Griff des Effekt-Managers, sonst ein Knoten der Szene
+# unter parent. xform ohne die Grundgröße der .gfx (DedaultScale, kommt dazu wie die Wurzel der Szene); trail: ungebundene
+# Partikel bleiben in der Welt (gfx_world_trail.gd) -> Griff, Knoten oder null
+func spawn(gfx_path: String, xform: Transform3D, parent: Node, trail: bool = false) -> Variant:
+	if native(gfx_path):
+		var h = fx.play(gfx_path, _sized(xform, float(fx.default_scale(gfx_path))))
+		if h >= 0:
+			native_played += 1
+			return h
+	var scene = _scene(gfx_path)
+	if scene == null or parent == null:
+		return null
+	var node: Node3D = scene.instantiate()
+	node.set_meta(&"spawn_basis", node.basis)
+	parent.add_child(node)
+	node.global_transform = Transform3D(xform.basis * node.basis, xform.origin)
+	if trail:
+		WorldTrail.enable(node)
+	return node
+
+# GFX an einem Knoten (folgt ihm, ist mit ihm unsichtbar, endet mit ihm; local ohne Grundgröße wie bei spawn): Griff, sonst ein
+# Kind-Knoten der Szene -> Griff, Knoten oder null
+func spawn_on(gfx_path: String, on: Node3D, local: Transform3D = Transform3D.IDENTITY) -> Variant:
+	if not is_instance_valid(on):
+		return null
+	if native(gfx_path):
+		var h = fx.play_on_node(gfx_path, on, _sized(local, float(fx.default_scale(gfx_path))))
+		if h >= 0:
+			native_played += 1
+			return h
+	var scene = _scene(gfx_path)
+	if scene == null:
+		return null
+	var node: Node3D = scene.instantiate()
+	node.transform = Transform3D(local.basis * node.basis, local.origin)
+	on.add_child(node)
+	return node
+
+# Frei stehende GFX (spawn) an einen neuen Ort, xform wie bei spawn
+func place(n, gfx_path: String, xform: Transform3D) -> void:
+	if typeof(n) == TYPE_INT:
+		if fx != null:
+			fx.place(n, _sized(xform, float(fx.default_scale(gfx_path))))
+	elif attached(n):
+		n.global_transform = Transform3D(xform.basis * (n.get_meta(&"spawn_basis", Basis.IDENTITY) as Basis), xform.origin)
+
+# Lage in der Welt (mit Grundgröße); beendet: IDENTITY
+func placement(n) -> Transform3D:
+	if typeof(n) == TYPE_INT:
+		return fx.placement(n) if fx != null and fx.alive(n) else Transform3D.IDENTITY
+	return (n as Node3D).global_transform if attached(n) and n is Node3D else Transform3D.IDENTITY
+
+# Ausblenden über ms wie fade_out (läuft weiter, wird linear durchsichtig, dann weg; 0 = sofort): Griff oder Knoten
+func fade(n, ms: int) -> void:
+	if typeof(n) == TYPE_INT:
+		if fx != null:
+			fx.fade_out(n, float(ms))
+	elif attached(n):
+		if not n.has_meta("fade_gfx"):
+			n.set_meta("fade_gfx", n)
+			n.set_meta("fade_ms", ms)
+		fade_out(n)
+
+# Blendet die GFX gerade aus?
+func fading(n) -> bool:
+	if typeof(n) == TYPE_INT:
+		return fx != null and fx.is_fading(n)
+	return attached(n) and n.has_meta("fading")
+
+static func _sized(xform: Transform3D, size: float) -> Transform3D:
+	return Transform3D(xform.basis * Basis.from_scale(Vector3.ONE * size), xform.origin)
 
 # Knochen eines Hakens (Groß- / Kleinschreibung egal), -1 = fehlt
 static func _bone(sk: Skeleton3D, hook: String) -> int:
