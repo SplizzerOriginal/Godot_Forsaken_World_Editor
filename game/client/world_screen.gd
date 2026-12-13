@@ -647,10 +647,18 @@ func _prewarm_shaders() -> void:
 				c.free()
 		holder.add_child(inst)
 	cam.add_child(holder)
+	var natives = [] # nativ vorbereitete GFX (attack_fx.gd native): je eine Instanz vor der Kamera
+	var fx = attack_fx.fx if attack_fx != null else null
+	if fx != null:
+		for k in attack_fx._native:
+			if attack_fx._native[k]:
+				natives.append(fx.play(k, cam.global_transform * Transform3D(Basis(), Vector3(0.0, 0.0, -4.0))))
 	await get_tree().process_frame
 	await get_tree().process_frame
 	holder.queue_free()
-	prewarmed = scenes.size()
+	for h in natives:
+		fx.stop(h)
+	prewarmed = scenes.size() + natives.size()
 	print("Welt: Vorwärmen (GL): %d GFX-Szenen in %d ms" % [scenes.size(), Time.get_ticks_msec() - t0])
 
 func _hide_loading() -> void:

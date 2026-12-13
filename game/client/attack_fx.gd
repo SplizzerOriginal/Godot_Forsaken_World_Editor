@@ -33,6 +33,11 @@ extends Node3D
 # (prewarm() vorab, z.B. für die eigene Figur im Ladebildschirm). Aktions- und Treffer-GFX laufen einmal wie A3DGFXEx im
 # Spiel (gfx_data_node.gd play_once): jedes Element seine RepeatCount, kein Neustart nach der Länge der Datei; sind alle
 # fertig, ist die GFX weg (auch mitten im Ausblenden). Ein endloses Treffer-GFX lebt höchstens HIT_MAX_LIFE s.
+# Native Laufzeit (Performance-Fahrplan 3, C1b): steht eine GFX in den Paketen der Leiste EXPORT (X2) und sind ihre Texturen
+# da, spielen Aktions-Ereignisse, Flug- und Treffer-GFX über den Effekt-Manager fx (FwGfxManager, Runtime/fw_gfx.gd) -
+# Griffnummern statt Knoten, dieselbe Bindung (Haken mit Knochen-Maßstab, Modell, Welt), dasselbe Ende (einmal, TimeSpan,
+# FadeOut). Sonst und mit --fx_nativ=aus die Knoten-Szene wie bisher. attach (Statuseffekte, Stufenaufstieg) bleibt bei
+# den Knoten-Szenen (C1c).
 # ====================================================
 
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -53,6 +58,8 @@ const FADE_MAX = 2000 # ms
 const SHOT_WAIT = 1.0 # s: so lange wartet ein eingeschlagener Abschuss (launch) auf seine Treffer-Meldung
 const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd") # ungebundene Partikel bleiben in der Welt (B10)
 const CoGfx = preload("res://addons/PWE-Manager/ECM/ecm_cogfx.gd") # Lage am Haken (tran_matrix), Knochen-Maßstab
+const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd") # native Laufzeit (C1b)
+const NATIVE_RESERVE = 2 # Netze je vorgewärmter nativer GFX im Vorrat des Managers
 
 var importer = null # ecm_importer.gd (runtime)
 var _att_script: Script = null
@@ -72,6 +79,9 @@ var _event_gen = {} # Instanz-ID der Figur -> Zähler: stop_events verwirft noch
 var _shots = {} # Instanz-ID des Angreifers -> [Abschuss {skill, key, fired, landed, resolved, done, impact}] (launch)
 var launched = 0 # Abschüsse mit der Aktion (Test)
 var resolved_shots = 0 # Treffer, die an einen solchen Abschuss gebunden wurden (Test)
+var fx: Node3D = null # FwGfxManager dieser Welt (setup), null = alles als Knoten-Szene
+var _native = {} # GfxPath -> true (über fx) / false (Knoten-Szene)
+var native_played = 0 # über fx abgespielte GFX (Test)
 
 
 func setup(data_root: String) -> String:
@@ -80,7 +90,27 @@ func setup(data_root: String) -> String:
 	importer = load(IMPORTER).new(data_root)
 	importer.runtime = true
 	_att_script = load(ATT)
+	if not "--fx_nativ=aus" in OS.get_cmdline_user_args():
+		fx = FwGfx.new_manager()
+		if fx != null:
+			add_child(fx)
 	return ""
+
+# GFX über den Effekt-Manager? (im Paket und alle Texturen da; je Datei einmal geprüft, Materialien dabei angelegt)
+func native(gfx_path: String) -> bool:
+	if fx == null or gfx_path == "":
+		return false
+	if not _native.has(gfx_path):
+		var t0 = Time.get_ticks_usec()
+		_native[gfx_path] = FwGfx.prepare(fx, gfx_path, NATIVE_RESERVE if _prewarming else 0, Callable(importer, "source_texture"))
+		if _native[gfx_path] and not _prewarming:
+			late_loads.append([gfx_path, (Time.get_ticks_usec() - t0) / 1000.0])
+	return _native[gfx_path]
+
+# GFX vorab: nativ vorbereitet (samt Vorrat) oder die Knoten-Szene geladen
+func _prewarm_one(gfx_path: String) -> void:
+	if not native(gfx_path):
+		_scene(gfx_path)
 
 # Angriffspunkte einer Aktion eines Modells -> [[ms, .att], ...]
 func points_of(model: Node, action: String) -> Array:
@@ -100,21 +130,21 @@ func points_of(model: Node, action: String) -> Array:
 # Hand beim Zaubern) -> Anzahl neu geladen
 func prewarm(model: Node, actions: Array) -> int:
 	_prewarming = true
-	var n = _gfx.size() + _snd.size()
+	var n = _gfx.size() + _snd.size() + _native.values().count(true)
 	var events: Dictionary = model.get_meta("action_events", {}) if model != null else {}
 	for a in actions:
 		for p in points_of(model, a):
 			for g in importer.att_gfx(_att_of(p[1])) if importer != null else []:
-				_scene(g)
+				_prewarm_one(g)
 		for e in events.get(a, []):
 			if e["files"].is_empty():
 				continue
 			if int(e["type"]) == 101:
 				_sound(str(e["files"][0]))
 			else:
-				_scene(str(e["files"][0]))
+				_prewarm_one(str(e["files"][0]))
 	_prewarming = false
-	return _gfx.size() + _snd.size() - n
+	return _gfx.size() + _snd.size() + _native.values().count(true) - n
 
 # Klänge vorab laden (z.B. der Stufenaufstieg) -> Anzahl neu geladen
 func prewarm_sounds(paths: Array) -> int:
@@ -245,16 +275,20 @@ func stop_events(fig: Node) -> void:
 		if not shot["fired"]:
 			_finish_shot(shot) # vor dem Abschuss abgebrochen: nichts fliegt, die Wirkung (falls schon da) sofort
 	for n in _event_nodes.get(key, []).duplicate(): # A3DCombActDynData::Stop ohne bForceStopFx: ausblenden
-		if is_instance_valid(n):
+		if n is int:
+			if fx != null:
+				fx.fade_out(n, -1.0) # mit dem FadeOut des Ereignisses (set_life)
+		elif is_instance_valid(n):
 			if n.has_meta("fade_ms"):
 				fade_out(n)
 			else:
 				n.queue_free()
 	_event_nodes.erase(key)
 
-func _track(fig: Node, n: Node) -> void:
+# n: Knoten oder Griff des Effekt-Managers
+func _track(fig: Node, n) -> void:
 	var key = fig.get_instance_id()
-	var list: Array = _event_nodes.get(key, []).filter(func(x): return is_instance_valid(x))
+	var list: Array = _event_nodes.get(key, []).filter(func(x): return fx != null and fx.alive(x) if x is int else is_instance_valid(x))
 	list.append(n)
 	_event_nodes[key] = list
 
@@ -277,6 +311,9 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 		sp.finished.connect(sp.queue_free)
 		sp.play()
 		_track(fig, sp)
+		return
+	if native(file):
+		_event_native(e, fig, model, file, left)
 		return
 	var scene = _scene(file)
 	if scene == null:
@@ -325,6 +362,37 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 	_track(fig, node)
 	_play_once(node, node, _gfx_done)
 	_expire_after(node, node, life, fade)
+
+# Aktions-Ereignis über den Effekt-Manager: dieselbe Lage, Bindung, Tempo, Alpha und dasselbe Ende wie _event mit Knoten
+func _event_native(e: Dictionary, fig, model, file: String, left: float) -> void:
+	var span = int(e.get("TimeSpan", "-1"))
+	var life = minf(maxf(MAX_EVENT_LIFE, left), span / 1000.0 if span > 0 else left)
+	var local = event_transform(e, float(fx.default_scale(file)))
+	var bind = str(e.get("BindParent", "1")).strip_edges() != "0"
+	var hook = str(e.get("hook", ""))
+	var sk = model.get_node_or_null("Skeleton3D") as Skeleton3D
+	var bone = _bone(sk, hook) if sk != null and hook != "" else -1
+	var h = -1
+	if bone >= 0:
+		var k = CoGfx.bone_scale_at(model, sk, bone) if model is Node3D else 1.0
+		if not is_equal_approx(k, 1.0):
+			local = Transform3D(Basis.from_scale(Vector3.ONE / k) * local.basis, local.origin)
+		if bind:
+			h = fx.play_on_bone(file, sk, bone, local)
+		else: # BindParent 0: einmal an den Haken gesetzt, dann bleibt es in der Welt
+			h = fx.play(file, sk.global_transform * sk.get_bone_global_pose(bone) * local)
+	elif bind and model is Node3D:
+		h = fx.play_on_node(file, model, local)
+	else:
+		h = fx.play(file, ((model as Node3D).global_transform if model is Node3D else (fig as Node3D).global_transform) * local)
+	if h < 0:
+		return
+	fx.set_speed(h, float(e.get("GfxSpeed", "1")))
+	fx.set_alpha(h, float(e.get("GfxAlpha", "1")))
+	fx.set_once(h, true)
+	fx.set_life(h, life, fade_ms(e))
+	native_played += 1
+	_track(fig, h)
 
 # FadeOut eines Aktions-Ereignisses in ms (FX_BASE_INFO::Load: Version 15 - 49 ein Schalter, ab 50 die Zeit; negativ = 0)
 static func fade_ms(e: Dictionary) -> int:
@@ -471,17 +539,29 @@ func _fire(attacker, model, att_path: String, target, key: int, impact: Callable
 	var att = _att_of(att_path)
 	var fly: Dictionary = att.get("fly", {})
 	var mode = int(att.get("move_mode", 7))
-	var scene = _scene(fly.get("gfx", "")) if not mode in ON_TARGET else null
-	if scene == null:
+	var fly_gfx = str(fly.get("gfx", "")) if not mode in ON_TARGET else ""
+	var is_native = native(fly_gfx)
+	var scene = _scene(fly_gfx) if fly_gfx != "" and not is_native else null
+	if scene == null and not is_native:
 		_hit(att, attacker, target, key, impact, shot)
 		return
 	var from = _pos_of(attacker, model if is_instance_valid(model) else null, fly.get("pos", {}))
 	var to = _pos_of(target, target.get("model"), att.get("hit", {}).get("pos", {}))
-	var node: Node3D = scene.instantiate()
-	add_child(node)
-	node.global_position = from
-	node.scale = node.scale * float(fly.get("scale", 1.0)) # mal die Grundgröße der .gfx (DedaultScale, CalcActualScale)
-	var f = {"node": node, "att": att, "attacker": attacker, "target": target, "key": key, "impact": impact, "shot": shot, "from": from, "t": 0.0,
+	var node: Node3D = null
+	var h = -1
+	var size: float
+	if is_native:
+		size = float(fx.default_scale(fly_gfx)) * float(fly.get("scale", 1.0))
+		h = fx.play(fly_gfx, Transform3D(dir_basis((to - from).normalized(), size), from))
+		native_played += 1
+	else:
+		node = scene.instantiate()
+		add_child(node)
+		node.global_position = from
+		node.scale = node.scale * float(fly.get("scale", 1.0)) # mal die Grundgröße der .gfx (DedaultScale, CalcActualScale)
+		size = node.scale.x
+	var f = {"node": node, "handle": h, "size": size, "pos": from, "att": att, "attacker": attacker, "target": target, "key": key,
+		"impact": impact, "shot": shot, "from": from, "t": 0.0,
 		"mode": mode, "speed": maxf(0.1, float(att.get("fly_speed", 20.0))), "max": maxf(0.1, int(att.get("fly_time", 0)) / 1000.0)}
 	if mode == MOVE_PARABOLIC:
 		var flat = Vector3(to.x - from.x, 0, to.z - from.z)
@@ -489,7 +569,8 @@ func _fire(attacker, model, att_path: String, target, key: int, impact: Callable
 		f["total"] = maxf(0.01, dist / f["speed"])
 		f["vel"] = flat.normalized() * f["speed"] if dist > 0.001 else Vector3.ZERO
 		f["vy"] = (to.y - from.y) / f["total"] + 0.5 * GRAVITY * f["total"]
-	_orient(node, (to - from).normalized())
+	if node != null:
+		_orient(node, (to - from).normalized())
 	_flying.append(f)
 
 func _process(delta: float) -> void:
@@ -499,12 +580,13 @@ func _process(delta: float) -> void:
 		var alive = is_instance_valid(target) and target.is_inside_tree()
 		f["t"] += delta
 		var arrived = false
-		var pos: Vector3 = node.global_position
+		var pos: Vector3 = f["pos"]
+		var dir = Vector3.ZERO
 		if f["mode"] == MOVE_PARABOLIC:
 			var t = minf(f["t"], f["total"])
 			var vy = f["vy"] - GRAVITY * t
 			pos = f["from"] + f["vel"] * t + Vector3(0, 0.5 * (vy + f["vy"]) * t, 0)
-			_orient(node, (f["vel"] + Vector3(0, vy, 0)).normalized())
+			dir = (f["vel"] + Vector3(0, vy, 0)).normalized()
 			arrived = f["t"] >= f["total"]
 		else: # gerade, folgt dem Ziel
 			var to = _pos_of(target, target.get("model"), f["att"].get("hit", {}).get("pos", {})) if alive else pos
@@ -515,11 +597,22 @@ func _process(delta: float) -> void:
 				arrived = true
 			else:
 				pos += d.normalized() * step
-				_orient(node, d.normalized())
-		node.global_position = pos
+				dir = d.normalized()
+		f["pos"] = pos
+		if node != null:
+			if dir != Vector3.ZERO:
+				_orient(node, dir)
+			node.global_position = pos
+		elif fx != null:
+			var h: int = f["handle"]
+			var basis = dir_basis(dir, f["size"]) if dir != Vector3.ZERO else fx.placement(h).basis
+			fx.place(h, Transform3D(basis, pos))
 		if arrived or f["t"] >= f["max"] or not alive:
 			_flying.erase(f)
-			node.queue_free()
+			if node != null:
+				node.queue_free()
+			elif fx != null:
+				fx.stop(f["handle"])
 			if alive:
 				_hit(f["att"], f["attacker"], target, f["key"], f["impact"], f["shot"])
 			elif not f["shot"].is_empty():
@@ -530,8 +623,13 @@ func _process(delta: float) -> void:
 # Treffer-GFX am Ziel, dann die Wirkung (Abschuss mit der Aktion: sobald die Meldung da ist)
 func _hit(att: Dictionary, attacker, target, key: int, impact: Callable, shot: Dictionary = {}) -> void:
 	var hit: Dictionary = att.get("hit", {})
-	var scene = _scene(hit.get("gfx", ""))
-	if scene != null and is_instance_valid(target) and target.is_inside_tree():
+	var hit_gfx = str(hit.get("gfx", ""))
+	var on_target = is_instance_valid(target) and target.is_inside_tree()
+	if on_target and native(hit_gfx):
+		_hit_native(hit, hit_gfx, attacker, target)
+		on_target = false # gespielt
+	var scene = _scene(hit_gfx) if on_target else null
+	if scene != null:
 		var node: Node3D = scene.instantiate()
 		add_child(node)
 		node.global_position = _pos_of(target, target.get("model"), hit.get("pos", {}))
@@ -561,6 +659,28 @@ func _hit(att: Dictionary, attacker, target, key: int, impact: Callable, shot: D
 		_shot_landed(shot)
 	elif impact.is_valid():
 		_impact(key, impact)
+
+# Treffer-GFX über den Effekt-Manager: Lage, Richtung und Größe wie _hit mit Knoten, einmal abgespielt, endlos höchstens
+# HIT_MAX_LIFE s
+func _hit_native(hit: Dictionary, file: String, attacker, target) -> void:
+	var pos = _pos_of(target, target.get("model"), hit.get("pos", {}))
+	var dir = Vector3.FORWARD
+	if is_instance_valid(attacker):
+		var d = target.global_position - attacker.global_position
+		d.y = 0
+		if d.length() > 0.001:
+			dir = d.normalized()
+	var s = float(hit.get("scale", 1.0))
+	if hit.get("rel_scale", false):
+		s = clampf(_height(target) / maxf(0.01, float(hit.get("target_scale", 1.8))) * s, float(hit.get("min_scale", 0.01)),
+			float(hit.get("max_scale", 99999.0)))
+	var h = fx.play(file, Transform3D(dir_basis(dir, s * float(fx.default_scale(file))), pos))
+	if h < 0:
+		return
+	fx.set_once(h, true)
+	if float(fx.end_ms(file)) == INF:
+		fx.set_life(h, HIT_MAX_LIFE, 0.0)
+	native_played += 1
 
 func _impact(key: int, impact: Callable) -> void:
 	if impact.is_valid():
@@ -634,6 +754,12 @@ static func _height(fig: Node) -> float:
 static func _orient(node: Node3D, dir: Vector3) -> void:
 	if dir.length() < 0.001:
 		return
+	node.global_basis = dir_basis(dir, 1.0) * Basis.from_scale(node.scale)
+
+# Drehung mit +Z in Richtung dir, mal Größe size
+static func dir_basis(dir: Vector3, size: float) -> Basis:
+	if dir.length() < 0.001:
+		return Basis.from_scale(Vector3.ONE * size)
 	var up = Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
 	var x = up.cross(dir).normalized()
-	node.global_basis = Basis(x, dir.cross(x).normalized(), dir) * Basis.from_scale(node.scale)
+	return Basis(x, dir.cross(x).normalized(), dir) * Basis.from_scale(Vector3.ONE * size)
