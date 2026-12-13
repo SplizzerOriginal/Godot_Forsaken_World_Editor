@@ -7,6 +7,7 @@
 /Stock-PWE-Server/
 /ECM_Import/
 /GFX_Load/
+/GFX_Edit/
 /addons/PWE-Manager/Server/data/
 /addons/PWE-Manager/Server/*.json
 /addons/PWE-Manager/Data/skill_gfx.json

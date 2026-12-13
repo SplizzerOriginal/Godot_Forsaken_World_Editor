@@ -78,6 +78,13 @@ func warn(msg: String) -> void:
 # ====================================================
 # Zielpfad im Projekt für eine Datei der Spieldaten ("" = außerhalb der Spieldaten)
 func out_path(src: String, new_ext: String = "") -> String:
+	if is_edited(src): # geänderte GFX (GFX_Edit): dieselbe Szene wie das Original, die der Client lädt
+		var rel_edit = src.substr(Sources.EDIT_DIR.length() + 1)
+		var orig = find_game_file("gfx/" + rel_edit)
+		if orig != "":
+			return out_path(orig, new_ext)
+		rel_edit = "gfx/" + rel_edit
+		return OUT_ROOT.path_join(rel_edit.get_basename() + new_ext if new_ext != "" else rel_edit)
 	var root = root_of(src)
 	if root == "":
 		return ""
@@ -454,13 +461,23 @@ func import_gfx(gfx_path: String) -> Dictionary:
 		return {"packed": packed, "warnings": warnings}
 	return {"scene": scene_path, "warnings": warnings, "written": written}
 
-# GfxPath (relativ zu gfx\) -> Szene der GFX; mit runtime nur im Speicher gebaut, null = fehlt
+# GfxPath (relativ zu gfx\) -> Quelldatei: die geänderte Fassung in GFX_Edit (Performance-Fahrplan 3, E2; gfx_sources.gd
+# edited_gfx), sonst die Spieldaten; "" = fehlt
+func gfx_source(gfx_path: String) -> String:
+	var edited = Sources.edited_gfx(gfx_path)
+	return edited if edited != "" else find_game_file("gfx/" + gfx_path.strip_edges())
+
+static func is_edited(src: String) -> bool:
+	return src.begins_with(Sources.EDIT_DIR + "/")
+
+# GfxPath (relativ zu gfx\) -> Szene der GFX; mit runtime nur im Speicher gebaut, null = fehlt. Eine geänderte GFX (GFX_Edit)
+# wird immer neu gebaut - eine vorhandene Umwandlung könnte noch vom Original stammen.
 func gfx_scene(gfx_path: String) -> PackedScene:
-	var src = find_game_file("gfx/" + gfx_path.strip_edges())
+	var src = gfx_source(gfx_path)
 	if src == "" or src.get_extension().to_lower() != "gfx":
 		warn("GFX " + gfx_path + " nicht in den Spieldaten")
 		return null
-	if runtime:
+	if runtime and not is_edited(src):
 		# schon umgewandelt (Map-Import, Leiste EXPORT) und mit dem jetzigen GFX-Code: laden statt bauen
 		var conv = out_path(src, SCENE_EXT)
 		if ResourceLoader.exists(conv):
@@ -514,14 +531,14 @@ static func att_gfx(att: Dictionary) -> Array:
 
 # GFX umwandeln, falls es noch keine Szene mit dem jetzigen GFX-Code gibt (GfxPath relativ zu gfx\) -> "" oder Fehler
 func ensure_gfx(gfx_path: String) -> String:
-	var src = find_game_file("gfx/" + gfx_path.strip_edges())
+	var src = gfx_source(gfx_path)
 	if src == "" or src.get_extension().to_lower() != "gfx":
 		return "GFX " + gfx_path + " nicht in den Spieldaten"
 	if _ensured.has(src) or _cache.has(src):
 		return ""
 	_ensured[src] = true
 	var conv = out_path(src, SCENE_EXT)
-	if ResourceLoader.exists(conv):
+	if ResourceLoader.exists(conv) and not is_edited(src): # geänderte GFX immer neu (Umwandlung evtl. vom Original)
 		var packed = load(conv) as PackedScene
 		if packed != null and not GfxRefresh.outdated(packed):
 			return ""
@@ -721,7 +738,7 @@ func _find_model(skin_model: String, ecm_path: String, roots: Array) -> String:
 # ====================================================
 # GfxPath (Unter-GFX, CoGfx) -> .gfx, "" = fehlt
 func source_gfx(gfx_path: String) -> String:
-	var p = find_game_file("gfx/" + gfx_path.strip_edges())
+	var p = gfx_source(gfx_path)
 	if p == "" or p.get_extension().to_lower() != "gfx":
 		warn("GFX " + gfx_path + " nicht in den Spieldaten")
 		return ""

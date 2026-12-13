@@ -29,6 +29,7 @@ static func end() -> void:
 
 # Eigenen Importer freigeben (sonst hielte er Skripte und Ressourcen bis zum Beenden fest)
 static func release() -> void:
+	_edited = null
 	if _default != null and _default.has_method("release_caches"):
 		_default.release_caches()
 	_default = null
@@ -87,7 +88,31 @@ static func game_texture(rel_path: String) -> Texture2D:
 	var imp = importer()
 	return imp.source_game_texture(rel_path) if imp != null else null
 
-# GfxPath (relativ zum gfx-Ordner) -> .gfx-Datei, "" = fehlt
+# Geänderte GFX (Performance-Fahrplan 3, E2): res://GFX_Edit/<Pfad wie unter gfx\> überlagert das Original. Groß / klein
+# egal wie in den Spieldaten; Liste des Ordners einmal gelesen, forget_edited() nach dem Speichern.
+const EDIT_DIR = "res://GFX_Edit"
+static var _edited = null # kleingeschriebener Pfad -> Datei
+
+static func edited_gfx(gfx_path: String) -> String:
+	if _edited == null:
+		_edited = {}
+		_scan_edited(EDIT_DIR, "")
+	return _edited.get(gfx_path.strip_edges().replace("\\", "/").to_lower(), "")
+
+static func forget_edited() -> void:
+	_edited = null
+
+static func _scan_edited(dir: String, rel: String) -> void:
+	var d = DirAccess.open(dir)
+	if d == null:
+		return
+	for f in d.get_files():
+		if f.get_extension().to_lower() == "gfx":
+			_edited[(rel + f).to_lower()] = dir.path_join(f)
+	for sub in d.get_directories():
+		_scan_edited(dir.path_join(sub), rel + sub + "/")
+
+# GfxPath (relativ zum gfx-Ordner) -> .gfx-Datei (geänderte Fassung in GFX_Edit zuerst), "" = fehlt
 static func gfx_file(gfx_path: String) -> String:
 	var imp = importer()
 	return imp.source_gfx(gfx_path) if imp != null else ""
