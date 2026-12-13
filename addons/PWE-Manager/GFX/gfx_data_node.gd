@@ -86,6 +86,8 @@ signal gfx_finished
 ## Kamerawackeln auch mit der Editor-Kamera zeigen
 @export var Shake_In_Editor: bool = false
 @export_tool_button("GFX neu starten", "Reload") var btn_restart = restart
+## Bearbeitung (Inspektor) als .gfx nach res://GFX_Edit speichern - gleicher Pfad wie unter gfx\, überlagert dort das Original
+@export_tool_button("Als .gfx speichern (GFX_Edit)", "Save") var btn_save_gfx = save_gfx
 
 var _t = 0.0
 ## Endloser Effekt im Spiel (Map, Modell-CoGfx): Freilauf erlaubt (siehe oben), nicht gespeichert
@@ -293,6 +295,23 @@ func tick(dt_ms: float) -> void:
 	_apply_alpha(cam)
 	if _shake_type != 0 or _shake_cam != null:
 		_apply_shake(step, t, cam)
+
+# Knoten-Bearbeitung zurück in den Text (Performance-Fahrplan 3, E2; gfx_parser.gd model_from_nodes / save_model): diese GFX
+# als .gfx nach res://GFX_Edit -> gespeicherter Pfad, "" bei Fehler (Grund als Warnung)
+func save_gfx() -> String:
+	var parser = load(get_script().resource_path.get_base_dir().path_join("gfx_parser.gd"))
+	var r: Dictionary = parser.model_from_nodes(self)
+	if r["error"] != "":
+		push_warning("GFX speichern (%s): %s" % [name, r["error"]])
+		return ""
+	var path: String = parser.edit_path_for(str(parsed_data.get("_file_path", "")))
+	var err = parser.save_model(r["model"], path)
+	if err != OK:
+		push_warning("GFX speichern (%s): %s nicht geschrieben (%s)" % [name, path, error_string(err)])
+		return ""
+	var notes: PackedStringArray = r["notes"]
+	print("GFX gespeichert: %s (%d Zeilen geändert)%s" % [path, r["changes"], (" - " + ", ".join(notes)) if not notes.is_empty() else ""])
+	return path
 
 # Unter einem Container (ID 200): der steuert Zeit, Lage, Scale und Alpha der Unter-GFX
 func is_passive() -> bool:

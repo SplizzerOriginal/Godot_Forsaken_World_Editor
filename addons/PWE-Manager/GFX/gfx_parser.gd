@@ -69,6 +69,209 @@ static func read_model(file_path: String) -> Dictionary:
 		return {}
 	return ClassDB.class_call_static("FwGfxRuntime", "read_gfx", "\n".join(_decoder().read_lines(file_path)))
 
+# ====================================================
+# GFX SCHREIBEN (Performance-Fahrplan 3, E2)
+# ====================================================
+# Modell -> .gfx-Text in Original-Syntax ("Schlüssel: Wert", Windows-Zeilenenden; FwGfxRuntime.write_gfx). Geänderte GFX
+# liegen in EDIT_DIR unter demselben Pfad wie in gfx\ (Entscheidung des Spielers 2026-12-13) und überlagern dort das
+# Original (gfx_sources.gd edited_gfx): Editor, Übersetzer und Export nehmen die geänderte Fassung, die .pck bleiben unberührt.
+# Knoten-Bearbeitung (Inspektor) schreibt über model_from_nodes in dasselbe Modell zurück.
+const EDIT_DIR = "res://GFX_Edit"
+const FIRST_SUFFIX = ["Vec", "TexSpeed", "NoScale", "OrgPt", "GridVector"] # _parse_single_line: schon das erste mit _1
+
+static func write_model(model: Dictionary) -> String:
+	if not ClassDB.class_exists("FwGfxRuntime"):
+		return ""
+	return ClassDB.class_call_static("FwGfxRuntime", "write_gfx", model)
+
+# Als UTF-8 speichern (Ordner werden angelegt) -> Error
+static func save_model(model: Dictionary, path: String) -> int:
+	var text = write_model(model)
+	if text == "":
+		return ERR_INVALID_DATA
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f = FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_string(text)
+	f.close()
+	preload("gfx_sources.gd").forget_edited()
+	return OK
+
+# Pfad in EDIT_DIR für eine GFX-Datei: gleicher Pfad wie unter gfx\ (Spieldaten), eine Datei in EDIT_DIR bleibt, wo sie ist,
+# sonst (z.B. GFX_Load) nur der Dateiname
+static func edit_path_for(file_path: String) -> String:
+	var p = file_path.replace("\\", "/")
+	if p.begins_with(EDIT_DIR + "/"):
+		return p
+	var at = p.to_lower().rfind("/gfx/")
+	var rel = p.substr(at + 5) if at >= 0 else p.get_file()
+	return EDIT_DIR.path_join(rel)
+
+# Knoten-GFX (Datei-Node gfx_data_node.gd mit Elementen und CtrlMethods) -> Modell: das Modell der Quelldatei, darin die Werte
+# aus parsed_data von Kopf, Elementen, Keypoints, PSConst-Blöcken, CtrlMethods und Affektoren (die Knoten der CtrlMethods
+# halten nach dem Speichern der Szene eigene Kopien - sie zählen). Werte, die die Datei noch nicht hatte, kommen hinter die
+# letzte Zeile desselben Schlüssels bzw. vor den ersten Block. Elemente hinzufügen / entfernen geht noch nicht (E4).
+# -> {"model", "changes" (geänderte / neue Zeilen), "notes", "error" ("" = gut)}
+static func model_from_nodes(header: Node) -> Dictionary:
+	var out = {"model": {}, "changes": 0, "notes": PackedStringArray(), "error": ""}
+	var data = header.get("parsed_data")
+	if typeof(data) != TYPE_DICTIONARY:
+		out["error"] = "kein GFX-Kopf (parsed_data fehlt)"
+		return out
+	var src = str(data.get("_file_path", ""))
+	var m = read_model(src)
+	if m.is_empty():
+		out["error"] = "Quelldatei nicht lesbar: " + src if src != "" else "Quelldatei unbekannt"
+		return out
+	out["changes"] += _apply_lines(m["header"], data, out["notes"], "Kopf")
+	var nodes = header.get_children().filter(func(c): return str(c.name).begins_with("Element_") and typeof(c.get("parsed_data")) == TYPE_DICTIONARY)
+	var n = 0
+	for ei in m["elements"].size():
+		var e: Dictionary = m["elements"][ei]
+		if n >= nodes.size() or str(nodes[n].parsed_data.get("_system_id", "")) != str(e["id"]):
+			continue # Element-Art ohne Knoten-Skript (build_file_node überspringt sie)
+		out["changes"] += _apply_element(e, nodes[n], out["notes"], "Element %d" % (ei + 1))
+		n += 1
+	if n != nodes.size():
+		out["error"] = "Elemente passen nicht zur Quelldatei (%d Knoten, %d zugeordnet) - hinzugefügt / entfernt?" % [nodes.size(), n]
+		return out
+	out["model"] = m
+	return out
+
+static func _apply_element(e: Dictionary, node: Node, notes: PackedStringArray, label: String) -> int:
+	var p: Dictionary = node.parsed_data
+	var changes = _apply_lines(e["lines"], p, notes, label, ["GridAnimationLines"])
+	var kps = []
+	var ctrls = []
+	var affs = []
+	var ps = []
+	var grid_at = 0 # _grid_animations sammelt alle Gitter-Blöcke eines Elements in einer Liste
+	for x in e["lines"]:
+		if not x.has("block"):
+			continue
+		match str(x["block"]):
+			"keypoints":
+				kps.append_array(x["items"])
+			"affectors":
+				affs.append_array(x["items"])
+			"ps":
+				ps.append_array(x["items"])
+			"grid":
+				var src: Array = p.get("_grid_animations", [])
+				for i in x["items"].size():
+					if grid_at + i < src.size() and str(src[grid_at + i]) != str(x["items"][i]):
+						x["items"][i] = str(src[grid_at + i])
+						changes += 1
+				grid_at += x["items"].size()
+	# CtrlMethods in der Reihenfolge der Datei (wie _ctrl_methods und die CtrlMethod-Knoten): bei manchen Partikeln steht ein
+	# Block ohne Keypoint vor den Keypoints
+	for x in e["lines"]:
+		if not x.has("block"):
+			continue
+		if str(x["block"]) == "keypoints":
+			for kp in x["items"]:
+				ctrls.append_array(kp["ctrls"])
+		elif str(x["block"]) == "ctrls":
+			ctrls.append_array(x["items"])
+	var pk: Array = p.get("_keypoints", [])
+	for k in mini(kps.size(), pk.size()):
+		changes += _apply_lines(kps[k]["lines"], pk[k], notes, "%s Keypoint %d" % [label, k])
+	var pp: Array = p.get("_ps_consts", [])
+	for b in mini(ps.size(), pp.size()):
+		changes += _apply_lines(ps[b]["lines"], pp[b], notes, "%s PSConst %d" % [label, b])
+		var pt: Array = pp[b].get("_targets", [])
+		for t in mini(ps[b]["targets"].size(), pt.size()):
+			changes += _apply_lines(ps[b]["targets"][t]["lines"], pt[t], notes, "%s PSConst %d Ziel %d" % [label, b, t])
+	changes += _apply_ctrls(ctrls, node.get_node_or_null("CtrlMethods"), p.get("_ctrl_methods", []), notes, label + " CtrlMethod")
+	changes += _apply_ctrls(affs, node.get_node_or_null("Affectors"), p.get("_affectors", []), notes, label + " Affektor")
+	return changes
+
+# Werte der CtrlMethod-Knoten (sonst die Kopien im Element)
+static func _apply_ctrls(ctrls: Array, group: Node, fallback: Array, notes: PackedStringArray, label: String) -> int:
+	var nodes = group.get_children() if group != null else []
+	var changes = 0
+	for i in ctrls.size():
+		var d = null
+		if i < nodes.size():
+			d = nodes[i].get("parsed_data")
+		if typeof(d) != TYPE_DICTIONARY and i < fallback.size():
+			d = fallback[i]
+		if typeof(d) == TYPE_DICTIONARY:
+			changes += _apply_lines(ctrls[i]["lines"], d, notes, "%s %d" % [label, i + 1])
+	return changes
+
+# Zeilen einer Ebene mit den Werten eines parsed_data-Dictionarys abgleichen (Namen wie _parse_single_line) -> Änderungen
+static func _apply_lines(lines: Array, data: Dictionary, notes: PackedStringArray, label: String, skip: Array = []) -> int:
+	var seen = {}
+	var names = {}
+	var last_of = {} # Schlüssel -> Index der letzten Zeile
+	var first_block = lines.size() # neue Schlüssel ohne Vorbild: vor den ersten Block (im Kopf vor GFXELEMENTCOUNT)
+	var changes = 0
+	for i in lines.size():
+		var x = lines[i]
+		if x.has("block") or str(x.get("k", "")) == "GFXELEMENTCOUNT":
+			first_block = mini(first_block, i)
+		if x.has("block"):
+			continue
+		if x["k"] in skip:
+			continue
+		var key = str(x["k"]) if x["k"] != "" else "GridVector"
+		seen[key] = seen.get(key, 0) + 1
+		var name = key + "_" + str(seen[key]) if seen[key] > 1 or key in FIRST_SUFFIX else key
+		names[name] = true
+		last_of[key] = i
+		if data.has(name):
+			var v = gfx_value(data[name])
+			if v != str(x["v"]):
+				x["v"] = v
+				changes += 1
+	# neue Werte (im Inspektor ergänzt)
+	var added = []
+	for name in data:
+		var n = str(name)
+		if n.begins_with("_") or names.has(n) or n in skip:
+			continue
+		added.append(n)
+	for n in added:
+		var key = n
+		var m = RegEx.create_from_string("^(.*)_(\\d+)$").search(n)
+		if m != null and (m.get_string(1) in FIRST_SUFFIX or last_of.has(m.get_string(1))):
+			key = m.get_string(1)
+		if key == "GridVector":
+			continue
+		var at = last_of[key] + 1 if last_of.has(key) else first_block
+		lines.insert(at, {"k": key, "v": gfx_value(data[n])})
+		if at <= first_block:
+			first_block += 1
+		for k2 in last_of:
+			if last_of[k2] >= at:
+				last_of[k2] += 1
+		last_of[key] = at
+		notes.append("%s: %s neu" % [label, key])
+		changes += 1
+	return changes
+
+# Wert aus parsed_data als Text der Datei (die Knoten speichern meist schon Text; manche Setter rohe Zahlen)
+static func gfx_value(v) -> String:
+	match typeof(v):
+		TYPE_STRING, TYPE_STRING_NAME:
+			return str(v)
+		TYPE_BOOL:
+			return "1" if v else "0"
+		TYPE_INT:
+			return str(v)
+		TYPE_FLOAT:
+			return "%.6f" % v
+		TYPE_VECTOR3:
+			return "%.6f, %.6f, %.6f" % [v.x, v.y, v.z]
+		TYPE_VECTOR4, TYPE_QUATERNION:
+			return "%.6f, %.6f, %.6f, %.6f" % [v.x, v.y, v.z, v.w]
+		TYPE_COLOR:
+			var u: int = (int(round(v.a * 255)) << 24) | (int(round(v.r * 255)) << 16) | (int(round(v.g * 255)) << 8) | int(round(v.b * 255))
+			return str(u - 4294967296 if u >= 2147483648 else u)
+	return str(v)
+
 # Den Dekodierer freigeben (Ende eines Imports, Plugin entladen): als statische Variable hielte er
 # sonst die Skripte bis zum Beenden fest ("resources still in use at exit")
 static func release_decoder() -> void:
