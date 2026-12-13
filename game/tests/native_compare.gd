@@ -1,0 +1,304 @@
+extends SceneTree
+
+# ====================================================
+# Bildvergleich und Zeitmessung Knoten-GFX <-> native Laufzeit (Performance-Fahrplan 3, N2 Durchstich), mit Fenster:
+#   godot --path <Projekt> --resolution 640x400 [--rendering-method gl_compatibility] \
+#         -s res://game/tests/native_compare.gd -- [--shots=<Ordner>] [--bench] [--only=<Nr.>]
+# Je GFX aus GFX_LIST (Decals 100 / 101 / 102, alle Controller-Arten 100 - 111 der Decals, Bildfolgen, Kacheln, Spiegeln,
+# Bahnen, 2D): die Knoten-GFX wie im Editor / Client (gfx_parser.gd build_file_node + create_id_200.gd build_elements, Kopf
+# mit Time_Manual) und derselbe Text über den Übersetzer (FwGfxRuntime.compile_gfx) als FwGfxPlayer (Runtime/fw_gfx.gd
+# spawn), abwechselnd allein gezeigt, zu FRACTIONS der Laufzeit. Rauschen (CtrlType 107 / 109) ist Zufall - im Original
+# eigener Zufall je Abspielen, bei den Knoten ein Hash mit sin() auf der Grafikkarte, nativ derselbe Hash auf der CPU (bei
+# großen Argumenten rechnen die Grafikkarten sin() ungenau): diese GFX werden mit Amplitude 0 verglichen (alles außer dem
+# Zufall gleich), der Text dafür liegt in user://native_compare/. Vergleich in den Effekt-Pixeln (FwGfxRuntime.image_diff): Mittel der Abweichung und
+# Anteil der Pixel mit großer Abweichung müssen unter den Grenzen bleiben. --shots: beide Bilder je Zeitpunkt als PNG.
+# --bench: BENCH_COUNT Kopien einer GFX - Anlegen (Szene instanzieren / Kompilat laden) und Bildzeit ohne V-Sync (Wanduhr,
+# Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX) und nativ.
+# Ende: "NATIV-BILDVERGLEICH OK" (Exit 0) oder "NATIV-BILDVERGLEICH FEHLER".
+# ====================================================
+
+const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd")
+const Builder = preload("res://addons/PWE-Manager/GFX/create_id_200.gd")
+const Parser = preload("res://addons/PWE-Manager/GFX/gfx_parser.gd")
+const Sources = preload("res://addons/PWE-Manager/GFX/gfx_sources.gd")
+const TMP = "user://native_compare"
+const Renderer = preload("../client/renderer.gd")
+
+const GFX_LIST = [
+	"场景/神魔场景特效/雷云闪电子效果.gfx", # 100 + 101, RotFromView, UVExchg, Bildfolge, 105 / 108 / 111
+	"人物/通用/断罪矮人双人舞_爱心蝴蝶子效果.gfx", # 102 (Kreuz), Kacheln, U / V spiegeln
+	"界面/罗马表盘.gfx", # Bahnen 102
+	"人物/武器效果/怪物_火枪怪物_05圆转.gfx", # SrcBlend ONE, Bildfolge, Drehung 101
+	"人物/时装/手持_玩具熊光片.gfx", # Flackern 107, Scale-Rauschen 109
+	"界面/+3以上时的装备图标.gfx", # 2DRender (ohne Tiefentest)
+	"人物/击中/血魔_血海出地面子效果3.gfx", # Fertigkeit: 6 Decals, 106 / 108
+	"人物/技能/战士/冲击_曝光.gfx", # Fertigkeit: 6 Decals, UVExchg + Spiegeln
+	"人物/技能/法师/雷鸣术_身上.gfx", # Fertigkeit: Kacheln, 105 / 108
+	"人物/技能/狼人/牧师光芒闪光.gfx", # Fertigkeit: 3 x 101
+	"人物/技能/狼人/优雅光.gfx", # Fertigkeit: 109
+	"人物/技能/血袭者/旋影斩_跳起闪光.gfx", # Fertigkeit: 105 / 106
+	"人物/技能/刺客/刺客_幽雅_刀光粒子子效果.gfx", # Fertigkeit: Bahn 102
+]
+const FRACTIONS = [0.02, 0.15, 0.3, 0.5, 0.7, 0.9]
+const FLOOR = 3 # 0-255: dunkler gilt als Hintergrund
+const BIG = 24 # 0-255: "große" Abweichung
+# Grenzen je Bild (Effekt-Pixel): Mittel und Anteil großer Abweichungen
+const MAX_MEAN = 4.0
+const MAX_SHARE = 0.03
+const BENCH_GFX = 7 # 冲击_曝光 (6 Decals)
+const BENCH_COUNT = 300
+const BENCH_FRAMES = 120
+
+var shots = ""
+var bench = false
+var only = -1
+var failures = 0
+var checks = 0
+var cam: Camera3D
+var tag = ""
+
+
+func _initialize() -> void:
+	tag = Renderer.current()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots="):
+			shots = a.substr(8)
+		elif a == "--bench":
+			bench = true
+		elif a.begins_with("--only="):
+			only = int(a.substr(7))
+	_run.call_deferred()
+
+func _check(text: String, ok: bool) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+	print(("  OK     " if ok else "  FEHLER ") + text)
+
+func _run() -> void:
+	print("Bildvergleich Knoten <-> nativ (%s)" % tag)
+	if not FwGfx.available():
+		_check("native Laufzeit geladen", false)
+		await _finish()
+		return
+	if shots != "":
+		DirAccess.make_dir_recursive_absolute(shots)
+	cam = Camera3D.new()
+	cam.current = true
+	cam.near = 0.05
+	cam.far = 500.0
+	root.add_child(cam)
+	var env = WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color.BLACK
+	root.add_child(env)
+	for i in GFX_LIST.size():
+		if only >= 0 and i != only:
+			continue
+		await _compare(i, GFX_LIST[i])
+	if bench:
+		await _bench(GFX_LIST[BENCH_GFX])
+	await _finish()
+
+func _finish() -> void:
+	# Zwischenspeicher freigeben (Texturen der Spieldaten, Shader-Vorrat), sonst meldet Godot beim Beenden Lecks
+	for n in root.get_children():
+		n.queue_free()
+	await _frames(2)
+	FwGfx.release()
+	Sources.release()
+	Parser.release_shader_pool()
+	Parser.release_decoder()
+	await _frames(2)
+	print("NATIV-BILDVERGLEICH %s (%d Prüfungen) - %s" % ["OK" if failures == 0 else "FEHLER", checks, tag])
+	quit(0 if failures == 0 else 1)
+
+func _frames(n: int) -> void:
+	for k in n:
+		await process_frame
+	await RenderingServer.frame_post_draw
+
+func _shot() -> Image:
+	await _frames(2)
+	return root.get_texture().get_image()
+
+func _build_node(path: String) -> Node3D:
+	var b = Builder.new()
+	var node: Node3D = b.build_sub_gfx(path)
+	b.free()
+	return node
+
+# Knoten-GFX aus einer Textdatei (UTF-8) wie build_sub_gfx
+func _build_node_file(file: String) -> Node3D:
+	var node: Node3D = Parser.new().build_file_node(file, "Sub_GFX")
+	var b = Builder.new()
+	b.build_elements(node)
+	b.free()
+	return node
+
+# Text der GFX; mit Rauschen (107 / 109) Amplitude 0 -> [Text, Rauschen entfernt]
+func _source(path: String) -> Array:
+	var file = Sources.gfx_file(path)
+	if file == "":
+		return ["", false]
+	var text = "\n".join(Parser._decoder().read_lines(file))
+	var noise = text.contains("CtrlType: 107") or text.contains("CtrlType: 109")
+	if noise:
+		text = RegEx.create_from_string("(?m)^(\\s*Amplitude:).*$").sub(text, "$1 0.000000", true)
+	return [text, noise]
+
+# Kamera so, dass alle Ecken der GFX über ihre Laufzeit ins Bild passen
+func _frame_camera(native: Node3D, length: float) -> void:
+	cam.position = Vector3(0.0, 2.0, 30.0)
+	cam.look_at(Vector3.ZERO)
+	native.camera = cam
+	var box = AABB()
+	var first = true
+	for s in 24:
+		native.time_ms = length * s / 23.0
+		for e in native.element_count():
+			for p in native.element_corners(e):
+				var w = native.transform * p
+				if first:
+					box = AABB(w, Vector3.ZERO)
+					first = false
+				else:
+					box = box.expand(w)
+	var c = box.get_center() if not first else Vector3.ZERO
+	var r = maxf(0.5, box.size.length() * 0.5)
+	var dist = r / tan(deg_to_rad(cam.fov * 0.5)) * 1.1
+	cam.position = c + Vector3(0.0, 0.35, 1.0).normalized() * dist
+	cam.look_at(c)
+
+func _compare(idx: int, path: String) -> void:
+	var src = _source(path)
+	var c = FwGfx.compile_text(src[0])
+	if not c["ok"]:
+		_check("%d %s: übersetzbar %s" % [idx, path, str(c["problems"])], false)
+		return
+	var native = FwGfx.spawn(c["data"])
+	var node: Node3D
+	if src[1]:
+		DirAccess.make_dir_recursive_absolute(TMP)
+		var tmp = TMP.path_join("gfx_%02d.gfx" % idx)
+		var f = FileAccess.open(tmp, FileAccess.WRITE)
+		f.store_string(src[0])
+		f.close()
+		node = _build_node_file(tmp)
+	else:
+		node = _build_node(path)
+	if native == null or node == null:
+		_check("%d %s: angelegt (nativ %s, Knoten %s)" % [idx, path, native != null, node != null], false)
+		return
+	native.playing = false
+	root.add_child(native)
+	node.Time_Manual = true
+	root.add_child(node)
+	var length = native.length_ms()
+	_frame_camera(native, length)
+	var worst_mean = 0.0
+	var worst_share = 0.0
+	var pixels = 0
+	for f in FRACTIONS:
+		var t = length * f
+		node.Time_Ms = t
+		node.tick(0.0)
+		native.time_ms = t
+		native.update_now()
+		native.visible = false
+		node.visible = true
+		var a = await _shot()
+		node.visible = false
+		native.visible = true
+		var b = await _shot()
+		var d: PackedFloat64Array = ClassDB.class_call_static("FwGfxRuntime", "image_diff", a.get_data(), b.get_data(), FLOOR, BIG)
+		worst_mean = maxf(worst_mean, d[0])
+		worst_share = maxf(worst_share, d[1])
+		pixels += int(d[3])
+		if shots != "":
+			var stem = shots.path_join("%s_%02d_%03d" % [tag, idx, int(f * 100)])
+			a.save_png(stem + "_knoten.png")
+			b.save_png(stem + "_nativ.png")
+		if d[0] > MAX_MEAN or d[1] > MAX_SHARE:
+			print("    t = %.0f ms: Mittel %.2f, große Abweichung %.1f %%, größte %d, Effekt-Pixel %d" % [t, d[0], d[1] * 100.0, int(d[2]), int(d[3])])
+	_check("%d %s (%d Elemente, %.0f ms%s): Abweichung Mittel bis %.2f, groß bis %.2f %%, Effekt-Pixel %d" % [idx, path,
+		native.element_count(), length, ", ohne Rauschen" if src[1] else "", worst_mean, worst_share * 100.0, pixels],
+		worst_mean <= MAX_MEAN and worst_share <= MAX_SHARE and pixels > 0)
+	native.queue_free()
+	node.queue_free()
+	await _frames(1)
+
+# Über BENCH_FRAMES Bilder ohne V-Sync: [Bildzeit ms (Wanduhr), Zeichnen CPU ms, Zeichnen GPU ms (letztes Bild)].
+# Die Zeichenzeiten nur einmal am Ende abfragen - die Abfrage wartet auf den Render-Thread.
+func _measure() -> Array:
+	var vp = root.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	await _frames(10)
+	var t0 = Time.get_ticks_usec()
+	for k in BENCH_FRAMES:
+		await process_frame
+	var wall = (Time.get_ticks_usec() - t0) / 1000.0 / BENCH_FRAMES
+	return [wall, RenderingServer.viewport_get_measured_render_time_cpu(vp),
+		RenderingServer.viewport_get_measured_render_time_gpu(vp)]
+
+func _grid(n: Node3D, i: int) -> void:
+	n.position = Vector3((i % 20 - 9.5) * 3.0, 0.0, -float(i / 20) * 3.0)
+
+func _bench(path: String) -> void:
+	print("Zeitvergleich: %d x %s (ohne V-Sync)" % [BENCH_COUNT, path])
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	cam.position = Vector3(0.0, 25.0, 30.0)
+	cam.look_at(Vector3(0.0, 0.0, -20.0))
+	var base = await _measure()
+	# Knoten: wie eine umgewandelte GFX-Szene (P2f2) instanzieren
+	var proto = _build_node(path)
+	_own(proto, proto)
+	var packed = PackedScene.new()
+	packed.pack(proto)
+	proto.free()
+	var holder = Node3D.new()
+	root.add_child(holder)
+	var t0 = Time.get_ticks_usec()
+	for i in BENCH_COUNT:
+		var n: Node3D = packed.instantiate()
+		_grid(n, i)
+		holder.add_child(n)
+	var t_node_make = (Time.get_ticks_usec() - t0) / 1000.0
+	var m_node = await _measure()
+	holder.queue_free()
+	await _frames(2)
+	# nativ: einmal übersetzen, Kompilat je Kopie laden
+	var c = FwGfx.compile_path(path)
+	FwGfx.spawn(c["data"]).free() # Texturen, Shader und Materialien einmal vorab (wie der Effekt-Vorrat)
+	holder = Node3D.new()
+	root.add_child(holder)
+	t0 = Time.get_ticks_usec()
+	var players = []
+	for i in BENCH_COUNT:
+		var p = FwGfx.spawn(c["data"])
+		p.looping = true
+		p.time_ms = i * 37.0
+		_grid(p, i)
+		holder.add_child(p)
+		players.append(p)
+	var t_native_make = (Time.get_ticks_usec() - t0) / 1000.0
+	var m_native = await _measure()
+	var upd = 0
+	for p in players:
+		upd += p.last_update_usec()
+	var eval_us = ClassDB.class_call_static("FwGfxRuntime", "bench_eval", c["data"], 1000) / 1000.0
+	holder.queue_free()
+	await _frames(2)
+	print("  leer:   Bild %.2f ms, Zeichnen CPU %.2f ms, GPU %.2f ms" % base)
+	print("  Knoten: anlegen %.1f ms, Bild %.2f ms, Zeichnen CPU %.2f ms, GPU %.2f ms" % [t_node_make, m_node[0], m_node[1], m_node[2]])
+	print("  nativ:  anlegen %.1f ms, Bild %.2f ms (davon Rechnen + Puffer %.2f ms), Zeichnen CPU %.2f ms, GPU %.2f ms" % [
+		t_native_make, m_native[0], upd / 1000.0, m_native[1], m_native[2]])
+	print("  reine Auswertung je GFX und Bild: %.2f µs" % eval_us)
+	_check("Zeitvergleich gemessen", true)
+
+func _own(n: Node, owner: Node) -> void:
+	for ch in n.get_children():
+		ch.owner = owner
+		_own(ch, owner)

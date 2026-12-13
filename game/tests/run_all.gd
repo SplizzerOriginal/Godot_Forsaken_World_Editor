@@ -9,8 +9,9 @@ extends SceneTree
 # frische Datenbank) mit Bot, Login-, Figuren- und Welt-Test; Server neu starten, Bot
 # --expect-existing (Konten und Figuren bleiben); Neustart-, Wiederverbinden- und Lasttest (je mit
 # eigenem Server). --full: Login-, Figuren-, Welt- und Wiederverbinden-Test zusätzlich mit Vulkan
-# und GL (Fenster) sowie auf Englisch und Französisch - die ganze Test-Routine, gut 1 h.
-# --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, licht, grafik, nativ, bot, login, figuren, welt, lauf, neustart,
+# und GL (Fenster) sowie auf Englisch und Französisch, Licht und der Bildvergleich Knoten-GFX <-> native Laufzeit
+# (nativbild) mit Fenster - die ganze Test-Routine, gut 1 h.
+# --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, licht, grafik, nativ, nativbild, bot, login, figuren, welt, lauf, neustart,
 # wiederverbinden, last, klassen: Startfertigkeiten aller Klassen und Stadtportal mit eigenem Server). lauf: Lauf-Test über s9 (B12,
 # ohne Fenster) mit WALK_FRAME_LIMIT als Grenze für das längste Bild - fängt Hänger des Hauptthreads (z.B. Wegsuchen am Stück);
 # danach Weltwechsel nach s31 und zurück (P5-A: die alte Welt muss frei werden).
@@ -53,7 +54,8 @@ const TESTS = {
 	"klassen": ["res://game/tests/class_test.gd", "KLASSEN-TEST OK", 400, false, false],
 	"licht": ["res://game/tests/light_test.gd", "LICHT-TEST OK", 200, false, false],
 	"grafik": ["res://game/tests/renderer_test.gd", "GRAFIK-TEST OK", 120, false, false],
-	"nativ": ["res://game/tests/native_test.gd", "NATIV-TEST OK", 120, false, false],
+	"nativ": ["res://game/tests/native_test.gd", "NATIV-TEST OK", 180, false, false],
+	"nativbild": ["res://game/tests/native_compare.gd", "NATIV-BILDVERGLEICH OK", 300, false, false],
 }
 
 var port = DEFAULT_PORT
@@ -137,7 +139,10 @@ func _run() -> void:
 	for v in variants: # Licht (Licht-Fahrplan): ohne Fenster Rechnungen, mit Fenster auch Pixel und Schatten
 		await _test("licht", v, [])
 	await _test("grafik", "ohne Fenster", []) # Renderer-Wahl beim Start (Vulkan-Wächter, gemerkte Wahl, Effekt-Vorrat)
-	await _test("nativ", "ohne Fenster", []) # native Laufzeit (Rust / gdext) geladen und schneller als GDScript
+	await _test("nativ", "ohne Fenster", []) # native Laufzeit (Rust / gdext) geladen und schneller als GDScript, Übersetzer
+	for v in variants: # Bildvergleich Knoten-GFX <-> native Laufzeit (N2), nur mit Fenster (--full oder --variant=)
+		if v != "ohne Fenster":
+			await _test("nativbild", v, [])
 
 	# gemeinsamer Server: Bot und die Client-Tests
 	if _wanted_any(["bot", "login", "figuren", "welt", "lauf"]):
