@@ -15,6 +15,8 @@ extends SceneTree
 #   --job=oberflaeche --part=<gemeinsam|Deu|Eng|Franz> --root=...   Oberfläche: Bilder, Dialoge (fertig gelesen),
 #       Texttabellen, Schriften (P2f4, client_ui.gd)
 #   --job=klaenge --root=...    Klänge der Figuren, des Clients und der Oberfläche, Musik (P2f5, client_sounds.gd)
+#   --job=gfx_pakete --root=... GFX-Pakete für die native Laufzeit je Gruppe (Fertigkeiten / übrige) nach
+#       res://ECM_Import/GFX_Pakete, Bericht Export/logs/gfx_pakete_bericht.txt (Performance-Fahrplan 3 X2, client_gfx.gd)
 #   --job=paket --out=<Datei>
 #       Daten-Paket (P4-C): alle Dateien unter res://ECM_Import mit PCKPacker in eine .pck (Pfade res://ECM_Import/...), ohne
 #       .uid (die UIDs stehen im uid_cache.bin des Godot-Exports), ohne Ordner mit .gdignore, ohne Zwischendateien; Dateien mit
@@ -36,6 +38,7 @@ const Assets = preload("client_assets.gd")
 const Tables = preload("client_tables.gd")
 const UIConv = preload("client_ui.gd")
 const Sounds = preload("client_sounds.gd")
+const GfxPacks = preload("client_gfx.gd")
 const SafeWrite = preload("../ECM/safe_write.gd")
 const ECM_CACHE_DIR = "user://cache/ecm" # angelica_player.gd
 const IMPORT_ROOT = "res://ECM_Import"
@@ -54,6 +57,7 @@ func _initialize() -> void:
 		"figuren", "ausruestung", "effekte": out = _assets(args)
 		"tabellen", "oberflaeche": out = _tables(args)
 		"klaenge": out = _sounds(args)
+		"gfx_pakete": out = _gfx_packs(args)
 		"cleanup": out = _cleanup()
 		"paket": out = _pack(args)
 		_: out = {"error": "unbekannter Schritt '%s' (--job=map oder --job=cleanup)" % args.get("job", "")}
@@ -143,6 +147,21 @@ func _sounds(args: Dictionary) -> Dictionary:
 			for w in sounds.written:
 				f.store_line(str(w))
 	return {"text": "%s, %d ms, %d Dateien, %d Hinweise" % [res["text"], Time.get_ticks_msec() - t0, sounds.written.size(), sounds.warnings.size()]}
+
+func _gfx_packs(args: Dictionary) -> Dictionary:
+	var packs = GfxPacks.new()
+	var res = packs.convert(str(args.get("root", "res://Stock-PWE-Client")))
+	for w in packs.warnings:
+		print("Hinweis: ", w)
+	if res.has("error"):
+		return res
+	var path = str(args.get("written", ""))
+	if path != "":
+		var f = FileAccess.open(path, FileAccess.WRITE)
+		if f != null:
+			for w in packs.written:
+				f.store_line(str(w))
+	return {"text": "%s, %d Hinweise" % [res["text"], packs.warnings.size()]}
 
 func _cleanup() -> Dictionary:
 	var temps = []

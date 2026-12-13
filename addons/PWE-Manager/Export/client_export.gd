@@ -14,6 +14,9 @@ extends Node
 #   1d. Oberfläche (P2f4): export_job.gd --job=oberflaeche in 4 Teilen (gemeinsam, Deu, Eng, Franz) - Bilder, Dialoge
 #      (fertig gelesen), Texttabellen, Dialog-Listen, Schriften; Stempel samt Stand des Dialog-Lesers (angelica_ui.gd)
 #   1e. Klänge (P2f5): export_job.gd --job=klaenge - Klänge der Figuren, des Clients und der Oberfläche, Musik
+#   1f. GFX-Pakete (Performance-Fahrplan 3 X2): export_job.gd --job=gfx_pakete - alle GFX mit der nativen Laufzeit übersetzt,
+#      je Gruppe ein Paket (Fertigkeiten / übrige) nach res://ECM_Import/GFX_Pakete (client_gfx.gd); Stempel = Code +
+#      Übersetzer + Fertigkeits-Liste + geänderte GFX in GFX_Edit (client_gfx.gd input_stamp)
 #   2. Aufräumen: export_job.gd --job=cleanup (alte .tscn neben .scn -> Papierkorb; verwaiste Shader-Dateien und
 #      Zwischendateien abgebrochener Prozesse löschen)
 #   3. Export: Vorgabe PRESET in export_presets.cfg anlegen, falls sie fehlt, dann
@@ -62,8 +65,10 @@ const INCLUDE = "*.json, *.bin, *.data, *.prmap, *.pdhmap, *.hmap, *.bht, *.cfg,
 # Code, von dem das Ergebnis einer Map-Umwandlung abhängt (Leisten / Docks nicht)
 const STAMP_DIRS = ["ECM", "GFX", "MAP", "Data"]
 const STAMP_FILES = ["Server/spawn_builder.gd", "Server/npcgen.gd", "Server/brushes.gd", "Export/export_job.gd", "Export/client_assets.gd",
-	"Export/client_tables.gd", "Export/client_ui.gd", "Export/client_sounds.gd"]
+	"Export/client_tables.gd", "Export/client_ui.gd", "Export/client_sounds.gd", "Export/client_gfx.gd"]
 const WEIGHT_SOUNDS = 1.0
+const GfxPacks = preload("client_gfx.gd")
+const WEIGHT_GFX_PACKS = 0.5
 const UIConv = preload("client_ui.gd")
 const WEIGHT_UI = 1.5
 const WEIGHT_TABLES = 2.0
@@ -83,10 +88,10 @@ const GB = 1073741824.0
 const MB = 1048576
 # Speicher-Schätzung ohne Messung aus einem früheren Lauf (MB, je Art; gemessen 2026-11: Maps 0,3 - 1,9 GB, Teile < 1 GB)
 const DEFAULT_PEAK_MB = {"map": 2048, "figuren": 2048, "ausruestung": 1536, "effekte": 1536, "tabellen": 2048, "oberflaeche": 1536,
-	"klaenge": 1024, "cleanup": 512, "export": 2048, "paket": 1024}
+	"klaenge": 1024, "gfx_pakete": 768, "cleanup": 512, "export": 2048, "paket": 1024}
 # Dauer ohne Messung (ms, für Reihenfolge und Restzeit)
 const DEFAULT_MS = {"map": 60000, "figuren": 120000, "ausruestung": 40000, "effekte": 40000, "tabellen": 120000, "oberflaeche": 60000,
-	"klaenge": 60000, "cleanup": 10000, "export": 120000, "paket": 60000}
+	"klaenge": 60000, "gfx_pakete": 15000, "cleanup": 10000, "export": 120000, "paket": 60000}
 const PEAK_MARGIN = 1.25
 const PEAK_EXTRA_MB = 256
 const KILL_PAUSE_MS = 3000 # nach dem Beenden eines Prozesses wegen Speichers so lange nichts Neues starten
@@ -102,6 +107,7 @@ var options = {
 	"tables": true, # Tabellen, Texte, Lua (P2f3)
 	"ui": true, # Oberfläche (P2f4)
 	"sounds": true, # Klänge und Musik (P2f5)
+	"gfx_packs": true, # GFX-Pakete für die native Laufzeit (Performance-Fahrplan 3 X2)
 	"cleanup": true,
 	"export": true,
 }
@@ -187,6 +193,15 @@ func start(opts: Dictionary = {}) -> String:
 			_add({"kind": "klaenge", "name": "klaenge", "weight": WEIGHT_SOUNDS, "label": "Klänge",
 				"args": ["--job=klaenge", "--root=" + str(options["root"]),
 				"--written=" + ProjectSettings.globalize_path(LOG_DIR.path_join("klaenge_dateien.txt"))]})
+	if bool(options["gfx_packs"]):
+		var gfx_stamp = "%s_%s" % [_stamp, GfxPacks.input_stamp()]
+		var have = FileAccess.file_exists(GfxPacks.pack_path(GfxPacks.GROUP_SKILLS)) and FileAccess.file_exists(GfxPacks.pack_path(GfxPacks.GROUP_OTHER))
+		if not bool(options["force"]) and have and str(_state.get("gfx_pakete", "")) == gfx_stamp:
+			_skipped_assets.append("GFX-Pakete")
+		else:
+			_add({"kind": "gfx_pakete", "name": "gfx_pakete", "weight": WEIGHT_GFX_PACKS, "label": "GFX-Pakete",
+				"stamp": gfx_stamp, "args": ["--job=gfx_pakete", "--root=" + str(options["root"]),
+				"--written=" + ProjectSettings.globalize_path(LOG_DIR.path_join("gfx_pakete_dateien.txt"))]})
 	if bool(options["cleanup"]):
 		_add({"kind": "cleanup", "name": "aufraeumen", "weight": WEIGHT_CLEANUP, "label": "Aufräumen", "phase": 1,
 			"args": ["--job=cleanup"]})
@@ -393,7 +408,7 @@ func _forget(job: Dictionary) -> void:
 			if _state.get("maps", {}).has(job["name"]):
 				_state["maps"].erase(job["name"])
 				changed = true
-		"figuren", "tabellen", "klaenge", "oberflaeche":
+		"figuren", "tabellen", "klaenge", "oberflaeche", "gfx_pakete":
 			if _state.has(job["name"]):
 				_state.erase(job["name"])
 				changed = true
@@ -425,7 +440,7 @@ func _job_finished(job: Dictionary, ok: bool, text: String, ms: int, peak: int, 
 				_state["maps"] = maps
 			"tabellen", "klaenge", "figuren":
 				_state[job["name"]] = _stamp
-			"oberflaeche":
+			"oberflaeche", "gfx_pakete":
 				_state[job["name"]] = job["stamp"]
 			"ausruestung", "effekte":
 				var parts: Dictionary = _state.get("parts", {})

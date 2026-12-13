@@ -4,7 +4,7 @@ extends SceneTree
 # "Client Export for Linux" ohne Editor (Tests, Terminal), derselbe Ablauf wie der Knopf der Leiste EXPORT:
 #   godot --headless --path <Projekt> -s res://addons/PWE-Manager/Export/export_cli.gd -- [--maps=s9,s31] [--neu]
 #         [--prozesse=N] [--puffer=GB] [--root=res://Stock-PWE-Client] [--ohne-export] [--ohne-aufraeumen] [--ohne-figuren]
-#         [--ohne-tabellen] [--ohne-oberflaeche] [--ohne-klaenge]
+#         [--ohne-tabellen] [--ohne-oberflaeche] [--ohne-klaenge] [--ohne-gfx-pakete]
 #   --prozesse: gleichzeitige Prozesse (ohne: automatisch Kerne - 1), --puffer: Speicher für andere Programme (ohne: automatisch)
 # Rückgabewert 0 = alles fertig, 1 = ein Schritt fehlgeschlagen.
 # ====================================================
@@ -34,6 +34,7 @@ func _initialize() -> void:
 		"tables": not args.has("ohne-tabellen"),
 		"ui": not args.has("ohne-oberflaeche"),
 		"sounds": not args.has("ohne-klaenge"),
+		"gfx_packs": not args.has("ohne-gfx-pakete"),
 		"cleanup": not args.has("ohne-aufraeumen"),
 		"export": not args.has("ohne-export"),
 	})
