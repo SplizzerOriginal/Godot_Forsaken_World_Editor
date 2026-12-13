@@ -12,6 +12,7 @@
 //   compile_gfx(Text)           .gfx-Text -> {ok, data (Kompilat), problems, notes, elements} (N2)
 //   read_gfx(Text)              .gfx-Text -> verlustfreies Modell als Dictionary (E1, Aufbau in model.rs)
 //   write_gfx(Modell)           Modell -> .gfx-Text in Original-Syntax (E2); compile_model(Modell) wie compile_gfx
+//   build_pack({Pfad: Text})    viele GFX -> ein Paket (X1, Format in pack.rs); Klasse FwGfxPack öffnet Pakete
 //   bench_eval(Kompilat, Bilder) Zeit der reinen Auswertung (µs), image_diff(a, b, ...) Bildvergleich für die Tests
 // Alle Funktionen sind statisch; die Klasse läuft auch im Editor (tool), damit die GFX-Werkbank (E3) sie nutzen kann.
 // =====================================================================================================================
@@ -21,11 +22,112 @@ use godot::prelude::*;
 pub mod compile;
 pub mod eval;
 pub mod model;
+pub mod pack;
 pub mod player;
 pub mod program;
 pub mod text;
 
 struct FwGfx;
+
+// Paket übersetzter GFX (pack.rs) für Godot: open(Bytes) einmal, dann GFX per Pfad (FwGfxPlayer.load_from_pack)
+#[derive(GodotClass)]
+#[class(tool, init, base = RefCounted)]
+pub struct FwGfxPack {
+    base: Base<RefCounted>,
+    pub pack: Option<pack::Pack>,
+    cache: std::collections::HashMap<usize, program::Program>,
+    error: GString,
+}
+
+#[godot_api]
+impl FwGfxPack {
+    /// Paket öffnen (prüft Kopf und Verzeichnisse, liest noch keine GFX); false: error()
+    #[func]
+    fn open(&mut self, data: PackedByteArray) -> bool {
+        self.cache.clear();
+        match pack::Pack::open(data.as_slice().to_vec()) {
+            Ok(p) => {
+                self.error = if p.compiler_matches() {
+                    GString::new()
+                } else {
+                    GString::from("Kompilat von einem anderen Stand des Übersetzers - in der Leiste EXPORT neu übersetzen")
+                };
+                self.pack = Some(p);
+                true
+            }
+            Err(e) => {
+                self.error = GString::from(&e);
+                self.pack = None;
+                false
+            }
+        }
+    }
+
+    /// Fehler von open() bzw. Hinweis (anderer Übersetzer); "" = alles gut
+    #[func]
+    fn error(&self) -> GString {
+        self.error.clone()
+    }
+
+    #[func]
+    fn count(&self) -> i64 {
+        self.pack.as_ref().map(|p| p.count() as i64).unwrap_or(0)
+    }
+
+    #[func]
+    fn compiler_matches(&self) -> bool {
+        self.pack.as_ref().map(|p| p.compiler_matches()).unwrap_or(false)
+    }
+
+    #[func]
+    fn size_bytes(&self) -> i64 {
+        self.pack.as_ref().map(|p| p.size() as i64).unwrap_or(0)
+    }
+
+    /// GFX mit diesem Pfad im Paket (Groß / klein und \ / egal)?
+    #[func]
+    fn has(&self, path: GString) -> bool {
+        self.pack.as_ref().map(|p| p.find(&path.to_string()).is_some()).unwrap_or(false)
+    }
+
+    #[func]
+    fn paths(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        if let Some(p) = &self.pack {
+            for i in 0..p.count() {
+                out.push(&GString::from(&p.path(i)));
+            }
+        }
+        out
+    }
+
+    /// Alle Texturen des Pakets (je einmal) - zum Vorladen (X5)
+    #[func]
+    fn textures(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        if let Some(p) = &self.pack {
+            for t in p.texts_of_kind(pack::TEXT_TEXTURE) {
+                out.push(&GString::from(&t));
+            }
+        }
+        out
+    }
+}
+
+impl FwGfxPack {
+    // Programm eines Pfads (beim ersten Mal aus dem Block gelesen, danach aus dem Zwischenspeicher)
+    pub fn program_of(&mut self, path: &str) -> Result<program::Program, String> {
+        let Some(p) = &self.pack else {
+            return Err("kein Paket geöffnet".to_string());
+        };
+        let i = p.find(path).ok_or_else(|| format!("{} ist nicht im Kompilat", path))?;
+        if !self.cache.contains_key(&i) {
+            let prog = p.program(i)?;
+            self.cache.insert(i, prog);
+        }
+        Ok(self.cache[&i].clone())
+    }
+}
 
 #[gdextension]
 unsafe impl ExtensionLibrary for FwGfx {}
@@ -78,7 +180,7 @@ impl FwGfxRuntime {
     /// Zeit für frames Auswertungen aller Decals eines Kompilats in µs (ohne Godot), z.B. für Zeitvergleiche
     #[func]
     fn bench_eval(data: PackedByteArray, frames: i64) -> f64 {
-        let Ok(p) = program::read(data.as_slice()) else {
+        let Ok(p) = pack::read_single(data.as_slice()) else {
             return -1.0;
         };
         let mut q = eval::Quad::default();
@@ -122,6 +224,40 @@ impl FwGfxRuntime {
         let mean = if n > 0 { sum as f64 / n as f64 } else { 0.0 };
         let share = if n > 0 { over as f64 / n as f64 } else { 0.0 };
         PackedFloat64Array::from(&[mean, share, max as f64, n as f64])
+    }
+
+    /// Paket aus vielen GFX übersetzen (X1; die Leiste EXPORT nutzt es in X2): {Pfad: .gfx-Text} -> {data (Paket), count,
+    /// skipped: {Pfad: Gründe}} - nur ganz native GFX kommen hinein, die übrigen bleiben Knoten-Szene
+    #[func]
+    fn build_pack(texts: VarDictionary) -> VarDictionary {
+        let mut progs: Vec<(String, program::Program)> = Vec::new();
+        let mut skipped = VarDictionary::new();
+        for (k, v) in texts.iter_shared() {
+            let path = k.to_string();
+            let c = compile::compile(&v.to_string());
+            if c.problems.is_empty() {
+                progs.push((path, c.program));
+            } else {
+                player::put(&mut skipped, &path, c.problems.iter().map(GString::from).collect::<PackedStringArray>());
+            }
+        }
+        let refs: Vec<(&str, &program::Program)> = progs.iter().map(|(p, g)| (p.as_str(), g)).collect();
+        let mut d = VarDictionary::new();
+        player::put(&mut d, "data", PackedByteArray::from(pack::write(&refs)));
+        player::put(&mut d, "count", progs.len() as i64);
+        player::put(&mut d, "skipped", skipped);
+        d
+    }
+
+    /// Prüfsumme des Übersetzers (aus seinem Quelltext beim Bau) und Formatversion der Pakete
+    #[func]
+    fn compiler_id() -> GString {
+        GString::from(&format!("{:016x}", pack::COMPILER_ID))
+    }
+
+    #[func]
+    fn format_version() -> i64 {
+        pack::FORMAT as i64
     }
 
     /// Name und Version der nativen Laufzeit
@@ -170,11 +306,11 @@ impl FwGfxRuntime {
     }
 }
 
-// Ergebnis des Übersetzers als Dictionary: {ok, data (Kompilat), problems, notes, elements}
+// Ergebnis des Übersetzers als Dictionary: {ok, data (Kompilat: Paket mit einem Eintrag), problems, notes, elements}
 fn compiled_dict(c: compile::Compiled) -> VarDictionary {
     let mut d = VarDictionary::new();
     let ok = c.problems.is_empty();
-    let data = if ok { PackedByteArray::from(program::write(&c.program)) } else { PackedByteArray::new() };
+    let data = if ok { PackedByteArray::from(pack::single(&c.program)) } else { PackedByteArray::new() };
     player::put(&mut d, "ok", ok);
     player::put(&mut d, "data", data);
     player::put(&mut d, "problems", c.problems.iter().map(GString::from).collect::<PackedStringArray>());

@@ -10,6 +10,10 @@ extends RefCounted
 #   spawn(Kompilat[, Texturen]) -> FwGfxPlayer (MeshInstance3D) mit Materialien und Scale = DedaultScale; null wenn die
 #                               Erweiterung fehlt oder das Kompilat nicht lesbar ist. GFX-Alpha: player.alpha (mal
 #                               DefaultAlpha, rechnet der Player in die Vertex-Farbe)
+#   open_pack(Bytes)            Paket übersetzter GFX (X1, Format in rust/src/pack.rs) -> FwGfxPack (count, has, paths,
+#                               textures, error); null wenn die Erweiterung fehlt
+#   spawn_from_pack(Paket, GfxPath[, Texturen])  wie spawn für eine GFX aus dem Paket (Pfad wie unter gfx\, Groß / klein
+#                               und \ / egal); null wenn sie nicht im Paket ist
 #   release()                   Shader und Materialien freigeben (Weltwechsel, Ende)
 # Materialien: ein fester Shader je Mischmodus (additiv / Alpha) und Tiefentest, durch dieselben Nachbearbeitungen wie die
 # Knoten-GFX (gfx_parser.gd add_gfx_alpha: GFX_Alpha, SrcBlend ONE, Pixel-Shader-Platz, sRGB-Mischen unter Vulkan, Nebel
@@ -21,6 +25,7 @@ extends RefCounted
 
 const RUNTIME = "FwGfxRuntime"
 const PLAYER = "FwGfxPlayer"
+const PACK = "FwGfxPack"
 const Parser = preload("../GFX/gfx_parser.gd")
 const Sources = preload("../GFX/gfx_sources.gd")
 
@@ -80,7 +85,26 @@ static func spawn(data: PackedByteArray, textures: Callable = Callable()) -> Nod
 		push_warning("Native GFX: " + str(player.error()))
 		player.free()
 		return null
-	var key = "%d_%d" % [hash(data), data.size()]
+	return _dress(player, "%d_%d" % [hash(data), data.size()], textures)
+
+static func open_pack(data: PackedByteArray) -> RefCounted:
+	if not ClassDB.class_exists(PACK):
+		return null
+	var pack: RefCounted = ClassDB.instantiate(PACK)
+	pack.open(data)
+	return pack
+
+static func spawn_from_pack(pack: RefCounted, gfx_path: String, textures: Callable = Callable()) -> Node3D:
+	if pack == null or not available():
+		return null
+	var player: Node3D = ClassDB.instantiate(PLAYER)
+	if not player.load_from_pack(pack, gfx_path):
+		player.free()
+		return null
+	return _dress(player, "%d:%s" % [pack.get_instance_id(), gfx_path.replace("\\", "/").to_lower()], textures)
+
+# Materialien (je GFX einmal, von allen Kopien geteilt) und DedaultScale
+static func _dress(player: Node3D, key: String, textures: Callable) -> Node3D:
 	var mats: Array = _materials.get(key, [])
 	if mats.size() != player.element_count():
 		mats = []

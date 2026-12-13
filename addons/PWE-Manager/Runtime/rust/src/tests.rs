@@ -4,7 +4,8 @@
 
 use crate::compile::compile;
 use crate::eval::{self, Quad};
-use crate::program::{self, *};
+use crate::pack;
+use crate::program::*;
 use crate::text;
 
 const SAMPLE: &str = "MOXTVersion: 60
@@ -124,16 +125,42 @@ fn compiles_sample() {
 #[test]
 fn roundtrip_binary() {
     let c = compile(SAMPLE);
-    let bytes = program::write(&c.program);
-    assert_eq!(bytes.len() % 4, 0);
-    let back = program::read(&bytes).expect("lesbar");
+    let bytes = pack::single(&c.program);
+    assert_eq!(bytes.len() % 8, 0);
+    let back = pack::read_single(&bytes).expect("lesbar");
     assert_eq!(back, c.program);
-    // falsche Version / abgeschnitten -> Fehler, kein Absturz
+    // falsche Version / abgeschnitten -> Fehler mit Meldung, kein Absturz
     let mut bad = bytes.clone();
-    bad[4] = 99;
-    assert!(program::read(&bad).is_err());
-    for cut in [0, 3, 8, 20, bytes.len() - 1] {
-        assert!(program::read(&bytes[..cut]).is_err());
+    bad[4] = 1;
+    let e = pack::read_single(&bad).err().unwrap();
+    assert!(e.contains("Formatversion 1"), "{}", e);
+    for cut in 0..bytes.len() {
+        assert!(pack::read_single(&bytes[..cut]).is_err());
+    }
+}
+
+#[test]
+fn pack_many() {
+    let a = compile(SAMPLE).program;
+    let b = compile(&SAMPLE.replace("Width: 1.000000", "Width: 3.000000")).program;
+    let bytes = pack::write(&[("人物\\技能\\A.gfx", &a), ("人物/技能/b.gfx", &b), ("人物/技能/A.GFX", &b)]);
+    let p = pack::Pack::open(bytes.clone()).expect("öffnet");
+    assert_eq!(p.count(), 2); // doppelter Pfad (Groß / klein, \ /) zählt einmal
+    assert!(p.compiler_matches());
+    assert_eq!(p.program_of("人物/技能/a.gfx").unwrap(), a);
+    assert_eq!(p.program_of("人物\\技能\\B.GFX").unwrap(), b);
+    assert!(p.find("人物/技能/c.gfx").is_none());
+    assert_eq!(p.texts_of_kind(pack::TEXT_TEXTURE), vec!["光效\\环.dds".to_string()]); // Textur nur einmal
+    // jedes Byte verfälscht oder abgeschnitten: Fehler oder gültig, nie ein Absturz
+    for i in 0..bytes.len() {
+        let mut x = bytes.clone();
+        x[i] ^= 0x5a;
+        if let Ok(q) = pack::Pack::open(x) {
+            for k in 0..q.count() {
+                let _ = q.program(k);
+            }
+        }
+        let _ = pack::Pack::open(bytes[..i].to_vec());
     }
 }
 
@@ -210,6 +237,7 @@ fn dump_all() {
     let (mut ok, mut decal_ok) = (0, 0);
     let mut q = Quad::default();
     let mut lines = 0usize;
+    let mut native: Vec<(String, Program)> = Vec::new();
     for f in &files {
         let t = std::fs::read_to_string(f).unwrap_or_default();
         // verlustfrei: Text -> Modell -> Text gibt jede Zeile unverändert zurück
@@ -223,12 +251,13 @@ fn dump_all() {
         lines += orig.len();
         let c = compile(&t);
         if c.problems.is_empty() {
+            native.push((f.to_string_lossy().into_owned(), c.program.clone()));
             ok += 1;
             if !c.program.decals.is_empty() {
                 decal_ok += 1;
             }
-            let bytes = program::write(&c.program);
-            let back = program::read(&bytes).unwrap();
+            let bytes = pack::single(&c.program);
+            let back = pack::read_single(&bytes).unwrap();
             assert_eq!(back, c.program, "{:?}", f);
             for step in 0..20 {
                 for d in &back.decals {
@@ -243,5 +272,20 @@ fn dump_all() {
         }
     }
     println!("FWGX_DUMP: {} Dateien, {} Zeilen verlustfrei zurück, {} ganz nativ ({} mit Decals)", files.len(), lines, ok, decal_ok);
+    // alle nativen GFX in ein Paket: öffnen, jede per Pfad finden, gleich zurück
+    let refs: Vec<(&str, &Program)> = native.iter().map(|(p, g)| (p.as_str(), g)).collect();
+    let t0 = std::time::Instant::now();
+    let bytes = pack::write(&refs);
+    let t_write = t0.elapsed();
+    let t0 = std::time::Instant::now();
+    let p = pack::Pack::open(bytes.clone()).expect("Paket öffnet");
+    let t_open = t0.elapsed();
+    let t0 = std::time::Instant::now();
+    for (path, prog) in &native {
+        assert_eq!(&p.program_of(&path.to_uppercase()).unwrap(), prog, "{}", path);
+    }
+    let t_all = t0.elapsed();
+    println!("Paket: {} GFX, {} Byte, {} Texturen; schreiben {:?}, öffnen {:?}, alle finden + lesen {:?}", p.count(), bytes.len(),
+        p.texts_of_kind(pack::TEXT_TEXTURE).len(), t_write, t_open, t_all);
     assert!(files.len() > 0);
 }

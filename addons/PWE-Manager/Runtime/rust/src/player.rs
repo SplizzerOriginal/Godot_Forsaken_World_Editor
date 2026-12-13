@@ -18,7 +18,9 @@ use godot::obj::EngineBitfield;
 use godot::prelude::*;
 
 use crate::eval::{self, Quad};
-use crate::program::{self, Program, HEAD_2D_RENDER, EL_BLEND_ADD, EL_SRC_ONE};
+use crate::pack;
+use crate::program::{Program, HEAD_2D_RENDER, EL_BLEND_ADD, EL_SRC_ONE};
+use crate::FwGfxPack;
 
 const HIDE_ALPHA: f32 = 0.05;
 
@@ -92,10 +94,29 @@ impl IMeshInstance3D for FwGfxPlayer {
 
 #[godot_api]
 impl FwGfxPlayer {
-    /// Kompilat laden (Bytes von FwGfxRuntime.compile_gfx bzw. aus der Export-Datei); baut die Flächen. false: error()
+    /// GFX eines geöffneten Pakets (FwGfxPack) laden; baut die Flächen. false: error()
+    #[func]
+    fn load_from_pack(&mut self, mut pack: Gd<FwGfxPack>, path: GString) -> bool {
+        let r = pack.bind_mut().program_of(&path.to_string());
+        match r {
+            Ok(p) => {
+                self.error = GString::new();
+                self.build(p);
+                true
+            }
+            Err(e) => {
+                self.error = GString::from(&e);
+                self.prog = None;
+                false
+            }
+        }
+    }
+
+    /// Einzelne übersetzte GFX laden (Bytes von FwGfxRuntime.compile_gfx: Paket mit einem Eintrag); baut die Flächen.
+    /// false: error()
     #[func]
     fn load_program(&mut self, data: PackedByteArray) -> bool {
-        match program::read(data.as_slice()) {
+        match pack::read_single(data.as_slice()) {
             Ok(p) => {
                 self.error = GString::new();
                 self.build(p);
