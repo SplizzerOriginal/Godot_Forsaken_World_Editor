@@ -104,6 +104,8 @@ const PRECINCT = "res://addons/PWE-Manager/Data/angelica_precinct.gd"
 const Renderer = preload("renderer.gd")
 const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GFX-Codes, Neubau veralteter GFX (B10)
 const NATIVIZED_META = &"fx_nativ" # Kachel: native Karten-GFX schon gegen Platzhalter getauscht (C1d)
+const LATE_WARM_SCALE = 0.001 # nachgewärmte GFX (_warm_late): so klein, dass sie nicht zu sehen sind, aber gezeichnet werden
+const LATE_WARM_FRAMES = 2
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
@@ -315,6 +317,8 @@ var escapes = 0 # Ausweichschritte der Autoroute an Gebäudewänden (route_escap
 var load_times = {} # Betreten der Welt: Schritt -> ms seit dem vorigen (Performance-Fahrplan, Messung; Ausgabe "Welt: Laden")
 var _load_mark = 0
 var prewarmed = 0 # hinter dem Ladebildschirm vorgewärmte GFX-Szenen (nur GL, Test)
+var late_warmed = 0 # danach nachgewärmte GFX-Szenen (_warm_late, nur GL, Test)
+var _late_warm: Array = [] # [Knoten, Bilder übrig] der nachgewärmten GFX
 var _dice_hint = {} # Hinweis-Modell eines Quest-Würfels: {node, pos, end ms} (B22)
 var _mine_glow = {} # NPC-ID eines Quest-Sammelpunkts -> sein Glitzer-GFX (B10; Knoten oder Griff, attack_fx.spawn_on)
 var _waiting = {} # .ecm -> NPC-IDs, die auf das Modell warten
@@ -649,15 +653,9 @@ func _prewarm_shaders() -> void:
 	holder.name = "Vorwaermen"
 	holder.position = Vector3(0.0, 0.0, -4.0)
 	for k in scenes:
-		var inst = (scenes[k] as PackedScene).instantiate() if scenes[k] is PackedScene else null
-		if inst == null:
-			continue
-		for c in inst.find_children("*", "", true, false):
-			var sc = c.get_script() as Script
-			if sc != null and sc.resource_path.get_file() == "gfx_sound_170.gd":
-				c.get_parent().remove_child(c)
-				c.free()
-		holder.add_child(inst)
+		var inst = _warm_instance(scenes[k])
+		if inst != null:
+			holder.add_child(inst)
 	cam.add_child(holder)
 	var natives = [] # nativ vorbereitete GFX (attack_fx.gd native): je eine Instanz vor der Kamera
 	var fx = attack_fx.fx if attack_fx != null else null
@@ -671,7 +669,58 @@ func _prewarm_shaders() -> void:
 	for h in natives:
 		fx.stop(h)
 	prewarmed = scenes.size() + natives.size()
+	if attack_fx != null:
+		attack_fx.fresh.clear() # alles bis hier ist vorgezeichnet; danach Geladenes wärmt _warm_late nach
 	print("Welt: Vorwärmen (GL): %d GFX-Szenen in %d ms" % [scenes.size(), Time.get_ticks_msec() - t0])
+
+# GFX-Szene zum Vorzeichnen: ohne Klänge, ohne eigenen Takt (Time_Manual: kein Kamerawackeln) -> Knoten oder null
+static func _warm_instance(scene) -> Node3D:
+	var inst = (scene as PackedScene).instantiate() if scene is PackedScene else null
+	if not inst is Node3D:
+		if inst != null:
+			inst.free()
+		return null
+	for c in inst.find_children("*", "", true, false):
+		var sc = c.get_script() as Script
+		if sc != null and sc.resource_path.get_file() == "gfx_sound_170.gd":
+			c.get_parent().remove_child(c)
+			c.free()
+	if "Time_Manual" in inst:
+		inst.Time_Manual = true
+	return inst
+
+# GFX, die nach dem Ladebildschirm neu geladen wurden (Fertigkeit gelernt, Ausrüstung gewechselt, Statuseffekte;
+# attack_fx.gd fresh): unter GL je Bild eine winzig (LATE_WARM_SCALE, unsichtbar: höchstens 4 Pixel) und eingefroren vor der
+# Kamera LATE_WARM_FRAMES Bilder lang zeichnen. GL übersetzt Shader synchron beim ersten Zeichnen; das erste Zaubern einer
+# neu gelernten Fertigkeit hing (破魔斩 im Welt-Test: ein Bild mit ~0,75 s). So liegt ein Teil davon beim Lernen bzw.
+# Ausrüsten (danach ~0,55 s). Den Rest übersetzt GL erst beim ersten Zeichnen im Bild an der Figur (gemessen: weder
+# laufend in einem Neben-Viewport derselben Welt noch eingefroren vor der Kamera vorab; nur das echte Abspielen an der Figur,
+# und das wäre zu sehen - Blitze übernehmen den Maßstab nicht). Native GFX (Performance-Fahrplan 3, C2) haben feste,
+# vorgewärmte Shader und entgehen dem ganz. Vulkan übersetzt im Hintergrund (Ubershader): dort nichts zu tun.
+func _warm_late() -> void:
+	for e in _late_warm.duplicate():
+		e[1] -= 1
+		if e[1] <= 0:
+			_late_warm.erase(e)
+			if is_instance_valid(e[0]):
+				e[0].queue_free()
+	if attack_fx == null or attack_fx.fresh.is_empty():
+		return
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		attack_fx.fresh.clear()
+		return
+	var cam = get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var inst = _warm_instance(attack_fx._gfx.get(attack_fx.fresh.pop_front()))
+	if inst == null:
+		return
+	inst.name = "Nachwaermen"
+	inst.position = Vector3(0.0, 0.0, -2.0)
+	inst.scale = Vector3.ONE * LATE_WARM_SCALE
+	cam.add_child(inst)
+	_late_warm.append([inst, LATE_WARM_FRAMES])
+	late_warmed += 1
 
 func _hide_loading() -> void:
 	if _load_screen != null:
@@ -1529,6 +1578,8 @@ func _process(delta: float) -> void:
 		player.move_locked = _move_locked()
 	_update_waves()
 	_update_day_night(delta)
+	if ready_in_world:
+		_warm_late()
 	MirrorView.face_labels(get_tree(), player.camera if player != null else null) # Namen zur Kamera (mirror_view.gd)
 	if player != null:
 		Pate.update(get_tree(), player.camera, get_viewport().get_visible_rect().size.y, aui.ui_scale())

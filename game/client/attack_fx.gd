@@ -92,6 +92,7 @@ var attached_bone = "" # Knochen, an den attach zuletzt gehängt hat ("" = an Mo
 var nativized = 0 # in Bäumen gegen Platzhalter getauschte GFX (Karten-GFX, CoGfx der eigenen Figur; Test)
 var nativized_scenes = 0 # Modell- / Waffen-Szenen mit Platzhaltern neu gepackt (Test)
 var warmed = 0 # vorgewärmte Shader-Varianten der nativen GFX (warm_shaders, Test)
+var fresh: Array = [] # neu geladene GFX-Szenen (Pfade), noch nie gezeichnet: unter GL zeichnet world_screen.gd sie einmal vor
 
 
 func setup(data_root: String) -> String:
@@ -882,12 +883,15 @@ func _scene(gfx_path: String) -> PackedScene:
 		return null
 	if not _gfx.has(gfx_path) and store != null and store.scene(gfx_path) != null:
 		_gfx[gfx_path] = store.scene(gfx_path) # aus dem Vorrat: schon geladen, nichts zu bauen
+		fresh.append(gfx_path)
 	if not _gfx.has(gfx_path):
 		var t0 = Time.get_ticks_usec()
 		_gfx[gfx_path] = importer.gfx_scene(gfx_path)
 		built += 1
 		if not _prewarming:
 			late_loads.append([gfx_path, (Time.get_ticks_usec() - t0) / 1000.0])
+		if _gfx[gfx_path] != null:
+			fresh.append(gfx_path)
 	return _gfx[gfx_path]
 
 func _sound(path: String) -> AudioStream:
