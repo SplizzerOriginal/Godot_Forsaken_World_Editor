@@ -42,6 +42,14 @@ const GFX_LIST = [
 	"人物/技能/血袭者/旋影斩_跳起闪光.gfx", # Fertigkeit: 105 / 106
 	"人物/技能/刺客/刺客_幽雅_刀光粒子子效果.gfx", # Fertigkeit: Bahn 102
 	"程序联入/目标被选中4.gfx", # Zielring (C1c): 5 Decals mit MatchSurface (auf dem Boden), 4 drehen sich (101)
+	# Partikel (C2a): Punkt 120, Quader 121, Ellipsoid 123, Zylinder 124
+	"人物/技能/牧师/圣疗术_手上光芒.gfx", # 120
+	"人物/技能/血袭者/血激竖条_正常.gfx", # 121
+	"人物/技能/狼人/优雅尘土.gfx", # 123
+	"策划联入/睡眠.gfx", # 2 x 123 (Statuseffekt)
+	"人物/技能/火枪手/灵魂专注.gfx", # 4 x 123
+	"人物/技能/血袭者/定风斩聚气烟子.gfx", # 2 x 124
+	"人物/技能/巨人/巨人_愤怒之力_吟唱.gfx", # 6 x 124
 ]
 const FRACTIONS = [0.02, 0.15, 0.3, 0.5, 0.7, 0.9]
 const FLOOR = 3 # 0-255: dunkler gilt als Hintergrund

@@ -114,7 +114,7 @@ Aufbau
                           Knochen, Ausblenden, Lebensdauer, Durchlauf-Länge, unsichtbarer Knoten); Platzhalter nativer
                           GFX in Baum und Szene (fw_gfx.gd nativize_tree / nativize_scene, fw_gfx_slot.gd); ohne Server
   tests/native_compare.gd Bildvergleich Knoten-GFX <-> native Laufzeit (Performance-Fahrplan-3 N2), mit Fenster: 14 Decal-GFX
-                          (dazu ein Zielring mit MatchSurface) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager
+                          (dazu ein Zielring mit MatchSurface) und 7 Partikel-GFX (C2a) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager
                           = Abspieler; --bench: 300 Kopien (gebündelt gezeichnet = 300 Abspieler, C3)
                           (Knoten, Abspieler, Manager), Bildzeit und Anlegen; in run_all
                           als "nativbild" (nur mit Fenster: --full oder --variant=)
