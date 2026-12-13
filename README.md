@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory</summary>
+<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory, automatic OpenGL on old graphics</summary>
 
 **Performance**
 - Every skill effect of every class, race and gender (about 1,700 effects: casting, projectile, hit and status effects)
@@ -26,6 +26,17 @@ an editor plugin that reads the original game data, plus a playable client/serve
   next to him – and measures every frame: the longest frame, stutters, shader pipelines compiled on the spot and effects
   loaded late. It showed where the first-cast stutter really comes from: shaders and pipelines compiled the first time an
   effect is drawn (up to 0.45 s with Vulkan, 1–10 s with OpenGL), not loading.
+
+**Older PCs**
+- The game no longer gets stuck on a black window on graphics chips without proper Vulkan support. On an old laptop
+  (Intel HD 4400 + GeForce 820M) the login was built behind a black window: Vulkan could not show a single frame, and
+  Godot's own switch to OpenGL never kicked in because Vulkan itself had started. The client now switches to OpenGL and
+  restarts by itself in two cases: on software renderers and 4th-generation Intel graphics (Haswell, Ivy Bridge, Bay
+  Trail) right at start, and on any PC where Vulkan fails to show frames during the first 30 seconds. The reason is saved
+  in `renderer_fallback.txt` in the game's user folder.
+- The chosen graphics API is remembered for the next start (`renderer_override.cfg`), so OpenGL starts right away instead
+  of trying Vulkan first and restarting.
+- The skill-effect store stays off on PCs with less than 6 GB of RAM or less than 3 GB free (it needs about 1.3 GB).
 
 </details>
 
