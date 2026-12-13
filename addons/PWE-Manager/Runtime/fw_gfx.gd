@@ -51,6 +51,8 @@ const PARAM_NODE = "CoGfx_Param" # Blitz-Endpunkte an Haken (ecm_cogfx_param.gd)
 
 static var _shaders = {} # "add|z" -> Shader
 static var _materials = {} # Hash des Kompilats -> [ShaderMaterial je Element]
+static var _mat_cache = {} # "add|z|one|Rang|Textur" -> ShaderMaterial: gleiche Materialien über alle GFX (C3: ein Bündel je Material)
+static var _warm = [] # je Shader-Variante ein Material mit weißer Textur (warm_materials)
 static var _groups = {} # Gruppe -> FwGfxPack oder Text (warum nicht)
 
 const SHADER = """shader_type spatial;
@@ -97,6 +99,8 @@ static func shader(blend_add: bool, z_off: bool) -> Shader:
 static func release() -> void:
 	_shaders.clear()
 	_materials.clear()
+	_mat_cache.clear()
+	_warm.clear()
 
 static func spawn(data: PackedByteArray, textures: Callable = Callable()) -> Node3D:
 	if not available():
@@ -165,27 +169,51 @@ static func _dress(player: Node3D, key: String, textures: Callable) -> Node3D:
 	player.scale = Vector3.ONE * player.default_scale()
 	return player
 
-# Ein Material je Element (element_info: Textur, Mischmodus, Tiefentest, SrcBlend ONE, Zeichenrang); strict: fehlt eine
-# Textur, [] (der Manager spielt die GFX dann nicht)
+# Ein Material je Element (element_info: Textur, Mischmodus, Tiefentest, SrcBlend ONE, Zeichenrang); gleiche Werte = dasselbe
+# Material über alle GFX (C3: der Manager zeichnet je Material ein Bündel). strict: fehlt eine Textur, [] (der Manager spielt
+# die GFX dann nicht)
 static func element_materials(infos: Array, textures: Callable = Callable(), strict: bool = false) -> Array:
 	var mats = []
 	var cache = {}
 	for info in infos:
+		var tex_path = str(info["texture"])
+		var key = "%s|%s|%s|%d|%s" % [info["blend_add"], info["z_off"], info["src_one"], int(info["priority"]),
+			tex_path.replace("\\", "/").to_lower()]
+		if _mat_cache.has(key):
+			mats.append(_mat_cache[key])
+			continue
 		var mat = ShaderMaterial.new()
 		mat.shader = shader(info["blend_add"], info["z_off"])
-		var tex_path = str(info["texture"])
-		if tex_path != "":
-			if not cache.has(tex_path):
-				cache[tex_path] = textures.call(tex_path) if textures.is_valid() else Sources.texture(tex_path)
-			if cache[tex_path] != null:
-				mat.set_shader_parameter("TexFile", cache[tex_path])
-			elif strict:
-				return []
 		if info["src_one"]:
 			mat.set_shader_parameter(Parser.SRC_ONE, true)
 		mat.render_priority = int(info["priority"])
 		mats.append(mat)
+		if tex_path != "":
+			if not cache.has(tex_path):
+				cache[tex_path] = textures.call(tex_path) if textures.is_valid() else Sources.texture(tex_path)
+			if cache[tex_path] == null:
+				if strict:
+					return []
+				continue # ohne Textur nicht teilen (eine spätere Quelle findet sie vielleicht)
+			mat.set_shader_parameter("TexFile", cache[tex_path])
+		_mat_cache[key] = mat
 	return mats
+
+# Feste Shader-Menge (C3): je Variante (additiv / Alpha, mit / ohne Tiefentest) ein Material mit weißer Textur - zum
+# Vorwärmen (FwGfxManager.warm zeichnet damit ein Bild lang je ein kleines Viereck über den Bündel-Weg: gleicher Shader,
+# gleicher Netz-Aufbau, also dieselben Pipelines wie jede native GFX)
+static func warm_materials() -> Array:
+	if _warm.is_empty():
+		var img = Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		img.fill(Color.WHITE)
+		var tex = ImageTexture.create_from_image(img)
+		for add in [false, true]:
+			for z in [false, true]:
+				var mat = ShaderMaterial.new()
+				mat.shader = shader(add, z)
+				mat.set_shader_parameter("TexFile", tex)
+				_warm.append(mat)
+	return _warm
 
 static func new_manager() -> Node3D:
 	if not ClassDB.class_exists(MANAGER):

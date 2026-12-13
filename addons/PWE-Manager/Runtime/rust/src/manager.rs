@@ -1,10 +1,13 @@
 // FwGfxManager: nativer Effekt-Manager einer Welt (Performance-Fahrplan 3, C1; wie A3DGFXExMan des Originals).
 // Vorlagen = unveränderliche Kompilate aus den Paketen (FwGfxPack, X1 / X2), je Pfad einmal gelesen, mit den Materialien der
 // Anbindung (Runtime/fw_gfx.gd prepare). Instanzen = Zeit, Tempo, Alpha, Bindung, Ende - in festen Plätzen, angesprochen über
-// eine Griffnummer (Platz + Generation: ein alter Griff trifft nie eine neue Instanz). Abspielen = Platz und gezeichnetes Netz
-// aus dem Vorrat der Vorlage nehmen: kein instantiate, keine Knoten; ein Netz entsteht nur, wenn der Vorrat leer ist
-// (reserve() legt ihn vorab an, z.B. im Ladebildschirm). Gezeichnet wird über den RenderingServer (eine Instanz je laufender
-// GFX im Szenario der Welt), Flächen wie FwGfxPlayer (draw.rs) - gleiche Pixel. Gebündeltes Zeichnen je Material ist C3.
+// eine Griffnummer (Platz + Generation: ein alter Griff trifft nie eine neue Instanz). Abspielen = Platz nehmen: kein
+// instantiate, keine Knoten, kein Netz je GFX. Gezeichnet wird gebündelt (C3, draw.rs Batch): je Material (Shader-Variante,
+// Textur, SrcBlend ONE, Zeichenrang - fw_gfx.gd teilt gleiche Materialien über alle GFX) ein dynamisches Netz mit einer
+// RenderingServer-Instanz im Szenario der Welt; alle laufenden GFX schreiben ihre Flächen je Bild in Weltkoordinaten hinein,
+// zwei Puffer-Aufrufe je Material statt je Element - wie die Render-Slots des Originals. Flächen rechnet eval.rs wie bei
+// FwGfxPlayer (gleiche Pixel). Platz in den Bündeln sichert start(); reserve() legt ihn vorab an (Ladebildschirm), sonst
+// wächst ein Bündel beim Abspielen (die einzige Speicher-Anforderung).
 // Bindung (GFX_BINDING): an die Welt (fester Ort, place() z.B. für Geschosse), an einen Node3D oder an einen Knochen
 // eines Skeleton3D, jeweils mit eigener Lage dazu; ist der Knoten weg, endet die GFX (wie ein Kind-Knoten mit seinem Vater),
 // ist er unsichtbar (is_visible_in_tree, z.B. eine ausgeblendete Figur), wird sie nicht gezeichnet, läuft aber weiter.
@@ -15,31 +18,26 @@
 
 use std::collections::HashMap;
 
-use godot::classes::rendering_server::ShadowCastingSetting;
-use godot::classes::{ArrayMesh, Camera3D, INode3D, Material, Node3D, RenderingServer, Skeleton3D};
+use godot::classes::{Camera3D, INode3D, Material, Node3D, RenderingServer, Skeleton3D};
 use godot::prelude::*;
 
-use crate::draw::{self, Frame, Layout, Writer};
+use crate::draw::{Batch, HIDE_ALPHA};
+use crate::eval::{self, Quad};
 use crate::pack;
 use crate::player::element_info;
-use crate::program::{Program, NO_LOOP_MS};
+use crate::program::{Program, EL_NO_FADE, NO_LOOP_MS};
 use crate::FwGfxPack;
 
 const PROCESS_PRIORITY: i32 = 100;
 const NONE: i64 = -1;
-
-struct Drawn {
-    mesh: Gd<ArrayMesh>,
-    inst: Rid,
-    layouts: Vec<Layout>,
-}
 
 struct Template {
     path: String,
     prog: Program,
     end_ms: f32,
     materials: Option<Vec<Option<Gd<Material>>>>,
-    pool: Vec<Drawn>,
+    elem_batch: Vec<Option<usize>>, // Element -> Bündel (nach den Materialien; leer = noch nicht zugeordnet)
+    batch_quads: Vec<(usize, usize)>, // (Bündel, Vierecke einer Instanz darin)
     in_use: usize,
 }
 
@@ -53,7 +51,6 @@ struct Inst {
     gen: u32,
     live: bool,
     tpl: usize,
-    drawn: Option<Drawn>,
     time_ms: f64,
     speed: f64,
     alpha: f64,
@@ -78,10 +75,14 @@ pub struct FwGfxManager {
     by_hash: HashMap<u64, usize>,
     insts: Vec<Inst>,
     free_slots: Vec<usize>,
-    writer: Writer,
+    batches: Vec<Batch>,
+    by_material: HashMap<i64, usize>, // Instanz-ID des Materials -> Bündel
+    warm_pending: Vec<(usize, Transform3D)>, // warm(): je Bündel ein Viereck im nächsten advance()
+    quad: Quad,
     created: i64,
     finished: i64,
     last_usec: i64,
+    last_draws: i64,
 }
 
 #[godot_api]
@@ -140,33 +141,35 @@ impl FwGfxManager {
             return false;
         };
         let mats: Vec<Option<Gd<Material>>> = materials.iter_shared().map(|v| v.try_to::<Gd<Material>>().ok()).collect();
+        // laufende Instanzen ziehen mit in die neuen Bündel
+        let live = self.templates[t].in_use;
+        self.add_demand(t, live, false);
         let tpl = &mut self.templates[t];
-        for d in tpl.pool.iter_mut() {
-            apply_materials(&mut d.mesh, &mats);
-        }
-        for i in self.insts.iter_mut().filter(|i| i.live && i.tpl == t) {
-            if let Some(d) = i.drawn.as_mut() {
-                apply_materials(&mut d.mesh, &mats);
-            }
-        }
         tpl.materials = Some(mats);
+        tpl.elem_batch.clear();
+        tpl.batch_quads.clear();
+        if live > 0 && self.ensure_batches(t) {
+            self.add_demand(t, live, true);
+        }
         true
     }
 
-    /// Vorrat der Vorlage auf mindestens count gezeichnete Netze auffüllen (ohne laufende) -> neu angelegte
+    /// Platz in den Bündeln für count weitere Instanzen der Vorlage (zu den laufenden) -> Anzahl neu angelegter Netze
     #[func]
     fn reserve(&mut self, path: GString, count: i32) -> i32 {
         let Some(t) = self.template(&path.to_string()) else {
             return 0;
         };
+        if !self.ensure_batches(t) {
+            return 0;
+        }
         let mut made = 0;
-        while (self.templates[t].pool.len() as i32) < count {
-            match self.new_drawn(t) {
-                Some(d) => {
-                    self.templates[t].pool.push(d);
-                    made += 1;
-                }
-                None => break,
+        for k in 0..self.templates[t].batch_quads.len() {
+            let (b, q) = self.templates[t].batch_quads[k];
+            let want = self.batches[b].demand + q * count.max(0) as usize;
+            if self.batches[b].grow(want) {
+                self.created += 1;
+                made += 1;
             }
         }
         made
@@ -336,6 +339,9 @@ impl FwGfxManager {
         let cam = self.camera_position();
         let mut rs = RenderingServer::singleton();
         let mut ended: Vec<usize> = Vec::new();
+        for b in self.batches.iter_mut() {
+            b.begin();
+        }
         for i in 0..self.insts.len() {
             let inst = &mut self.insts[i];
             if !inst.live {
@@ -379,21 +385,53 @@ impl FwGfxManager {
             }
             inst.shown = bound_visible(&inst.bind);
             if !inst.shown {
-                if let Some(d) = inst.drawn.as_ref() {
-                    rs.instance_set_visible(d.inst, false);
-                }
                 continue;
             }
-            if let Some(d) = inst.drawn.as_mut() {
-                draw_inst(&mut rs, &mut self.writer, tpl, d, inst.time_ms, inst.once, inst.alpha * fade, inst.fading.is_some(),
-                    inst.world, cam);
-            }
+            fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.alpha * fade, inst.fading.is_some(),
+                inst.world, cam);
         }
         for i in ended {
             self.finished += 1;
             self.stop_slot(i);
         }
+        if !self.warm_pending.is_empty() {
+            let mut q = Quad::default();
+            q.visible = true;
+            q.corners = 4;
+            q.pos[0] = [-0.05, -0.05, 0.0];
+            q.pos[1] = [0.05, -0.05, 0.0];
+            q.pos[2] = [0.05, 0.05, 0.0];
+            q.pos[3] = [-0.05, 0.05, 0.0];
+            for (b, xf) in std::mem::take(&mut self.warm_pending) {
+                self.batches[b].push(&q, &xf);
+            }
+        }
+        let mut draws = 0;
+        for b in self.batches.iter_mut() {
+            draws += b.flush(&mut rs);
+        }
+        self.last_draws = draws;
         self.last_usec = t0.elapsed().as_micros() as i64;
+    }
+
+    /// Feste Shader-Menge vorwärmen (C3, Ladebildschirm): je Material (fw_gfx.gd warm_materials, eins je Shader-Variante)
+    /// beim nächsten advance() ein kleines Viereck an xform - über ein eigenes Bündel, also mit demselben Netz-Aufbau und
+    /// Shader wie jede native GFX: die Grafikkarte übersetzt ihre Pipelines dann jetzt statt beim ersten Zaubern -> Anzahl
+    #[func]
+    fn warm(&mut self, materials: VarArray, xform: Transform3D) -> i32 {
+        let Some(scenario) = self.scenario() else {
+            return 0;
+        };
+        let mut n = 0;
+        for v in materials.iter_shared() {
+            let Ok(m) = v.try_to::<Gd<Material>>() else {
+                continue;
+            };
+            let b = self.batch_of(&m, scenario);
+            self.warm_pending.push((b, xform));
+            n += 1;
+        }
+        n
     }
 
     /// Alle Instanzen beenden (Netze bleiben im Vorrat)
@@ -410,12 +448,12 @@ impl FwGfxManager {
     #[func]
     fn release(&mut self) {
         self.clear();
-        let mut rs = RenderingServer::singleton();
-        for t in self.templates.iter_mut() {
-            for d in t.pool.drain(..) {
-                rs.free_rid(d.inst);
-            }
+        for b in self.batches.iter_mut() {
+            b.free();
         }
+        self.batches.clear();
+        self.by_material.clear();
+        self.warm_pending.clear();
         self.templates.clear();
         self.by_hash.clear();
         self.insts.clear();
@@ -428,16 +466,28 @@ impl FwGfxManager {
         self.insts.iter().filter(|i| i.live).count() as i64
     }
 
-    /// Bisher angelegte Netze (Test: beim zweiten Abspielen derselben GFX keine neuen)
+    /// Bisher angelegte Netze der Bündel (neu oder vergrößert; Test: Abspielen im Rahmen des Vorrats legt keine an)
     #[func]
     fn meshes_created(&self) -> i64 {
         self.created
     }
 
-    /// Netze im Vorrat (alle Vorlagen)
+    /// Platz in allen Bündeln (Vierecke)
     #[func]
     fn pooled_count(&self) -> i64 {
-        self.templates.iter().map(|t| t.pool.len() as i64).sum()
+        self.batches.iter().map(|b| b.cap as i64).sum()
+    }
+
+    /// Bündel (je Material eins)
+    #[func]
+    fn batch_count(&self) -> i64 {
+        self.batches.len() as i64
+    }
+
+    /// Im letzten advance() gezeichnete Bündel (= Zeichenaufrufe der nativen GFX)
+    #[func]
+    fn last_draw_count(&self) -> i64 {
+        self.last_draws
     }
 
     /// Von selbst beendete Instanzen (einmal abgespielt, Lebensdauer / Ausblenden um, Knoten weg)
@@ -474,7 +524,9 @@ impl FwGfxManager {
         }
         let prog = prog?;
         let end_ms = prog.end_ms();
-        self.templates.push(Template { path: path.to_string(), prog, end_ms, materials: None, pool: Vec::new(), in_use: 0 });
+        self.templates.push(Template {
+            path: path.to_string(), prog, end_ms, materials: None, elem_batch: Vec::new(), batch_quads: Vec::new(), in_use: 0,
+        });
         let t = self.templates.len() - 1;
         self.by_hash.insert(h, t);
         Some(t)
@@ -499,63 +551,99 @@ impl FwGfxManager {
         self.base().get_world_3d().map(|w| w.get_scenario())
     }
 
-    fn new_drawn(&mut self, t: usize) -> Option<Drawn> {
-        let scenario = self.scenario()?;
-        let tpl = &self.templates[t];
-        let (mut mesh, layouts, err) = draw::build_mesh(&tpl.prog);
-        if !err.is_empty() {
-            godot_warn!("FwGfxManager {}: {}", tpl.path, err);
+    // Elemente der Vorlage ihren Bündeln zuordnen (Bündel je Material, neu im Szenario der Welt) -> false ohne Materialien /
+    // außerhalb des Baums
+    fn ensure_batches(&mut self, t: usize) -> bool {
+        if !self.templates[t].elem_batch.is_empty() || self.templates[t].prog.decals.is_empty() {
+            return !self.templates[t].elem_batch.is_empty();
         }
-        if let Some(m) = &tpl.materials {
-            apply_materials(&mut mesh, m);
+        let Some(scenario) = self.scenario() else {
+            return false;
+        };
+        let Some(mats) = self.templates[t].materials.clone() else {
+            return false;
+        };
+        let mut elem_batch = Vec::with_capacity(self.templates[t].prog.decals.len());
+        let mut quads: Vec<(usize, usize)> = Vec::new();
+        let kinds: Vec<u32> = self.templates[t].prog.decals.iter().map(|d| d.kind).collect();
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let Some(Some(m)) = mats.get(i) else {
+                elem_batch.push(None);
+                continue;
+            };
+            let b = self.batch_of(m, scenario);
+            if !self.batches[b].layout_ok() {
+                godot_warn!("FwGfxManager {}: unerwarteter Aufbau des Bündel-Netzes, Element {} wird nicht gezeichnet",
+                    self.templates[t].path, i + 1);
+            }
+            elem_batch.push(Some(b));
+            let q = if kind == 102 { 2 } else { 1 };
+            match quads.iter_mut().find(|e| e.0 == b) {
+                Some(e) => e.1 += q,
+                None => quads.push((b, q)),
+            }
         }
-        let mut rs = RenderingServer::singleton();
-        let inst = rs.instance_create2(mesh.get_rid(), scenario);
-        rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
-        rs.instance_set_visible(inst, false);
+        let tpl = &mut self.templates[t];
+        tpl.elem_batch = elem_batch;
+        tpl.batch_quads = quads;
+        true
+    }
+
+    // Bündel eines Materials (neu im Szenario der Welt, wenn es noch keins gibt)
+    fn batch_of(&mut self, m: &Gd<Material>, scenario: Rid) -> usize {
+        let key = m.instance_id().to_i64();
+        if let Some(b) = self.by_material.get(&key) {
+            return *b;
+        }
+        self.batches.push(Batch::new(m.clone(), scenario));
         self.created += 1;
-        Some(Drawn { mesh, inst, layouts })
+        self.by_material.insert(key, self.batches.len() - 1);
+        self.batches.len() - 1
+    }
+
+    // Platz für n Instanzen der Vorlage dazu (add) bzw. weg; wächst ein Bündel, zählt das als neues Netz
+    fn add_demand(&mut self, t: usize, n: usize, add: bool) {
+        for k in 0..self.templates[t].batch_quads.len() {
+            let (b, q) = self.templates[t].batch_quads[k];
+            let batch = &mut self.batches[b];
+            if add {
+                batch.demand += q * n;
+                if batch.grow(batch.demand) {
+                    self.created += 1;
+                }
+            } else {
+                batch.demand = batch.demand.saturating_sub(q * n);
+            }
+        }
     }
 
     fn start(&mut self, path: &str, bind: Bind, world: Transform3D) -> i64 {
         let Some(t) = self.template(path) else {
             return NONE;
         };
-        let drawn = match self.templates[t].pool.pop() {
-            Some(d) => d,
-            None => match self.new_drawn(t) {
-                Some(d) => d,
-                None => return NONE,
-            },
-        };
+        if self.scenario().is_none() {
+            return NONE;
+        }
+        self.ensure_batches(t); // ohne Materialien (nicht vorbereitet) läuft die Instanz, zeichnet aber nichts
+        self.add_demand(t, 1, true);
         self.templates[t].in_use += 1;
         let i = match self.free_slots.pop() {
             Some(i) => i,
             None => {
                 self.insts.push(Inst {
-                    gen: 0, live: false, tpl: 0, drawn: None, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
+                    gen: 0, live: false, tpl: 0, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
                     life_fade: 0.0, fading: None, bind: Bind::World, world: Transform3D::IDENTITY, shown: false,
                 });
                 self.insts.len() - 1
             }
         };
         let gen = self.insts[i].gen.wrapping_add(1);
+        let shown = bound_visible(&bind);
         self.insts[i] = Inst {
-            gen, live: true, tpl: t, drawn: Some(drawn), time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
-            life_fade: 0.0, fading: None, bind, world, shown: true,
+            gen, live: true, tpl: t, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
+            life_fade: 0.0, fading: None, bind, world, shown,
         };
-        // gleich zeichnen (Zeit 0), wie ein Knoten, der in diesem Bild dazukommt
-        let cam = self.camera_position();
-        let mut rs = RenderingServer::singleton();
-        let inst = &mut self.insts[i];
-        let tpl = &self.templates[t];
-        if let Some(d) = inst.drawn.as_mut() {
-            draw_inst(&mut rs, &mut self.writer, tpl, d, 0.0, false, 1.0, false, world, cam);
-            if !bound_visible(&inst.bind) {
-                rs.instance_set_visible(d.inst, false);
-                inst.shown = false;
-            }
-        }
+        // gezeichnet wird mit dem nächsten advance() (Priorität PROCESS_PRIORITY: noch in diesem Bild)
         ((gen as i64) << 32) | i as i64
     }
 
@@ -567,10 +655,7 @@ impl FwGfxManager {
         inst.live = false;
         inst.bind = Bind::World;
         let t = inst.tpl;
-        if let Some(d) = inst.drawn.take() {
-            RenderingServer::singleton().instance_set_visible(d.inst, false);
-            self.templates[t].pool.push(d);
-        }
+        self.add_demand(t, 1, false);
         self.templates[t].in_use -= 1;
         self.free_slots.push(i);
     }
@@ -615,18 +700,17 @@ fn bone_world(sk: &Gd<Skeleton3D>, bone: i32) -> Option<Transform3D> {
     Some(sk.get_global_transform() * sk.get_bone_global_pose(bone))
 }
 
-fn apply_materials(mesh: &mut Gd<ArrayMesh>, mats: &[Option<Gd<Material>>]) {
-    let n = mesh.get_surface_count();
-    for (i, m) in mats.iter().enumerate() {
-        if (i as i32) < n {
-            mesh.surface_set_material(i as i32, m.as_ref());
-        }
-    }
-}
-
+// Flächen einer Instanz in ihre Bündel schreiben (Ecken in Weltkoordinaten)
 #[allow(clippy::too_many_arguments)]
-fn draw_inst(rs: &mut Gd<RenderingServer>, writer: &mut Writer, tpl: &Template, d: &mut Drawn, time_ms: f64, once: bool,
-        alpha: f64, fading: bool, world: Transform3D, cam: Option<Vector3>) {
+fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, once: bool, alpha: f64, fading: bool,
+        world: Transform3D, cam: Option<Vector3>) {
+    if tpl.elem_batch.is_empty() {
+        return;
+    }
+    let gfx_alpha = (alpha * tpl.prog.default_alpha as f64) as f32;
+    if gfx_alpha <= HIDE_ALPHA {
+        return; // A3DGFXEx::Render: so durchsichtig zeichnet die GFX gar nicht
+    }
     let cam_local = match cam {
         Some(c) => {
             let l = world.affine_inverse() * c;
@@ -634,15 +718,19 @@ fn draw_inst(rs: &mut Gd<RenderingServer>, writer: &mut Writer, tpl: &Template, 
         }
         None => [0.0, 0.0, 10.0],
     };
-    let frame = Frame {
-        active: time_ms as f32,
-        global_loop: if once { NO_LOOP_MS } else { tpl.prog.global_loop },
-        cam: cam_local,
-        gfx_alpha: (alpha * tpl.prog.default_alpha as f64) as f32,
-        fading,
-    };
-    let aabb = writer.write(d.mesh.get_rid(), &tpl.prog, &mut d.layouts, &frame);
-    rs.instance_set_transform(d.inst, world);
-    rs.instance_set_custom_aabb(d.inst, aabb);
-    rs.instance_set_visible(d.inst, true);
+    let global_loop = if once { NO_LOOP_MS } else { tpl.prog.global_loop };
+    for (e, d) in tpl.prog.decals.iter().enumerate() {
+        let Some(Some(b)) = tpl.elem_batch.get(e) else {
+            continue;
+        };
+        if fading && d.has(EL_NO_FADE) {
+            continue;
+        }
+        eval::evaluate(d, time_ms as f32, global_loop, cam_local, quad);
+        if !quad.visible {
+            continue;
+        }
+        quad.color[3] *= gfx_alpha;
+        batches[*b].push(quad, &world);
+    }
 }

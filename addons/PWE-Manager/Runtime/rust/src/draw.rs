@@ -168,3 +168,189 @@ impl Writer {
         }
     }
 }
+
+// ====================================================================================================================
+// Gebündeltes Zeichnen (Performance-Fahrplan 3, C3; FwGfxManager): wie die Render-Slots des Originals
+// (A3DGFXRenderSlotMan: ein dynamischer Vertex-Puffer je Textur / Mischmodus, alle GFX schreiben ihre Flächen hinein) ein
+// Netz je Material mit Platz für cap Vierecke, Ecken in Weltkoordinaten. Je Bild: begin(), push() je sichtbarer Fläche,
+// flush() schreibt die benutzten Vierecke in zwei Aufrufen (Vertex- und Attribut-Puffer) - statt zwei je Element und GFX.
+// Platz: demand = Vierecke der laufenden Instanzen (start / stop im Manager), grow() legt ein größeres Netz an (die einzige
+// Speicher-Anforderung, beim Abspielen nur, wenn der Vorrat - reserve() - nicht reicht).
+// ====================================================================================================================
+pub const BATCH_MIN_QUADS: usize = 16;
+
+pub struct Batch {
+    pub material: Gd<godot::classes::Material>,
+    pub mesh: Gd<ArrayMesh>,
+    pub inst: Rid,
+    pub cap: usize,    // Vierecke im Netz
+    pub demand: usize, // Vierecke der laufenden Instanzen
+    pub count: usize,  // in diesem Bild geschrieben
+    prev: usize,       // im vorigen Bild geschrieben (Rest wird geleert)
+    lay: Layout,
+    vbuf: Vec<u8>,
+    abuf: Vec<u8>,
+    lo: [f32; 3],
+    hi: [f32; 3],
+}
+
+// Netz mit einer Fläche für cap Vierecke (Indizes fest, Ecken / Farben dynamisch) -> (Netz, Aufbau)
+fn batch_mesh(cap: usize, material: &Gd<godot::classes::Material>) -> (Gd<ArrayMesh>, Layout) {
+    let mut mesh = ArrayMesh::new_gd();
+    let rs = RenderingServer::singleton();
+    let n = cap * 4;
+    let mut verts = PackedVector3Array::new();
+    let mut uvs = PackedVector2Array::new();
+    let mut cols = PackedColorArray::new();
+    let mut idx = PackedInt32Array::new();
+    verts.resize(n);
+    uvs.resize(n);
+    cols.resize(n);
+    for q in 0..cap {
+        let b = (q * 4) as i32;
+        for k in [0, 1, 2, 0, 2, 3] {
+            idx.push(b + k);
+        }
+    }
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::TEX_UV2.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &cols.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &idx.to_variant());
+    mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
+        .flags(godot::classes::mesh::ArrayFormat::FLAG_USE_DYNAMIC_UPDATE)
+        .done();
+    mesh.surface_set_material(0, Some(material));
+    let fmt = RsFormat::from_ord(mesh.surface_get_format(0).ord());
+    let nn = n as i32;
+    let mut l = Layout {
+        corners: n,
+        v_stride: rs.mesh_surface_get_format_vertex_stride(fmt, nn) as usize,
+        v_off: rs.mesh_surface_get_format_offset(fmt, nn, ArrayType::VERTEX.ord()) as usize,
+        a_stride: rs.mesh_surface_get_format_attribute_stride(fmt, nn) as usize,
+        color_off: rs.mesh_surface_get_format_offset(fmt, nn, ArrayType::COLOR.ord()) as usize,
+        uv_off: rs.mesh_surface_get_format_offset(fmt, nn, ArrayType::TEX_UV.ord()) as usize,
+        uv2_off: rs.mesh_surface_get_format_offset(fmt, nn, ArrayType::TEX_UV2.ord()) as usize,
+        shown: false,
+        ok: false,
+    };
+    l.ok = l.v_off + 12 <= l.v_stride
+        && l.uv_off == l.color_off + 4
+        && l.color_off + 4 <= l.a_stride
+        && l.uv_off + 8 <= l.a_stride
+        && l.uv2_off + 4 <= l.a_stride;
+    (mesh, l)
+}
+
+impl Batch {
+    // Neues Bündel im Szenario (unsichtbar, bis etwas darin steht)
+    pub fn new(material: Gd<godot::classes::Material>, scenario: Rid) -> Batch {
+        let (mesh, lay) = batch_mesh(BATCH_MIN_QUADS, &material);
+        let mut rs = RenderingServer::singleton();
+        let inst = rs.instance_create2(mesh.get_rid(), scenario);
+        rs.instance_geometry_set_cast_shadows_setting(inst, godot::classes::rendering_server::ShadowCastingSetting::OFF);
+        rs.instance_set_visible(inst, false);
+        let (vs, as_) = (lay.v_stride, lay.a_stride);
+        Batch {
+            material, mesh, inst, cap: BATCH_MIN_QUADS, demand: 0, count: 0, prev: 0, lay,
+            vbuf: vec![0; vs * BATCH_MIN_QUADS * 4], abuf: vec![0; as_ * BATCH_MIN_QUADS * 4],
+            lo: [f32::MAX; 3], hi: [f32::MIN; 3],
+        }
+    }
+
+    pub fn layout_ok(&self) -> bool {
+        self.lay.ok
+    }
+
+    // Platz für mindestens want Vierecke (neues, größeres Netz; dieselbe Instanz) -> true, wenn neu angelegt
+    pub fn grow(&mut self, want: usize) -> bool {
+        if want <= self.cap {
+            return false;
+        }
+        let cap = want.max(self.cap * 2).max(BATCH_MIN_QUADS);
+        let (mesh, lay) = batch_mesh(cap, &self.material);
+        let mut rs = RenderingServer::singleton();
+        rs.instance_set_base(self.inst, mesh.get_rid());
+        self.mesh = mesh;
+        self.lay = lay;
+        self.cap = cap;
+        self.prev = 0; // das neue Netz ist leer
+        self.vbuf = vec![0; self.lay.v_stride * cap * 4];
+        self.abuf = vec![0; self.lay.a_stride * cap * 4];
+        true
+    }
+
+    pub fn begin(&mut self) {
+        self.count = 0;
+        self.lo = [f32::MAX; 3];
+        self.hi = [f32::MIN; 3];
+    }
+
+    // Fläche(n) eines Elements in Weltkoordinaten anhängen (Kreuz 102: zwei Vierecke) -> false, wenn kein Platz
+    pub fn push(&mut self, q: &Quad, xf: &Transform3D) -> bool {
+        let quads = q.corners / 4;
+        if !self.lay.ok || self.count + quads > self.cap {
+            return false;
+        }
+        let l = &self.lay;
+        let c = q.color;
+        let bright = c[0].max(c[1]).max(c[2]).max(1.0);
+        let rgba = [c[0] / bright, c[1] / bright, c[2] / bright, c[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let first = self.count * 4;
+        for k in 0..q.corners {
+            let p = q.pos[k];
+            let w = *xf * Vector3::new(p[0], p[1], p[2]);
+            let v = [w.x, w.y, w.z];
+            for a in 0..3 {
+                self.lo[a] = self.lo[a].min(v[a]);
+                self.hi[a] = self.hi[a].max(v[a]);
+            }
+            let vo = (first + k) * l.v_stride + l.v_off;
+            for a in 0..3 {
+                self.vbuf[vo + a * 4..vo + a * 4 + 4].copy_from_slice(&v[a].to_le_bytes());
+            }
+            let ao = (first + k) * l.a_stride;
+            self.abuf[ao + l.color_off..ao + l.color_off + 4].copy_from_slice(&rgba);
+            let uv = q.uv[k % 4];
+            self.abuf[ao + l.uv_off..ao + l.uv_off + 4].copy_from_slice(&uv[0].to_le_bytes());
+            self.abuf[ao + l.uv_off + 4..ao + l.uv_off + 8].copy_from_slice(&uv[1].to_le_bytes());
+            self.abuf[ao + l.uv2_off..ao + l.uv2_off + 4].copy_from_slice(&bright.to_le_bytes());
+        }
+        self.count += quads;
+        true
+    }
+
+    // Benutztes in die Puffer schreiben (der Rest des vorigen Bilds wird zu Dreiecken ohne Fläche), Hülle, Sichtbarkeit.
+    // -> 1, wenn das Bündel in diesem Bild gezeichnet wird
+    pub fn flush(&mut self, rs: &mut Gd<RenderingServer>) -> i64 {
+        let n = self.count.max(self.prev);
+        if n == 0 {
+            return 0;
+        }
+        let l = &self.lay;
+        if self.prev > self.count {
+            let (v0, v1) = (self.count * 4 * l.v_stride, self.prev * 4 * l.v_stride);
+            self.vbuf[v0..v1].fill(0);
+            let (a0, a1) = (self.count * 4 * l.a_stride, self.prev * 4 * l.a_stride);
+            self.abuf[a0..a1].fill(0);
+        }
+        let rid = self.mesh.get_rid();
+        rs.mesh_surface_update_vertex_region(rid, 0, 0, &PackedByteArray::from(&self.vbuf[..n * 4 * l.v_stride]));
+        rs.mesh_surface_update_attribute_region(rid, 0, 0, &PackedByteArray::from(&self.abuf[..n * 4 * l.a_stride]));
+        let drawn = self.count > 0;
+        if drawn {
+            let (lo, hi) = (self.lo, self.hi);
+            let aabb = Aabb::new(Vector3::new(lo[0], lo[1], lo[2]), Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]));
+            rs.instance_set_custom_aabb(self.inst, aabb.grow(0.01));
+        }
+        rs.instance_set_visible(self.inst, drawn);
+        self.prev = self.count;
+        drawn as i64
+    }
+
+    pub fn free(&mut self) {
+        RenderingServer::singleton().free_rid(self.inst);
+    }
+}
