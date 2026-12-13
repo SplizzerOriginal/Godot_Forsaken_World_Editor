@@ -10,7 +10,7 @@ extends SceneTree
 # --expect-existing (Konten und Figuren bleiben); Neustart-, Wiederverbinden- und Lasttest (je mit
 # eigenem Server). --full: Login-, Figuren-, Welt- und Wiederverbinden-Test zusätzlich mit Vulkan
 # und GL (Fenster) sowie auf Englisch und Französisch - die ganze Test-Routine, gut 1 h.
-# --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, licht, bot, login, figuren, welt, lauf, neustart,
+# --only: nur diese Tests (npc, fertigkeiten, statuseffekte, quests, gegenstaende, kollision, licht, grafik, bot, login, figuren, welt, lauf, neustart,
 # wiederverbinden, last, klassen: Startfertigkeiten aller Klassen und Stadtportal mit eigenem Server). lauf: Lauf-Test über s9 (B12,
 # ohne Fenster) mit WALK_FRAME_LIMIT als Grenze für das längste Bild - fängt Hänger des Hauptthreads (z.B. Wegsuchen am Stück);
 # danach Weltwechsel nach s31 und zurück (P5-A: die alte Welt muss frei werden).
@@ -52,6 +52,7 @@ const TESTS = {
 	"last": ["res://game/tests/load_test.gd", "LAST-TEST OK", 500, false, false],
 	"klassen": ["res://game/tests/class_test.gd", "KLASSEN-TEST OK", 400, false, false],
 	"licht": ["res://game/tests/light_test.gd", "LICHT-TEST OK", 200, false, false],
+	"grafik": ["res://game/tests/renderer_test.gd", "GRAFIK-TEST OK", 120, false, false],
 }
 
 var port = DEFAULT_PORT
@@ -134,6 +135,7 @@ func _run() -> void:
 	await _test("kollision", "ohne Fenster", [])
 	for v in variants: # Licht (Licht-Fahrplan): ohne Fenster Rechnungen, mit Fenster auch Pixel und Schatten
 		await _test("licht", v, [])
+	await _test("grafik", "ohne Fenster", []) # Renderer-Wahl beim Start (Vulkan-Wächter, gemerkte Wahl, Effekt-Vorrat)
 
 	# gemeinsamer Server: Bot und die Client-Tests
 	if _wanted_any(["bot", "login", "figuren", "welt", "lauf"]):
