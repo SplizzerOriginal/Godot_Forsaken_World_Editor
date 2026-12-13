@@ -14,6 +14,9 @@ extends RefCounted
 #                               textures, error); null wenn die Erweiterung fehlt
 #   spawn_from_pack(Paket, GfxPath[, Texturen])  wie spawn für eine GFX aus dem Paket (Pfad wie unter gfx\, Groß / klein
 #                               und \ / egal); null wenn sie nicht im Paket ist
+#   open_group(Gruppe)          Paket einer Gruppe aus der Leiste EXPORT (X2: PACK_DIR/<Gruppe>.fwgx, GROUPS) -> FwGfxPack,
+#                               einmal geöffnet und behalten; null wenn es fehlt, unlesbar ist oder die Erweiterung fehlt
+#                               (Grund: group_error(Gruppe)). close_groups() vergisst sie (neuer Export im Editor).
 #   release()                   Shader und Materialien freigeben (Weltwechsel, Ende)
 # Materialien: ein fester Shader je Mischmodus (additiv / Alpha) und Tiefentest, durch dieselben Nachbearbeitungen wie die
 # Knoten-GFX (gfx_parser.gd add_gfx_alpha: GFX_Alpha, SrcBlend ONE, Pixel-Shader-Platz, sRGB-Mischen unter Vulkan, Nebel
@@ -26,11 +29,15 @@ extends RefCounted
 const RUNTIME = "FwGfxRuntime"
 const PLAYER = "FwGfxPlayer"
 const PACK = "FwGfxPack"
+const PACK_DIR = "res://ECM_Import/GFX_Pakete" # schreibt Export/client_gfx.gd, kommt ins Daten-Paket
+const PACK_EXT = "fwgx"
+const GROUPS = ["fertigkeiten", "uebrige"]
 const Parser = preload("../GFX/gfx_parser.gd")
 const Sources = preload("../GFX/gfx_sources.gd")
 
 static var _shaders = {} # "add|z" -> Shader
 static var _materials = {} # Hash des Kompilats -> [ShaderMaterial je Element]
+static var _groups = {} # Gruppe -> FwGfxPack oder Text (warum nicht)
 
 const SHADER = """shader_type spatial;
 render_mode %s, depth_draw_opaque, cull_disabled, unshaded%s;
@@ -93,6 +100,33 @@ static func open_pack(data: PackedByteArray) -> RefCounted:
 	var pack: RefCounted = ClassDB.instantiate(PACK)
 	pack.open(data)
 	return pack
+
+static func group_path(group: String) -> String:
+	return PACK_DIR.path_join("%s.%s" % [group, PACK_EXT])
+
+static func open_group(group: String) -> RefCounted:
+	if not _groups.has(group):
+		var path = group_path(group)
+		if not ClassDB.class_exists(PACK):
+			_groups[group] = "native Laufzeit nicht geladen"
+		elif not FileAccess.file_exists(path):
+			_groups[group] = path + " fehlt (Leiste EXPORT, Schritt GFX-Pakete)"
+		else:
+			var pack: RefCounted = ClassDB.instantiate(PACK)
+			if pack.open(FileAccess.get_file_as_bytes(path)):
+				_groups[group] = pack
+				if str(pack.error()) != "":
+					push_warning("%s: %s" % [path, pack.error()])
+			else:
+				_groups[group] = "%s: %s" % [path, pack.error()]
+	return _groups[group] if _groups[group] is RefCounted else null
+
+static func group_error(group: String) -> String:
+	var g = _groups.get(group, "")
+	return g if g is String else str(g.error())
+
+static func close_groups() -> void:
+	_groups.clear()
 
 static func spawn_from_pack(pack: RefCounted, gfx_path: String, textures: Callable = Callable()) -> Node3D:
 	if pack == null or not available():

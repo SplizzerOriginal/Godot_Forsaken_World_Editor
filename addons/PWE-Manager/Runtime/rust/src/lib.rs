@@ -12,7 +12,8 @@
 //   compile_gfx(Text)           .gfx-Text -> {ok, data (Kompilat), problems, notes, elements} (N2)
 //   read_gfx(Text)              .gfx-Text -> verlustfreies Modell als Dictionary (E1, Aufbau in model.rs)
 //   write_gfx(Modell)           Modell -> .gfx-Text in Original-Syntax (E2); compile_model(Modell) wie compile_gfx
-//   build_pack({Pfad: Text})    viele GFX -> ein Paket (X1, Format in pack.rs); Klasse FwGfxPack öffnet Pakete
+//   build_pack({Pfad: Text})    viele GFX -> ein Paket (X1, Format in pack.rs); Klasse FwGfxPack öffnet Pakete,
+//                               FwGfxPackBuilder baut eines Stück für Stück (X2, Leiste EXPORT)
 //   bench_eval(Kompilat, Bilder) Zeit der reinen Auswertung (µs), image_diff(a, b, ...) Bildvergleich für die Tests
 // Alle Funktionen sind statisch; die Klasse läuft auch im Editor (tool), damit die GFX-Werkbank (E3) sie nutzen kann.
 // =====================================================================================================================
@@ -126,6 +127,51 @@ impl FwGfxPack {
             self.cache.insert(i, prog);
         }
         Ok(self.cache[&i].clone())
+    }
+}
+
+// Paket nach und nach bauen (X2, Leiste EXPORT): add() übersetzt eine GFX sofort und behält nur das Kompilat - der Text
+// aller 17.424 GFX (210 MB) liegt nie zugleich im Speicher; finish() schreibt das Paket (pack.rs).
+#[derive(GodotClass)]
+#[class(tool, init, base = RefCounted)]
+pub struct FwGfxPackBuilder {
+    base: Base<RefCounted>,
+    progs: Vec<(String, program::Program)>,
+    seen: std::collections::HashSet<u64>,
+}
+
+#[godot_api]
+impl FwGfxPackBuilder {
+    /// .gfx-Text übersetzen und aufnehmen -> leer = im Paket; sonst die Gründe, warum die GFX (noch) nicht nativ läuft.
+    /// Ein Pfad, der schon drin ist (Groß / klein und \ / egal), bleibt beim ersten: ["doppelt"].
+    #[func]
+    fn add(&mut self, path: GString, text: GString) -> PackedStringArray {
+        let path = path.to_string();
+        if self.seen.contains(&pack::path_hash(&path)) {
+            let mut d = PackedStringArray::new();
+            d.push(&GString::from("doppelt"));
+            return d;
+        }
+        let c = compile::compile(&text.to_string());
+        if !c.problems.is_empty() {
+            return c.problems.iter().map(GString::from).collect();
+        }
+        self.seen.insert(pack::path_hash(&path));
+        self.progs.push((path, c.program));
+        PackedStringArray::new()
+    }
+
+    /// GFX im Paket bisher
+    #[func]
+    fn count(&self) -> i64 {
+        self.progs.len() as i64
+    }
+
+    /// Paket schreiben (Bauer bleibt gefüllt)
+    #[func]
+    fn finish(&self) -> PackedByteArray {
+        let refs: Vec<(&str, &program::Program)> = self.progs.iter().map(|(p, g)| (p.as_str(), g)).collect();
+        PackedByteArray::from(pack::write(&refs))
     }
 }
 
