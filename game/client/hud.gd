@@ -1475,7 +1475,7 @@ func _on_buff_hover(kind: String, idx: int) -> void:
 	if c.has_meta("list"):
 		for e in _buff_lists.get(str(c.get_meta("list")), []):
 			lines.append("%s  %s" % [buffs.title(int(e[0])).replace("[", "[lb]"), buff_time_text(int(e[2]))[0]])
-	elif c.get_meta("buff", null) != null:
+	elif c.has_meta("buff") and c.get_meta("buff") != null: # get_meta mit null als Vorgabe meldet einen Fehler, wenn sie fehlt
 		var e: Array = c.get_meta("buff")
 		var text = buffs.desc(int(e[0]))
 		lines.append(buffs.bbcode(text) if text != "" else str(int(e[0])))
