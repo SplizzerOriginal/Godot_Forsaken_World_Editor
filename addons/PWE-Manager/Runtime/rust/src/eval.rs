@@ -289,7 +289,9 @@ pub fn evaluate(d: &Decal, active: f32, global_loop: f32, cam: V3, out: &mut Qua
     } else {
         None
     };
-    let normal_board = if d.kind == 101 && !rot_from_view {
+    // MatchSurface: kein Kamera-Billboard (gfx_universal_decal.gd BILLBOARD_NORMAL)
+    let surface = d.has(EL_SURFACE);
+    let normal_board = if d.kind == 101 && !rot_from_view && !surface {
         let look = sub(cam, add(target, offset));
         if length(look) > 0.001 {
             let look = normalize(look);
@@ -311,7 +313,21 @@ pub fn evaluate(d: &Decal, active: f32, global_loop: f32, cam: V3, out: &mut Qua
     let sx = (1.0 + scale_off[0]).max(0.0);
     let sy = (1.0 + scale_off[1]).max(0.0);
     let (rs, rc) = rot_z.sin_cos();
-    let rotate = rot_z.abs() > 0.0001;
+    let rotate = !surface && rot_z.abs() > 0.0001;
+    // MatchSurface (gfx_universal_decal.gd SURFACE): Breite nach rechts, Höhe nach vorn auf dem Boden, um Rad_2D (CtrlType 101)
+    // gedreht; SurfaceUseParentDir dazu die waagrechte Richtung des Keypoints
+    let (ss, sc) = if surface {
+        let mut a = rot_z;
+        if d.has(EL_SURFACE_PARENT_DIR) {
+            let fz = qrot(q0, [0.0, 0.0, 1.0]);
+            if (fz[0] * fz[0] + fz[2] * fz[2]).sqrt() > 0.0001 {
+                a += fz[0].atan2(fz[2]);
+            }
+        }
+        a.sin_cos()
+    } else {
+        (0.0, 1.0)
+    };
     for k in 0..out.corners {
         let uv = CORNER_UV[k % 4];
         let mut lp: V3 = [0.0; 3];
@@ -333,7 +349,7 @@ pub fn evaluate(d: &Decal, active: f32, global_loop: f32, cam: V3, out: &mut Qua
         if k >= 4 {
             lp = [0.0, lp[1], -lp[0]]; // zweite Fläche des Kreuzes in der Ebene ZY
         }
-        lp = qrot(q0, lp);
+        lp = if surface { [lp[0] * sc + lp[1] * ss, 0.0, -lp[0] * ss + lp[1] * sc] } else { qrot(q0, lp) };
         for (vk, c, s) in &orbit_rot {
             lp = add(add(mul(lp, *c), mul(cross(*vk, lp), *s)), mul(*vk, dot(*vk, lp) * (1.0 - c)));
         }

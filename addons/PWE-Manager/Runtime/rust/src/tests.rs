@@ -217,6 +217,35 @@ fn evaluates_sample() {
     assert_eq!(b.shift, [0.0, 0.0, 0.002]); // Element 2
 }
 
+// MatchSurface (C1c, gfx_universal_decal.gd SURFACE): die Fläche liegt in der Ebene XZ, Breite nach rechts, Höhe nach vorn,
+// CtrlType 101 dreht auf dem Boden; 101 dreht sich dann nicht zur Kamera
+#[test]
+fn match_surface() {
+    let c = compile(&SAMPLE.replace("MatchSurface: 0", "MatchSurface: 1"));
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    let a = &p.decals[0];
+    assert!(a.has(EL_SURFACE) && !a.has(EL_SURFACE_PARENT_DIR));
+    let mut q = Quad::default();
+    eval::evaluate(a, 100.0, p.global_loop, [0.0, 0.0, 10.0], &mut q);
+    assert_eq!(q.pos[0], [-1.0, 1.0, 0.75 + 0.001]);
+    assert_eq!(q.pos[2], [1.0, 1.0, -0.25 + 0.001]);
+    eval::evaluate(a, 350.0, p.global_loop, [0.0, 0.0, 10.0], &mut q); // 101: pi/4 gedreht, bleibt auf dem Boden
+    for k in 0..4 {
+        assert!((q.pos[k][1] - 1.0).abs() < 1e-5, "{:?}", q.pos);
+    }
+    assert!((q.pos[0][0] - (-1.0f32 * (std::f32::consts::FRAC_PI_4).cos() + 0.75 * (std::f32::consts::FRAC_PI_4).sin())).abs() < 1e-4);
+    let b = &p.decals[1];
+    let flat = SAMPLE.replace("GFXELEMENTID: 101\nName: Blitz", "GFXELEMENTID: 101\nName: Blitz\nMatchSurface: 1");
+    let cb = compile(&flat);
+    let b2 = &cb.program.decals[1];
+    assert!(!b.has(EL_SURFACE) && b2.has(EL_SURFACE));
+    eval::evaluate(b2, 0.0, cb.program.global_loop, [10.0, 0.0, 0.0], &mut q);
+    for k in 0..4 {
+        assert!(q.pos[k][1].abs() < 1e-5, "liegt trotz Kamera auf der x-Achse: {:?}", q.pos);
+    }
+}
+
 #[test]
 fn text_roundtrip() {
     let g = text::parse(SAMPLE);

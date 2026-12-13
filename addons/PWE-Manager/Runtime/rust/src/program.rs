@@ -17,6 +17,8 @@ pub const EL_V_REV: u32 = 1024;
 pub const EL_UV_EXCHG: u32 = 2048;
 pub const EL_NO_FADE: u32 = 4096; // CanDoFadeOut 0: beim Ausblenden sofort weg (A3DGFXEx::SetFadingOut)
 pub const EL_ZERO_SPAN: u32 = 8192; // Keypoints ohne Dauer (total ist dann Start + 3000 ms Ersatz, das Ende aber der Start)
+pub const EL_SURFACE: u32 = 16384; // MatchSurface: liegt auf dem Boden (Ebene XZ der GFX) statt in der Ebene der Keypoint-Richtung
+pub const EL_SURFACE_PARENT_DIR: u32 = 32768; // SurfaceUseParentDir: Drehung auf dem Boden aus der Keypoint-Richtung
 
 // GlobalLoopTime beim Einmal-Abspielen: kein Neustart (gfx_data_node.gd NO_LOOP_MS)
 pub const NO_LOOP_MS: f32 = 1.0e9;

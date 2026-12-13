@@ -109,9 +109,6 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
     if truthy("Warp") {
         problems.push(format!("{}: Warp (Hitzeflimmern) noch nicht nativ", label));
     }
-    if truthy("MatchSurface") {
-        problems.push(format!("{}: MatchSurface (auf dem Boden) noch nicht nativ", label));
-    }
     if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
         problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
     }
@@ -189,7 +186,9 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
             | bit(truthy("VReverse"), EL_V_REV)
             | bit(truthy("UVExchg"), EL_UV_EXCHG)
             | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
-            | bit(total0 <= start && !endless, EL_ZERO_SPAN),
+            | bit(total0 <= start && !endless, EL_ZERO_SPAN)
+            | bit(truthy("MatchSurface"), EL_SURFACE)
+            | bit(truthy("SurfaceUseParentDir"), EL_SURFACE_PARENT_DIR),
         start,
         total,
         // fehlende Hauptparameter: GLSL-Standard 0 (Universal-Shader ohne Ersatzwert)
