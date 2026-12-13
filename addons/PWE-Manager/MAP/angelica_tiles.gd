@@ -14,6 +14,8 @@ extends Node3D
 # Building_Range (visibility_range der Gebäude-Netze, 0 = ohne).
 # Signal tile_loaded(Kachel) nach dem Einhängen (z.B. für die Sichtweite), tile_freed(Schlüssel).
 # share_hook (Callable, PackedScene): vor dem Instanzieren aufgerufen (world_screen.gd: gemeinsamer Shader-Vorrat).
+# tile_hook (Callable, Kachel): nach dem Instanzieren, vor dem Einhängen auf dem Hauptthread (world_screen.gd: native
+# Karten-GFX gegen Platzhalter, Performance-Fahrplan 3 C1d).
 # Verdecker der Kachel (angelica_occluders.gd, Occlusion Culling): beim Einhängen auf dem Hauptthread angelegt.
 # ====================================================
 
@@ -67,6 +69,7 @@ const FLAT_PARTS = ["Kollision", "KollisionGebaeude", "Terrain"] # Teile, deren 
 var focus: Node3D = null # Spiel: die eigene Figur (sonst focus_point, sonst die Kamera)
 var focus_point = null # Vector3 solange es keine Figur gibt (Ladebildschirm: der Startpunkt)
 var share_hook: Callable = Callable()
+var tile_hook: Callable = Callable() # Kachel -> nach dem Instanzieren (siehe oben)
 var loaded = {} # Schlüssel -> Kachel-Knoten
 var _jobs = {} # Schlüssel -> Job von angelica_tile_loader.gd (lädt in dessen Threads)
 var _next = 0.0
@@ -248,6 +251,8 @@ func _attach(key: String, scene: PackedScene, staged: bool) -> void:
 		share_hook.call(scene)
 	var t1 = Time.get_ticks_usec()
 	var tile = scene.instantiate()
+	if tile_hook.is_valid():
+		tile_hook.call(tile)
 	var units = _take_units(tile) if staged else []
 	var t2 = Time.get_ticks_usec()
 	_insert(key, tile, units, staged, t0, t1, t2)

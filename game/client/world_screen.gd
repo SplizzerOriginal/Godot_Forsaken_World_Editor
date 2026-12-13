@@ -103,6 +103,7 @@ const ITEM_DESC = "res://addons/PWE-Manager/Data/angelica_itemdesc.gd" # Tooltip
 const PRECINCT = "res://addons/PWE-Manager/Data/angelica_precinct.gd"
 const Renderer = preload("renderer.gd")
 const GFX_REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd" # Stand des GFX-Codes, Neubau veralteter GFX (B10)
+const NATIVIZED_META = &"fx_nativ" # Kachel: native Karten-GFX schon gegen Platzhalter getauscht (C1d)
 const GFX_PARSER = "res://addons/PWE-Manager/GFX/gfx_parser.gd" # gemeinsamer Shader-Vorrat (Performance-Fahrplan P1)
 # statische GFX-Vorräte, die beim Weltwechsel frei werden (P5-A)
 const Fog = preload("fog.gd")
@@ -317,6 +318,7 @@ var prewarmed = 0 # hinter dem Ladebildschirm vorgewärmte GFX-Szenen (nur GL, T
 var _dice_hint = {} # Hinweis-Modell eines Quest-Würfels: {node, pos, end ms} (B22)
 var _mine_glow = {} # NPC-ID eines Quest-Sammelpunkts -> sein Glitzer-GFX (B10; Knoten oder Griff, attack_fx.spawn_on)
 var _waiting = {} # .ecm -> NPC-IDs, die auf das Modell warten
+var _native_scenes = {} # Modell-Szene -> dieselbe mit Platzhaltern für native CoGfx (_native_scene, C1d)
 var _ring = null # GFX des Zielrings (_update_ring): Knoten oder Griff des Effekt-Managers (attack_fx.spawn)
 var _ring_idx = -1 # welche der RING_COUNT
 var soul_fx # soul_fx.gd: Seelen-Kugeln
@@ -751,6 +753,7 @@ func _load() -> String:
 	if tiles != null:
 		# Kacheln um den Startpunkt (Lade-Thread, je Bild eine eingehängt); mit ihnen kommt die Kollision
 		tiles.share_hook = _share_shaders
+		tiles.tile_hook = _nativize_tile
 		tiles.tile_loaded.connect(_on_tile_loaded)
 		tiles.Stage_Budget_Us = 0 # hinter dem Ladebildschirm jede Kachel auf einmal
 		apply_sight(int(login.settings.value("sight")))
@@ -841,6 +844,12 @@ func _load() -> String:
 		warnings.append(aerr)
 	else:
 		attack_fx.prewarm(player.model, _actions(own_equip)) # GFX der eigenen Angriffe (sonst ruckelt der erste)
+		# native Karten-GFX und CoGfx (eigene Figur samt Waffen, schon geladene Kacheln) gegen Platzhalter (C1d); danach baut
+		# die Fabrik Waffen gleich so
+		attack_fx.nativize_tree(map_root)
+		attack_fx.nativize_tree(player.model)
+		if factory != null:
+			factory.nativize = attack_fx.nativize_scene
 		_scan_map_gfx()
 	_lt("Angriffs-GFX")
 	player.manual_move.connect(_on_manual_move)
@@ -1487,7 +1496,7 @@ func _add_npc(e) -> void:
 			pending = true
 			_queue_build(ecm, id)
 	var n = WorldNpc.new()
-	n.setup(e, i, scene, npc_data.display_name(i, int(e[6])), npc_data.name_color(i, int(e[6])), pending)
+	n.setup(e, i, _native_scene(scene), npc_data.display_name(i, int(e[6])), npc_data.name_color(i, int(e[6])), pending)
 	add_child(n)
 	npcs[id] = n
 	if quest_data != null and quest_data.tasks != null and i["npc"]:
@@ -1567,7 +1576,7 @@ func _process(delta: float) -> void:
 		for id in _waiting.get(key, []):
 			var n = npcs.get(id)
 			if n != null and is_instance_valid(n):
-				n.set_model(scene, float(npc_data.info(n.tid)["scale"]))
+				n.set_model(_native_scene(scene), float(npc_data.info(n.tid)["scale"]))
 		_waiting.erase(key)
 	while _build_queue.is_empty() and not _gfx_queue.is_empty() and (Time.get_ticks_usec() - t0 < BUILD_BUDGET_US):
 		_refresh_map_gfx(_gfx_queue.pop_front())
@@ -1656,10 +1665,26 @@ func _scan_map_gfx(top: Node = null) -> void:
 		if seen[p]:
 			_map_gfx[p].append(n)
 
+# Kachel vor dem Einhängen (angelica_tiles.gd tile_hook, Hauptthread): native Karten-GFX gegen Platzhalter (C1d). Kacheln
+# von vor dem Effekt-Manager holt _on_tile_loaded nach (einmal je Kachel)
+func _nativize_tile(tile: Node3D) -> void:
+	if attack_fx != null and attack_fx.fx != null and not tile.has_meta(NATIVIZED_META):
+		tile.set_meta(NATIVIZED_META, true)
+		attack_fx.nativize_tree(tile)
+
+# Modell-Szene eines NPCs mit nativen CoGfx -> Szene mit Platzhaltern (je Szene einmal, attack_fx.gd nativize_scene, C1d)
+func _native_scene(scene: PackedScene) -> PackedScene:
+	if scene == null or attack_fx == null or attack_fx.fx == null:
+		return scene
+	if not _native_scenes.has(scene):
+		_native_scenes[scene] = attack_fx.nativize_scene(scene)
+	return _native_scenes[scene]
+
 # Nachgeladene Kachel (P5-D): ihre Karten-Effekte aus einem älteren Import wie beim Laden der Map merken
 func _on_tile_loaded(tile: Node3D) -> void:
 	anim_lod.add_models(tile.get_node_or_null("Objects/Models"))
 	if attack_fx != null:
+		_nativize_tile(tile)
 		_scan_map_gfx(tile)
 
 # Karten-Effekt mit dem aktuellen GFX-Code neu bauen und alle seine Instanzen tauschen (Lage, Tempo, Alpha, Tageszeit,

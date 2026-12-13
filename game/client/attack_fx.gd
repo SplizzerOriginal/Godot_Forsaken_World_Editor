@@ -40,6 +40,8 @@ extends Node3D
 # Verwandlung, Seelen-Wirbel) ebenso - dann ist das Ergebnis ein Griff statt eines Knotens; attached() / detach() behandeln
 # beides gleich (die Welt-GFX in world_screen.gd, soul_fx.gd und water_waves.gd ebenso). Eine an Figur oder Knochen gebundene
 # GFX ist mit dem Knoten unsichtbar (FwGfxManager wie ein Kind-Knoten) und endet mit ihm.
+# C1d: nativize_scene / nativize_tree tauschen native Karten-GFX und CoGfx (Modelle, Waffen) gegen Platzhalter
+# (Runtime/fw_gfx_slot.gd), die über fx spielen; fx ist dafür der Manager der Platzhalter (fw_gfx_slot.gd manager).
 # ====================================================
 
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -62,6 +64,7 @@ const WorldTrail = preload("res://addons/PWE-Manager/GFX/gfx_world_trail.gd") # 
 const CoGfx = preload("res://addons/PWE-Manager/ECM/ecm_cogfx.gd") # Lage am Haken (tran_matrix), Knochen-Maßstab
 const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd") # native Laufzeit (C1b)
 const NATIVE_RESERVE = 2 # Netze je vorgewärmter nativer GFX im Vorrat des Managers
+const Slot = preload("res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd") # Platzhalter nativer GFX in Szenen (C1d)
 
 var importer = null # ecm_importer.gd (runtime)
 var _att_script: Script = null
@@ -85,6 +88,8 @@ var fx: Node3D = null # FwGfxManager dieser Welt (setup), null = alles als Knote
 var _native = {} # GfxPath -> true (über fx) / false (Knoten-Szene)
 var native_played = 0 # über fx abgespielte GFX (Test)
 var attached_bone = "" # Knochen, an den attach zuletzt gehängt hat ("" = an Modell / Figur; Test)
+var nativized = 0 # in Bäumen gegen Platzhalter getauschte GFX (Karten-GFX, CoGfx der eigenen Figur; Test)
+var nativized_scenes = 0 # Modell- / Waffen-Szenen mit Platzhaltern neu gepackt (Test)
 
 
 func setup(data_root: String) -> String:
@@ -97,7 +102,33 @@ func setup(data_root: String) -> String:
 		fx = FwGfx.new_manager()
 		if fx != null:
 			add_child(fx)
+			Slot.manager = fx
 	return ""
+
+func _exit_tree() -> void:
+	if fx != null and Slot.manager == fx:
+		Slot.manager = null
+
+# Native GFX einer Szene (CoGfx eines Modells / einer Waffe) gegen Platzhalter -> neue Szene (ohne native dieselbe)
+func nativize_scene(packed: PackedScene) -> PackedScene:
+	if fx == null or packed == null:
+		return packed
+	_prewarming = true # gehört zum Laden der Szene (Vorlage samt Vorrat)
+	var out = FwGfx.nativize_scene(packed, native)
+	_prewarming = false
+	if out != packed:
+		nativized_scenes += 1
+	return out
+
+# Native GFX in einem Baum (Kachel der Karte, Modell der eigenen Figur) gegen Platzhalter -> Anzahl
+func nativize_tree(root: Node) -> int:
+	if fx == null or root == null:
+		return 0
+	_prewarming = true
+	var n = FwGfx.nativize_tree(root, native)
+	_prewarming = false
+	nativized += n
+	return n
 
 # GFX über den Effekt-Manager? (im Paket und alle Texturen da; je Datei einmal geprüft, Materialien dabei angelegt)
 func native(gfx_path: String) -> bool:

@@ -92,6 +92,8 @@ var _paths = {} # Platz -> Skin-Pfad
 var _smd_cache = {} # .smd-Pfad -> read_smd
 var _ski_cache = {} # .ski-Pfad -> read_ski
 var _weapon_cache = {} # .ecm-Pfad -> PackedScene oder null
+var nativize: Callable = Callable() # PackedScene -> PackedScene: Client tauscht native CoGfx der Waffen gegen Platzhalter (C1d)
+var _nativized = {} # .ecm-Pfad -> true: Waffen-Szene schon durch nativize
 var _bon_cache = {} # .bon-Pfad -> read_bon (add_actions)
 var _ecm_cache = {} # .ecm-Pfad -> read_ecm (add_actions)
 # Eingelesene Rassen-ECM (Performance-Fahrplan P2e): die Menschen-ECM ist 5 MB Text mit 1.349 Aktionen, read_ecm brauchte bei
@@ -580,6 +582,9 @@ func _attach_weapon(rel: String, hand_hook: String, rest_bone: String, node_name
 		_weapon_cache[p] = packed
 	if _weapon_cache[p] == null:
 		return null
+	if nativize.is_valid() and not _nativized.has(p): # erst, wenn der Client seinen Effekt-Manager hat
+		_nativized[p] = true
+		_weapon_cache[p] = nativize.call(_weapon_cache[p])
 	var w: Node3D = _weapon_cache[p].instantiate()
 	ModelLight.prepare(w, ModelLight.EXTRA_EMISSIVE) # Teil der Spielerfigur: Zusatz-Leuchten wie die Skins (Licht-Fahrplan L1)
 	ModelLight.cast_shadow(w)
