@@ -8,7 +8,8 @@ extends Node
 #   Rauchtest --smoke (exportiertes Programm, Leiste EXPORT) -> Client wie unten + tests/smoke.gd (betritt die Welt)
 #   sonst    Client                                        -> Net + Session + Login im Spielstil
 #            (client/login_screen.gd; ohne Spieldaten das einfache Fenster client/client.gd); vorher der Renderer aus den
-#            Einstellungen (client/renderer.gd: anderer als der laufende -> Neustart) und die Klang-Busse (client/audio.gd)
+#            Einstellungen (client/renderer.gd: für die nächsten Starts festhalten, anderer als der laufende -> Neustart), der
+#            Vulkan-Wächter (client/vulkan_guard.gd: schwache Grafik oder kein Bild -> OpenGL) und die Klang-Busse (client/audio.gd)
 # Statt Autoloads hängen Netz und Sitzung hier, so braucht project.godot keine Einträge.
 # Exportiertes Spiel: zuerst die Zusatz-Pakete neben dem Programm (load_data_packs, PWE-Client.daten.pck mit res://ECM_Import).
 # ====================================================
@@ -22,6 +23,7 @@ const LoginScreen = preload("client/login_screen.gd")
 const Bot = preload("tests/bot.gd")
 const Smoke = preload("tests/smoke.gd")
 const Renderer = preload("client/renderer.gd")
+const VulkanGuard = preload("client/vulkan_guard.gd")
 const TEXTURE_ARRAY = "res://addons/PWE-Manager/MAP/angelica_texture_array.gd"
 const Audio = preload("client/audio.gd")
 const ResourceMonitor = preload("client/resource_monitor.gd")
@@ -54,8 +56,14 @@ func _ready() -> void:
 			Engine.max_fps = 60
 			_add(Bot.new(), "Bot")
 		_:
-			if Renderer.switch_at_start(Settings.new("client").value("renderer")):
+			var wanted_renderer = str(Settings.new("client").value("renderer"))
+			if DisplayServer.get_name() != "headless":
+				Renderer.remember(wanted_renderer) # nächster Start gleich mit dem richtigen Renderer (Performance-Fahrplan 3, L2)
+			if Renderer.switch_at_start(wanted_renderer):
 				get_tree().quit() # der neue Start mit dem gewählten Renderer übernimmt
+				return
+			if _guard_vulkan():
+				get_tree().quit() # Vulkan taugt hier nicht: der neue Start mit OpenGL übernimmt
 				return
 			Renderer.apply_vsync(bool(Settings.new("client").value("vsync")))
 			# Gelände-Arrays: Bilder nach dem Aufbau freigeben (angelica_texture_array.gd keep_images, P7 F)
@@ -71,6 +79,18 @@ func _ready() -> void:
 				_add(Client.new(), "Client")
 			if Settings.user_args().has("smoke"):
 				_add(Smoke.new(), "Smoke")
+
+# Vulkan-Wächter (client/vulkan_guard.gd): schwache Grafik -> sofort OpenGL (true: Neustart läuft); sonst wacht er die
+# ersten Sekunden über gescheiterte Bildketten
+func _guard_vulkan() -> bool:
+	var a = Renderer.process_args()
+	if not VulkanGuard.wanted(DisplayServer.get_name(), Renderer.current(), a[0], a[1]):
+		return false
+	var weak = VulkanGuard.weak_device(RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_type())
+	if weak != "" and VulkanGuard.fall_back(weak):
+		return true
+	_add(VulkanGuard.new(), "Vulkan-Waechter")
+	return false
 
 # Exportiertes Spiel: Zusatz-Pakete <Programm>.<Teil>.pck neben dem Programm laden (Leiste EXPORT, Schritt Daten-Paket,
 # Performance-Fahrplan P4-C: Godots Export packt res://ECM_Import nicht mehr selbst, das ist ~60-mal schneller). Vor allem

@@ -66,14 +66,17 @@ Aufbau
   client/music.gd         Hintergrundmusik und Umgebungsklang (CELBackMusic): Login-Musik, Gebietsmusik aus
                           precinct.clt mit Schleifen-Art, Überblenden
   client/renderer.gd      Grafik-Schnittstelle Vulkan / OpenGL: Neustart mit --rendering-method / --rendering-driver;
-                          V-Sync an / aus (Einstellung vsync)
+                          Wahl für die nächsten Starts in user://renderer_override.cfg (project.godot
+                          project_settings_override: OpenGL startet gleich); V-Sync an / aus (Einstellung vsync)
+  client/vulkan_guard.gd  Vulkan-Wächter (Performance-Fahrplan-3 L2): schwache Grafik (Software-Renderer, Intel Gen7) oder
+                          Vulkan ohne Bild (gescheiterte Bildketten in den ersten 30 s) -> Einstellung OpenGL, Neustart
   client/resource_monitor.gd Ressourcenmonitor oben links (Einstellung resmon; F11 = ausführlich, resmon_detail: Bildzeit
                           Mittel / längstes, Skripte / Physik / Zeichnen, Draw-Calls, Dreiecke, Knoten, Texturen / Puffer,
                           Effekte mit Takt, Kopien an Partikeln GPU / CPU, Animationen): VRAM (Godot), RAM des Prozesses, CPU des
                           Prozesses über alle Kerne, GPU-Auslastung (AMD: gpu_busy_percent, sonst GPU-Zeit je Bild), FPS
   client/fx_store.gd      Effekt-Vorrat: alle GFX (und Klänge) der Spieler-Fertigkeiten aller Klassen und Rassen
                           (Plugin Data/skill_gfx.json, Docs/Skill-GFX-Liste.txt), einmal beim Programmstart im Hintergrund
-                          geladen und bis zum Beenden gehalten (Vulkan; Grenze 1,9 GB VRAM)
+                          geladen und bis zum Beenden gehalten (Vulkan; Grenze 1,9 GB VRAM; aus unter 6 GB RAM / 3 GB frei)
   client/attack_fx.gd     Angriffs-Effekte: Angriffspunkte der Aktionen, Flug- und Treffer-GFX (.att), Wirkung
                           (Zahl, Leben) erst beim Einschlag; Fertigkeiten mit Zauberzeit starten ihren Angriff schon mit
                           der Aktion (launch, das Geschoss fliegt mit der Bewegung), der Treffer des Servers wird daran
@@ -98,6 +101,7 @@ Aufbau
                           "Bot-Test" in der Leiste SERVER
   tests/login_test.gd     Test des Logins im Spielstil (18 Prüfungen), braucht einen Server
   tests/char_test.gd      Test von Figurenauswahl und -erstellung, braucht einen Server
+  tests/renderer_test.gd  Test der Renderer-Wahl beim Start (Vulkan-Wächter, gemerkte Wahl, Effekt-Vorrat und RAM), ohne Server
   tests/fx_bench.gd       Effekt-Prüfstand (Performance-Fahrplan-2 P8, kein Teil von run_all): Magier Stufe 80 bei den Wildschweinen
                           in s9 zaubert Feuerball, Eispfeil, Arktische Wut, Finsterer Schutz je 3 Mal, eine Kriegerin daneben Hieb,
                           Blitzschläger, Böser Wächter; je Zauber längstes Bild, Bilder > 33 ms, Pipeline-Übersetzungen, Nachladen,

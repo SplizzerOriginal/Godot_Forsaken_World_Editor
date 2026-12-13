@@ -12,6 +12,7 @@ config_version=5
 
 config/name="PWE-Manager"
 run/main_scene="res://game/main.tscn"
+config/project_settings_override="user://renderer_override.cfg"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
