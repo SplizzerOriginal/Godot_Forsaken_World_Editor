@@ -42,6 +42,7 @@ extends Node3D
 # GFX ist mit dem Knoten unsichtbar (FwGfxManager wie ein Kind-Knoten) und endet mit ihm.
 # C1d: nativize_scene / nativize_tree tauschen native Karten-GFX und CoGfx (Modelle, Waffen) gegen Platzhalter
 # (Runtime/fw_gfx_slot.gd), die über fx spielen; fx ist dafür der Manager der Platzhalter (fw_gfx_slot.gd manager).
+# C3: fx zeichnet gebündelt je Material; warm_shaders() wärmt die feste Shader-Menge im Ladebildschirm vor.
 # ====================================================
 
 const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
@@ -90,6 +91,7 @@ var native_played = 0 # über fx abgespielte GFX (Test)
 var attached_bone = "" # Knochen, an den attach zuletzt gehängt hat ("" = an Modell / Figur; Test)
 var nativized = 0 # in Bäumen gegen Platzhalter getauschte GFX (Karten-GFX, CoGfx der eigenen Figur; Test)
 var nativized_scenes = 0 # Modell- / Waffen-Szenen mit Platzhaltern neu gepackt (Test)
+var warmed = 0 # vorgewärmte Shader-Varianten der nativen GFX (warm_shaders, Test)
 
 
 func setup(data_root: String) -> String:
@@ -108,6 +110,14 @@ func setup(data_root: String) -> String:
 func _exit_tree() -> void:
 	if fx != null and Slot.manager == fx:
 		Slot.manager = null
+
+# Feste Shader-Menge der nativen GFX vorwärmen (C3): je Shader-Variante ein Viereck 2 m vor der Kamera im nächsten Bild
+# -> Anzahl Varianten (0 ohne Manager)
+func warm_shaders(cam: Camera3D) -> int:
+	if fx == null or cam == null:
+		return 0
+	warmed = fx.warm(FwGfx.warm_materials(), cam.global_transform * Transform3D(Basis(), Vector3(0.0, 0.0, -2.0)))
+	return warmed
 
 # Native GFX einer Szene (CoGfx eines Modells / einer Waffe) gegen Platzhalter -> neue Szene (ohne native dieselbe)
 func nativize_scene(packed: PackedScene) -> PackedScene:

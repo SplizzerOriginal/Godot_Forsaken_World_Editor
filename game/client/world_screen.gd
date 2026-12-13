@@ -618,7 +618,18 @@ func _wait_fx_store() -> void:
 		await get_tree().process_frame
 	_lt("Effekt-Vorrat (%d GFX)" % int(store.counts["gfx"]))
 
+# Feste Shader-Menge der nativen GFX (Performance-Fahrplan 3, C3; Vulkan und GL): je Variante ein Viereck vor der Kamera über
+# den Bündel-Weg des Effekt-Managers - die Pipelines entstehen hinter dem Ladebildschirm statt beim ersten Zaubern (gemessen
+# Vulkan 8 Pipelines, GL ein Bild mit ~80 ms)
+func _warm_native() -> void:
+	var cam = get_viewport().get_camera_3d()
+	if attack_fx == null or cam == null or attack_fx.warm_shaders(cam) == 0:
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+
 func _prewarm_shaders() -> void:
+	await _warm_native()
 	if RenderingServer.get_current_rendering_method() != "gl_compatibility" or map_root == null:
 		return
 	var cam = get_viewport().get_camera_3d()
