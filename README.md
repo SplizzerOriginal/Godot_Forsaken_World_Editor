@@ -48,6 +48,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - Compiled effects are stored as packs: one file holds many effects with a shared list of texture paths and an index
   to find an effect by its path. All 425 effects that already run natively fit into 490 KB, open in 0.06 ms and are
   read in 1.5 µs each. A pack from an older format is refused with a clear message instead of being rebuilt at runtime.
+- The **EXPORT** dock compiles all 17,424 effects of the game data in a new step **GFX-Pakete** (11 s): one pack for
+  the skill effects and one for all others, stored in the client's data pack. Effects that cannot run natively yet stay
+  node scenes for now; a report lists each of them with its reasons and counts which effect type would unlock the most
+  effects next. The step is skipped when neither the compiler, the skill list nor `res://GFX_Edit/` changed. The
+  exported client's smoke test checks that both packs load.
 - Same picture as the node effects: 13 decal effects at 6 points in time each differ by at most 0.4 of 255 on average,
   under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per frame instead of 11.7 ms (Vulkan) and
   2.2 ms instead of 5.4 ms (OpenGL).
@@ -604,7 +609,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
   interpreter for the client's compiled Lua scripts.
 - **Data check**: compares client and server data (versions, quests, maps, spawns).
 - **Native runtime** (`Runtime/`, Rust with godot-rust/gdext, MPL-2.0): fast effect runtime for exported clients –
-  compiles `.gfx` text into a binary format and plays it natively (decals so far).
+  compiles `.gfx` text into a binary format and plays it natively (decals so far); the EXPORT dock builds the effect
+  packs for the client.
 
 ## The game (client + server, written in GDScript)
 

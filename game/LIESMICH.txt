@@ -108,7 +108,9 @@ Aufbau
                           (gfx_parser.gd read_model) für alle Fertigkeits-GFX gleich dem Dateitext und dem GDScript-Leser;
                           Schreiber und Knoten -> Modell -> Text ohne Abweichung, Inspektor-Änderungen in ihren Zeilen,
                           geänderte Fassung in res://GFX_Edit überlagert das Original (räumt danach auf); Paket übersetzter
-                          GFX (FwGfxPack: finden, abspielen, Version 1 abgelehnt); ohne Server
+                          GFX (FwGfxPack: finden, abspielen, Version 1 abgelehnt); Schritt GFX-Pakete der Leiste EXPORT im
+                          Kleinen (Export/client_gfx.gd: Gruppen, Gründe, fehlende / doppelte GFX, Stempel mit GFX_Edit,
+                          fw_gfx.gd open_group); ohne Server
   tests/native_compare.gd Bildvergleich Knoten-GFX <-> native Laufzeit (Performance-Fahrplan-3 N2), mit Fenster: 13 Decal-GFX
                           je 6 Zeitpunkte, Rauschen mit Amplitude 0; --bench: 300 Kopien, Bildzeit und Anlegen; in run_all
                           als "nativbild" (nur mit Fenster: --full oder --variant=)
@@ -162,8 +164,8 @@ Aufbau
                           misst Bildzeiten und die teuersten eingehängten Teile
                           --frame-limit=<ms> prüft das längste Bild (run_all: 150 ms ohne Fenster)
   tests/run_all.gd        alle Tests nacheinander mit Bericht (siehe "Alle Tests")
-  tests/smoke.gd          Rauchtest des exportierten Programms (Rolle --smoke von main.gd: Konto, Figur, Welt s9, NPCs
-                          mit Modell; 6 Prüfungen), braucht einen Server
+  tests/smoke.gd          Rauchtest des exportierten Programms (Rolle --smoke von main.gd: GFX-Pakete der nativen Laufzeit,
+                          Konto, Figur, Welt s9, NPCs mit Modell; 7 Prüfungen), braucht einen Server
   tests/test_server.gd, tests/test_util.gd   Hilfen: eigener Test-Server (--dir, Port), Sitzungen
 
 Starten
