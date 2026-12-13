@@ -187,6 +187,13 @@ func _leave() -> void:
 		_cache.clear()
 		_tex_builder = null # hält über texture_dest den Importer: Zyklus auflösen
 
+# Zwischenspeicher und den Zyklus über den Textur-Bauer lösen (gfx_sources.gd release: der eigene Importer außerhalb eines
+# Imports baut Texturen über _tex_builder, der ihn über texture_dest festhält - sonst bliebe alles bis zum Beenden)
+func release_caches() -> void:
+	if _stack.is_empty():
+		_cache.clear()
+		_tex_builder = null
+
 func _in_progress(path: String) -> bool:
 	for s in _stack:
 		if s[0] == path:

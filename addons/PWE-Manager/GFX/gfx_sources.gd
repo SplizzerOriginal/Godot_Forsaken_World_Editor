@@ -29,6 +29,8 @@ static func end() -> void:
 
 # Eigenen Importer freigeben (sonst hielte er Skripte und Ressourcen bis zum Beenden fest)
 static func release() -> void:
+	if _default != null and _default.has_method("release_caches"):
+		_default.release_caches()
 	_default = null
 
 # Spieldaten-Ordner der Leiste ECM-GFX-MAP (außerhalb des Editors DEFAULT_ROOT)
