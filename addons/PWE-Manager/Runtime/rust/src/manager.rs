@@ -6,7 +6,8 @@
 // (reserve() legt ihn vorab an, z.B. im Ladebildschirm). Gezeichnet wird über den RenderingServer (eine Instanz je laufender
 // GFX im Szenario der Welt), Flächen wie FwGfxPlayer (draw.rs) - gleiche Pixel. Gebündeltes Zeichnen je Material ist C3.
 // Bindung (GFX_BINDING): an die Welt (fester Ort, place() z.B. für Geschosse), an einen Node3D oder an einen Knochen
-// eines Skeleton3D, jeweils mit eigener Lage dazu; ist der Knoten weg, endet die GFX (wie ein Kind-Knoten mit seinem Vater).
+// eines Skeleton3D, jeweils mit eigener Lage dazu; ist der Knoten weg, endet die GFX (wie ein Kind-Knoten mit seinem Vater),
+// ist er unsichtbar (is_visible_in_tree, z.B. eine ausgeblendete Figur), wird sie nicht gezeichnet, läuft aber weiter.
 // Ende: einmal abgespielt (set_once: alle Elemente nach ihrer RepeatCount fertig, A3DGFXEx::TickAnimation -> Stop),
 // Lebensdauer (set_life: danach Ausblenden), Ausblenden (fade_out: löst die Bindung, die GFX bleibt stehen, läuft weiter und
 // wird über ms linear durchsichtig, Elemente mit CanDoFadeOut 0 sind sofort weg - QueueFadeOutGfx) oder stop().
@@ -62,6 +63,7 @@ struct Inst {
     fading: Option<(f64, f64)>, // (übrig, gesamt) in ms
     bind: Bind,
     world: Transform3D,
+    shown: bool, // beim letzten Rechnen gezeichnet (nicht wegen eines unsichtbaren Knotens versteckt)
 }
 
 #[derive(GodotClass)]
@@ -188,6 +190,18 @@ impl FwGfxManager {
         self.template(&path.to_string()).map(|t| self.templates[t].prog.play_speed as f64).unwrap_or(1.0)
     }
 
+    /// Länge eines Durchlaufs in ms bei Tempo 1 (GlobalLoopTime / PlaySpeed der Datei, wie gfx_data_node.gd player_length_ms)
+    #[func]
+    fn loop_length_ms(&mut self, path: GString) -> f64 {
+        let Some(t) = self.template(&path.to_string()) else {
+            return 0.0;
+        };
+        let p = &self.templates[t].prog;
+        let lp = if p.global_loop > 0.0 { p.global_loop as f64 } else { 3000.0 };
+        let speed = (p.play_speed as f64).abs();
+        if speed > 0.000001 { lp / speed } else { lp }
+    }
+
     /// GFX an einem festen Ort der Welt abspielen -> Griff, -1 = nicht im Paket / keine Welt
     #[func]
     fn play(&mut self, path: GString, xform: Transform3D) -> i64 {
@@ -309,6 +323,12 @@ impl FwGfxManager {
         self.slot(h).is_some()
     }
 
+    /// Beim letzten Rechnen gezeichnet? (false: beendet oder der gebundene Knoten ist unsichtbar)
+    #[func]
+    fn is_shown(&self, h: i64) -> bool {
+        self.slot(h).map(|i| self.insts[i].shown).unwrap_or(false)
+    }
+
     /// Alle Instanzen um delta s weiter und zeichnen (process macht das je Bild; Tests rufen es selbst)
     #[func]
     fn advance(&mut self, delta: f64) {
@@ -356,6 +376,13 @@ impl FwGfxManager {
                     ended.push(i); // gebundener Knoten weg
                     continue;
                 }
+            }
+            inst.shown = bound_visible(&inst.bind);
+            if !inst.shown {
+                if let Some(d) = inst.drawn.as_ref() {
+                    rs.instance_set_visible(d.inst, false);
+                }
+                continue;
             }
             if let Some(d) = inst.drawn.as_mut() {
                 draw_inst(&mut rs, &mut self.writer, tpl, d, inst.time_ms, inst.once, inst.alpha * fade, inst.fading.is_some(),
@@ -507,7 +534,7 @@ impl FwGfxManager {
             None => {
                 self.insts.push(Inst {
                     gen: 0, live: false, tpl: 0, drawn: None, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
-                    life_fade: 0.0, fading: None, bind: Bind::World, world: Transform3D::IDENTITY,
+                    life_fade: 0.0, fading: None, bind: Bind::World, world: Transform3D::IDENTITY, shown: false,
                 });
                 self.insts.len() - 1
             }
@@ -515,7 +542,7 @@ impl FwGfxManager {
         let gen = self.insts[i].gen.wrapping_add(1);
         self.insts[i] = Inst {
             gen, live: true, tpl: t, drawn: Some(drawn), time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
-            life_fade: 0.0, fading: None, bind, world,
+            life_fade: 0.0, fading: None, bind, world, shown: true,
         };
         // gleich zeichnen (Zeit 0), wie ein Knoten, der in diesem Bild dazukommt
         let cam = self.camera_position();
@@ -524,6 +551,10 @@ impl FwGfxManager {
         let tpl = &self.templates[t];
         if let Some(d) = inst.drawn.as_mut() {
             draw_inst(&mut rs, &mut self.writer, tpl, d, 0.0, false, 1.0, false, world, cam);
+            if !bound_visible(&inst.bind) {
+                rs.instance_set_visible(d.inst, false);
+                inst.shown = false;
+            }
         }
         ((gen as i64) << 32) | i as i64
     }
@@ -565,6 +596,15 @@ fn locate(b: &Bind) -> Option<Option<Transform3D>> {
             }
         }
         Bind::Bone(sk, bone, local) => bone_world(sk, *bone).map(|w| Some(w * *local)),
+    }
+}
+
+// Gebundener Knoten sichtbar (wie ein Kind-Knoten: unsichtbarer Vater -> unsichtbar)? Welt: immer
+fn bound_visible(b: &Bind) -> bool {
+    match b {
+        Bind::World => true,
+        Bind::Node(n, _) => n.is_instance_valid() && n.is_visible_in_tree(),
+        Bind::Bone(sk, _, _) => sk.is_instance_valid() && sk.is_visible_in_tree(),
     }
 }
 
