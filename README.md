@@ -50,6 +50,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
   2.2 ms instead of 5.4 ms (OpenGL).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
+- One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
+  plus the textures, sounds, models and sub-effects it uses. Checked on all 17,424 effects of the game data: every line
+  comes back unchanged, and the node builder reads exactly the same values. Groundwork for the GFX workbench.
 - `Runtime/bauen.sh` builds it in the official Rust container (podman) on Debian 11, so the library needs at most
   glibc 2.31 and also runs on older Linux systems such as Linux Mint 20/21. The built library is included; podman is
   only needed to change it.
