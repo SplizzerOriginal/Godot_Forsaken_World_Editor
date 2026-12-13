@@ -16,6 +16,9 @@ extends Node
 # Renderer Texturen aus Threads nicht sicher an ("Attempting to initialize the wrong RID", texture_2d_initialize "t is null"
 # - gesehen im ersten Testlauf), OpenGL hing beim Kartenlader mit Threads. Dort bleibt der Vorrat aus (mode "aus") und alles
 # lädt wie bisher beim ersten Abspielen; im Hauptthread wären es ~49 ms je Datei, ~85 s für alle.
+# Ebenfalls aus bei wenig Arbeitsspeicher (memory_ok: Rechner unter MIN_RAM_MB oder beim Start unter MIN_FREE_MB frei) -
+# Laptop des Spielers (4 GB, ~2,7 GB frei): mit Vorrat 1,9 GB RAM in 80 s, danach meldete der Intel-Treiber "out of device
+# memory" (Performance-Fahrplan 3, L-g / L2).
 # Messung (Testprojekt, Vulkan, 1730 GFX umgewandelt): ~8,5 s im Hintergrund, VRAM +290 MB (Texturen 190 MB, Puffer 65 MB),
 # RAM +1,3 GB; ohne Vorrat kostete das erste Laden einer Datei beim Zaubern im Mittel 49 ms, höchstens 286 ms.
 #   start(data_root) - Liste lesen und loslegen (einmal); scene(GfxPath) / sound(Pfad) -> geladen oder null
@@ -27,6 +30,8 @@ const IMPORTER = "res://addons/PWE-Manager/ECM/ecm_importer.gd"
 const REFRESH = "res://addons/PWE-Manager/ECM/gfx_refresh.gd"
 const BUDGET_MB = 1900 # MB belegter Grafikspeicher, darüber lädt der Vorrat nichts mehr nach (2-GB-Karten, Puffer nach oben)
 const IN_FLIGHT = 16 # gleichzeitige Lade-Aufträge (alle auf einmal: einzelne Bilder bis 150 ms)
+const MIN_RAM_MB = 6144 # Arbeitsspeicher des Rechners, darunter kein Vorrat (er kostet ~1,3 GB RAM)
+const MIN_FREE_MB = 3072 # verfügbarer Arbeitsspeicher beim Start, darunter kein Vorrat
 
 signal finished
 
@@ -34,7 +39,7 @@ var scenes = {} # GfxPath (relativ zu gfx\) -> PackedScene
 var sounds = {} # Klang-Pfad (relativ zu sfx\) -> AudioStream
 var done = false
 var started = false
-var mode = "" # "threads" (lädt) oder "aus" (ohne Fenster / OpenGL)
+var mode = "" # "threads" (lädt) oder "aus" (ohne Fenster / OpenGL / wenig Arbeitsspeicher / --fx_store=aus)
 var counts = {"gfx": 0, "sounds": 0, "outdated": 0, "missing": 0, "failed": 0, "budget": 0}
 var total = 0 # Einträge der Liste (GFX + Klänge)
 var ms = 0 # Dauer bis fertig
@@ -53,7 +58,11 @@ func start(data_root: String) -> String:
 		return ""
 	started = true
 	_t0 = Time.get_ticks_msec()
-	mode = "threads" if threads_ok() and not "--fx_store=aus" in OS.get_cmdline_user_args() else "aus" # Vergleich: Prüfstand P8
+	var mem = OS.get_memory_info()
+	mode = "threads" if threads_ok() and memory_ok(mem) and not "--fx_store=aus" in OS.get_cmdline_user_args() else "aus" # P8
+	if threads_ok() and not memory_ok(mem):
+		print("Effekt-Vorrat aus: wenig Arbeitsspeicher (%d MB, davon %d MB frei)" % [int(mem.get("physical", -1)) / 1048576,
+			int(mem.get("available", -1)) / 1048576])
 	if mode == "aus":
 		done = true
 		finished.emit()
@@ -97,6 +106,14 @@ func progress() -> float:
 # Laden in Threads möglich? (Vulkan mit Fenster, wie MAP/angelica_tiles.gd threads_ok)
 static func threads_ok() -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+
+# Genug Arbeitsspeicher für den Vorrat? (OS.get_memory_info(): physical / available in Byte, -1 = unbekannt)
+static func memory_ok(info: Dictionary) -> bool:
+	var physical = int(info.get("physical", -1))
+	var available = int(info.get("available", -1))
+	if physical > 0 and physical < MIN_RAM_MB * 1048576:
+		return false
+	return available <= 0 or available >= MIN_FREE_MB * 1048576
 
 static func video_mb() -> int:
 	return int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576)
