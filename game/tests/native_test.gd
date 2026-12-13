@@ -15,6 +15,9 @@ extends SceneTree
 # die Knoten-GFX (build_file_node -> model_from_nodes) ohne Änderung; Änderungen im Inspektor (Kopf, Element, Keypoint,
 # CtrlMethod, neuer Wert) landen genau in ihren Zeilen; eine gespeicherte Fassung in res://GFX_Edit überlagert das Original
 # (gfx_sources.gd gfx_file, Übersetzer, Pfad der umgewandelten Szene) und wird danach wieder entfernt.
+# X1 (Paket): build_pack nimmt die nativen GFX auf und nennt die übrigen mit Grund; FwGfxPack findet sie per Pfad (Groß / klein,
+# \ /), der Abspieler lädt aus dem Paket; eine andere Formatversion wird mit Meldung abgelehnt, eine andere Prüfsumme des
+# Übersetzers geladen, aber gemeldet.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -57,6 +60,7 @@ func _run() -> void:
 		_check_compiler()
 		_check_model()
 		_check_writer()
+		_check_pack()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -268,6 +272,50 @@ func _check_writer() -> void:
 		error_string(err), src == target, src_upper == target, edited_data != orig_data, same_out, back == file],
 		err == OK and src == target and src_upper == target and edited_data != orig_data and same_out and back == file
 		and not FileAccess.file_exists(target))
+
+# X1: Paket
+func _check_pack() -> void:
+	var texts = {}
+	for path in COMPARE.GFX_LIST + [NOT_NATIVE]:
+		texts[path] = "\n".join(Parser._decoder().read_lines(Sources.gfx_file(path)))
+	var t0 = Time.get_ticks_usec()
+	var r: Dictionary = ClassDB.class_call_static(CLASS, "build_pack", texts)
+	var t_build = Time.get_ticks_usec() - t0
+	var data: PackedByteArray = r["data"]
+	t0 = Time.get_ticks_usec()
+	var pack = FwGfx.open_pack(data)
+	var found = 0
+	for path in COMPARE.GFX_LIST:
+		if pack.has(path.to_upper().replace("/", "\\")):
+			found += 1
+	var t_open = Time.get_ticks_usec() - t0
+	var why = str(r["skipped"].get(NOT_NATIVE, [""])[0])
+	_check("Paket: %d GFX (%d Byte, %d Texturen, Übersetzer %s), gefunden %d, ohne %s (%s); bauen %.1f ms, öffnen + suchen %.2f ms" % [
+		pack.count(), data.size(), pack.textures().size(), ClassDB.class_call_static(CLASS, "compiler_id"), found, NOT_NATIVE, why,
+		t_build / 1000.0, t_open / 1000.0],
+		pack.error() == "" and pack.compiler_matches() and pack.count() == COMPARE.GFX_LIST.size() and found == pack.count()
+		and not pack.has(NOT_NATIVE) and why.contains("noch nicht nativ") and pack.textures().size() > 0)
+	var p = FwGfx.spawn_from_pack(pack, COMPARE.GFX_LIST[COMPARE.BENCH_GFX])
+	var corners = 0
+	var loaded = p != null
+	if loaded:
+		root.add_child(p)
+		p.playing = false
+		p.time_ms = p.length_ms() * 0.1
+		p.update_now()
+		for e in p.element_count():
+			corners += p.element_corners(e).size()
+		p.free()
+	_check("Abspieler aus dem Paket: geladen %s, %d Ecken" % [loaded, corners], loaded and corners > 0)
+	var old = data.duplicate()
+	old[4] = 1
+	var bad = FwGfx.open_pack(old)
+	var other = data.duplicate()
+	other[8] ^= 0xff
+	var stale = FwGfx.open_pack(other)
+	_check("Formatversion 1 abgelehnt ('%s'); anderer Übersetzer geladen mit Hinweis ('%s')" % [bad.error(), stale.error()],
+		bad.count() == 0 and bad.error().contains("Formatversion 1") and stale.count() == pack.count()
+		and not stale.compiler_matches() and stale.error().contains("neu übersetzen"))
 
 # Zeilen eines Modells in der Reihenfolge der Datei
 static func model_lines(m: Dictionary) -> PackedStringArray:
