@@ -5,6 +5,7 @@
 use crate::compile::compile;
 use crate::eval::{self, Quad};
 use crate::program::{self, *};
+use crate::text;
 
 const SAMPLE: &str = "MOXTVersion: 60
 DedaultScale: 2.000000
@@ -169,6 +170,19 @@ fn evaluates_sample() {
 }
 
 #[test]
+fn text_roundtrip() {
+    let g = text::parse(SAMPLE);
+    let back = text::write(&g);
+    assert_eq!(text::normalized(&back), text::normalized(SAMPLE));
+    // ein Gitter-Element mit Rohzeilen und Affektoren bleibt ebenfalls gleich
+    let grid = "MOXTVersion: 60\nGFXELEMENTID: 210\nName: G\nGridAnimationLines: 2\n0.1 0.2 0.3\n0.4 0.5 0.6\nAffectorCount: 1\nCtrlType: 105\nColorDelta: 0, 0, 0, -10\nStartTime: 0\nKEYPOINTCOUNT: 1\nInterpolateMode: 0\nTimeSpan: -1\nCtrlMethodCount: 0\n";
+    let g = text::parse(grid);
+    assert_eq!(g.elements[0].grid_lines.len(), 2);
+    assert_eq!(g.elements[0].affectors.len(), 1);
+    assert_eq!(text::normalized(&text::write(&g)), text::normalized(grid));
+}
+
+#[test]
 fn refuses_unsupported() {
     let warp = SAMPLE.replace("Warp: 0", "Warp: 1");
     assert!(!compile(&warp).problems.is_empty());
@@ -195,8 +209,18 @@ fn dump_all() {
     }
     let (mut ok, mut decal_ok) = (0, 0);
     let mut q = Quad::default();
+    let mut lines = 0usize;
     for f in &files {
         let t = std::fs::read_to_string(f).unwrap_or_default();
+        // verlustfrei: Text -> Modell -> Text gibt jede Zeile unverändert zurück
+        let g = text::parse(&t);
+        let orig = text::normalized(&t);
+        let back = text::normalized(&text::write(&g));
+        if orig != back {
+            let at = orig.iter().zip(back.iter()).position(|(a, b)| a != b).unwrap_or(orig.len().min(back.len()));
+            panic!("Rundreise ungleich: {:?} Zeile {}: {:?} / {:?}", f, at, orig.get(at), back.get(at));
+        }
+        lines += orig.len();
         let c = compile(&t);
         if c.problems.is_empty() {
             ok += 1;
@@ -218,6 +242,6 @@ fn dump_all() {
             }
         }
     }
-    println!("FWGX_DUMP: {} Dateien, {} ganz nativ ({} mit Decals)", files.len(), ok, decal_ok);
+    println!("FWGX_DUMP: {} Dateien, {} Zeilen verlustfrei zurück, {} ganz nativ ({} mit Decals)", files.len(), lines, ok, decal_ok);
     assert!(files.len() > 0);
 }

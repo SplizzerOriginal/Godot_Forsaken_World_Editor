@@ -9,6 +9,9 @@
 //  - "GridAnimationLines:" -> so viele Zeilen roh
 // Doppelte Schlüssel (TexSpeed, NoScale, OrgPt, Color der Stufen ...) bleiben als eigene Einträge in ihrer Reihenfolge;
 // nth(key, n) holt den n-ten (gfx_parser.gd nennt sie key, key_2, ... bzw. key_1, key_2).
+// Verlustfrei (Performance-Fahrplan 3, E1): Element.order hält die Reihenfolge von Zeilen und Blöcken, write() gibt den Text
+// daraus wieder aus - geprüft über alle GFX der Spieldaten: jede Zeile kommt unverändert zurück (alle Zeilen mit Doppelpunkt
+// stehen dort als "Schlüssel: Wert"; Zeilen ohne Doppelpunkt, z.B. Gitter-Daten, bleiben roh, Schlüssel "").
 
 #[derive(Clone, Debug, Default)]
 pub struct Kv {
@@ -37,7 +40,7 @@ impl Block {
     fn push(&mut self, line: &str) {
         match line.split_once(':') {
             Some((k, v)) => self.kv.push(Kv { key: k.trim().to_string(), val: v.trim().to_string() }),
-            None => self.kv.push(Kv { key: "GridVector".to_string(), val: line.to_string() }),
+            None => self.kv.push(Kv { key: String::new(), val: line.to_string() }), // Rohzeile
         }
     }
 }
@@ -65,9 +68,21 @@ pub struct PsConst {
     pub targets: Vec<PsTarget>,
 }
 
+// Platz in der Reihenfolge eines Elements: eine Zeile (Index in data.kv) oder ein Block (Bereich in seiner Liste)
+#[derive(Clone, Debug, PartialEq)]
+pub enum Slot {
+    Kv(usize),
+    Ps(usize, usize),
+    Affectors(usize, usize),
+    KeyPoints(usize, usize),
+    Ctrls(usize, usize),
+    Grid(usize, usize),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Element {
     pub id: i32,
+    pub order: Vec<Slot>,
     pub data: Block, // Hauptparameter in Datei-Reihenfolge (mit GFXELEMENTID, StartTime, KEYPOINTCOUNT ...)
     pub keypoints: Vec<KeyPoint>,
     pub affectors: Vec<Ctrl>,
@@ -77,6 +92,11 @@ pub struct Element {
 }
 
 impl Element {
+    fn push_kv(&mut self, line: &str) {
+        self.data.push(line);
+        self.order.push(Slot::Kv(self.data.kv.len() - 1));
+    }
+
     // Alle CtrlMethods in der Reihenfolge, in der gfx_parser.gd sie anlegt (_ctrl_methods: erst die der Keypoints, dann die
     // ohne Keypoint)
     pub fn all_ctrls(&self) -> Vec<&Ctrl> {
@@ -145,13 +165,14 @@ fn parse_element(lines: &[&str]) -> Element {
             let v = val_of(line);
             let digits: String = v.chars().take_while(|c| c.is_ascii_digit()).collect();
             e.id = digits.parse().unwrap_or(-1);
-            e.data.push(line);
+            e.push_kv(line);
             i += 1;
             continue;
         }
         if line.starts_with("PSConstCount:") {
-            e.data.push(line);
+            e.push_kv(line);
             let count = int_of(val_of(line)).max(0);
+            let from = e.ps_consts.len();
             i += 1;
             for _ in 0..count {
                 if i >= lines.len() {
@@ -184,11 +205,13 @@ fn parse_element(lines: &[&str]) -> Element {
                 }
                 e.ps_consts.push(ps);
             }
+            e.order.push(Slot::Ps(from, e.ps_consts.len()));
             continue;
         }
         if line.starts_with("AffectorCount:") {
-            e.data.push(line);
+            e.push_kv(line);
             let count = int_of(val_of(line));
+            let from = e.affectors.len();
             i += 1;
             if count > 0 {
                 let mut cur: Option<Ctrl> = None;
@@ -213,11 +236,13 @@ fn parse_element(lines: &[&str]) -> Element {
                     e.affectors.push(c);
                 }
             }
+            e.order.push(Slot::Affectors(from, e.affectors.len()));
             continue;
         }
         if line.starts_with("KEYPOINTCOUNT:") {
-            e.data.push(line);
+            e.push_kv(line);
             let count = int_of(val_of(line)).max(0);
+            let from = e.keypoints.len();
             i += 1;
             for _ in 0..count {
                 if i >= lines.len() {
@@ -261,11 +286,13 @@ fn parse_element(lines: &[&str]) -> Element {
                 }
                 e.keypoints.push(kp);
             }
+            e.order.push(Slot::KeyPoints(from, e.keypoints.len()));
             continue;
         }
         if line.starts_with("CtrlMethodCount:") {
-            e.data.push(line);
+            e.push_kv(line);
             let count = int_of(val_of(line));
+            let from = e.loose_ctrls.len();
             i += 1;
             if count > 0 {
                 let mut cur: Option<Ctrl> = None;
@@ -290,10 +317,13 @@ fn parse_element(lines: &[&str]) -> Element {
                     e.loose_ctrls.push(c);
                 }
             }
+            e.order.push(Slot::Ctrls(from, e.loose_ctrls.len()));
             continue;
         }
         if line.starts_with("GridAnimationLines:") {
+            e.push_kv(line);
             let count = int_of(val_of(line)).max(0);
+            let from = e.grid_lines.len();
             i += 1;
             for _ in 0..count {
                 if i < lines.len() {
@@ -301,12 +331,82 @@ fn parse_element(lines: &[&str]) -> Element {
                     i += 1;
                 }
             }
+            e.order.push(Slot::Grid(from, e.grid_lines.len()));
             continue;
         }
-        e.data.push(line);
+        e.push_kv(line);
         i += 1;
     }
     e
+}
+
+// ---- Schreiben (verlustfrei aus der Reihenfolge) ----
+
+pub fn line_of(kv: &Kv) -> String {
+    if kv.key.is_empty() {
+        kv.val.clone()
+    } else {
+        format!("{}: {}", kv.key, kv.val)
+    }
+}
+
+fn write_block(out: &mut Vec<String>, b: &Block) {
+    for kv in &b.kv {
+        out.push(line_of(kv));
+    }
+}
+
+// Zeilen der Datei (ohne Zeilenende), in der Reihenfolge des Originals
+pub fn write_lines(g: &GfxText) -> Vec<String> {
+    let mut out = Vec::new();
+    write_block(&mut out, &g.header);
+    for e in &g.elements {
+        for slot in &e.order {
+            match slot {
+                Slot::Kv(i) => out.push(line_of(&e.data.kv[*i])),
+                Slot::Ps(a, b) => {
+                    for ps in &e.ps_consts[*a..*b] {
+                        write_block(&mut out, &ps.data);
+                        for t in &ps.targets {
+                            write_block(&mut out, &t.data);
+                        }
+                    }
+                }
+                Slot::Affectors(a, b) => {
+                    for c in &e.affectors[*a..*b] {
+                        write_block(&mut out, &c.data);
+                    }
+                }
+                Slot::KeyPoints(a, b) => {
+                    for kp in &e.keypoints[*a..*b] {
+                        write_block(&mut out, &kp.data);
+                        for c in &kp.ctrls {
+                            write_block(&mut out, &c.data);
+                        }
+                    }
+                }
+                Slot::Ctrls(a, b) => {
+                    for c in &e.loose_ctrls[*a..*b] {
+                        write_block(&mut out, &c.data);
+                    }
+                }
+                Slot::Grid(a, b) => out.extend(e.grid_lines[*a..*b].iter().cloned()),
+            }
+        }
+    }
+    out
+}
+
+// Text mit Windows-Zeilenenden wie die Spieldaten
+pub fn write(g: &GfxText) -> String {
+    let mut s = write_lines(g).join("\r\n");
+    s.push_str("\r\n");
+    s
+}
+
+// Vergleichsform eines Texts: getrimmte, nicht leere Zeilen
+pub fn normalized(text: &str) -> Vec<String> {
+    text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
 // ---- Werte wie die GDScript-Umwandlungen (String.to_float / to_int, gfx_element_100.gd _translate_to_godot) ----

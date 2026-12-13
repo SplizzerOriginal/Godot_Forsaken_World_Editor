@@ -1,0 +1,165 @@
+// Verlustfreies GFX-Datenmodell für GDScript (Performance-Fahrplan 3, E1): text.rs -> Dictionary, wie es die Werkbank (E3)
+// zeigt und bearbeitet und der Schreiber (E2) wieder zu Text macht. Aufbau (alles in der Reihenfolge der Datei):
+//   {"version": MOXTVersion, "header": [Zeile...], "elements": [Element...], "refs": {...}}
+//   Zeile    {"k": Schlüssel, "v": Wert}; k == "" -> Rohzeile (z.B. Gitter-Daten) in v
+//   Element  {"id": GFXELEMENTID, "name": Name, "lines": [Zeile oder Block...]}
+//   Block    {"block": Art, "items": [...]} direkt nach seiner Zählzeile (PSConstCount, AffectorCount, KEYPOINTCOUNT,
+//            CtrlMethodCount, GridAnimationLines):
+//            "keypoints"  items = [{"lines": [Zeile...] (bis einschließlich CtrlMethodCount), "ctrls": [Ctrl...]}]
+//            "affectors", "ctrls" (CtrlMethods ohne Keypoint)  items = [Ctrl...]
+//            "ps"         items = [{"lines": [Zeile...], "targets": [{"lines": [Zeile...]}]}]
+//            "grid"       items = [Rohzeile...]
+//   Ctrl     {"type": CtrlType, "lines": [Zeile...] (mit der Zeile CtrlType)}
+//   refs     Dateien, auf die die GFX verweist, je Art einmal in der Reihenfolge des Vorkommens: textures (TexFile,
+//            ShaderTex), shaders (ShaderFile), gfx (GfxPath, Container 200), models (ModelPath, RefModel), sounds (Path),
+//            ecm (ECMPath)
+
+use godot::prelude::*;
+
+use crate::player::put;
+use crate::text::{Block, Ctrl, Element, GfxText, Kv, Slot};
+
+fn line(kv: &Kv) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    put(&mut d, "k", GString::from(&kv.key));
+    put(&mut d, "v", GString::from(&kv.val));
+    d
+}
+
+fn lines(b: &Block) -> VarArray {
+    let mut a = VarArray::new();
+    for kv in &b.kv {
+        a.push(&line(kv).to_variant());
+    }
+    a
+}
+
+fn ctrl(c: &Ctrl) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    put(&mut d, "type", c.ctype as i64);
+    put(&mut d, "lines", lines(&c.data));
+    d
+}
+
+fn ctrls(list: &[Ctrl]) -> VarArray {
+    let mut a = VarArray::new();
+    for c in list {
+        a.push(&ctrl(c).to_variant());
+    }
+    a
+}
+
+fn block(kind: &str, items: VarArray) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    put(&mut d, "block", GString::from(kind));
+    put(&mut d, "items", items);
+    d
+}
+
+fn element(e: &Element) -> VarDictionary {
+    let mut out = VarArray::new();
+    for slot in &e.order {
+        let v = match slot {
+            Slot::Kv(i) => line(&e.data.kv[*i]),
+            Slot::Ps(a, b) => {
+                let mut items = VarArray::new();
+                for ps in &e.ps_consts[*a..*b] {
+                    let mut d = VarDictionary::new();
+                    put(&mut d, "lines", lines(&ps.data));
+                    let mut ts = VarArray::new();
+                    for t in &ps.targets {
+                        let mut td = VarDictionary::new();
+                        put(&mut td, "lines", lines(&t.data));
+                        ts.push(&td.to_variant());
+                    }
+                    put(&mut d, "targets", ts);
+                    items.push(&d.to_variant());
+                }
+                block("ps", items)
+            }
+            Slot::Affectors(a, b) => block("affectors", ctrls(&e.affectors[*a..*b])),
+            Slot::KeyPoints(a, b) => {
+                let mut items = VarArray::new();
+                for kp in &e.keypoints[*a..*b] {
+                    let mut d = VarDictionary::new();
+                    put(&mut d, "lines", lines(&kp.data));
+                    put(&mut d, "ctrls", ctrls(&kp.ctrls));
+                    items.push(&d.to_variant());
+                }
+                block("keypoints", items)
+            }
+            Slot::Ctrls(a, b) => block("ctrls", ctrls(&e.loose_ctrls[*a..*b])),
+            Slot::Grid(a, b) => {
+                let mut items = VarArray::new();
+                for g in &e.grid_lines[*a..*b] {
+                    items.push(&GString::from(g).to_variant());
+                }
+                block("grid", items)
+            }
+        };
+        out.push(&v.to_variant());
+    }
+    let mut d = VarDictionary::new();
+    put(&mut d, "id", e.id as i64);
+    put(&mut d, "name", GString::from(e.data.get("Name").unwrap_or("")));
+    put(&mut d, "lines", out);
+    d
+}
+
+// Verweise: Schlüssel -> Art (die Endung entscheidet bei Path: nur Klänge)
+const REF_KEYS: [(&str, &str); 7] = [("TexFile", "textures"), ("ShaderTex", "textures"), ("ShaderFile", "shaders"),
+    ("GfxPath", "gfx"), ("ModelPath", "models"), ("RefModel", "models"), ("ECMPath", "ecm")];
+const REF_KINDS: [&str; 6] = ["textures", "shaders", "gfx", "models", "sounds", "ecm"];
+
+pub fn refs(g: &GfxText) -> Vec<(&'static str, Vec<String>)> {
+    let mut out: Vec<(&'static str, Vec<String>)> = REF_KINDS.iter().map(|k| (*k, Vec::new())).collect();
+    let mut add = |kind: &str, v: &str| {
+        if v.is_empty() {
+            return;
+        }
+        if let Some(slot) = out.iter_mut().find(|(k, _)| *k == kind) {
+            if !slot.1.iter().any(|x| x == v) {
+                slot.1.push(v.to_string());
+            }
+        }
+    };
+    let visit = |b: &Block, add: &mut dyn FnMut(&str, &str)| {
+        for kv in &b.kv {
+            if let Some((_, kind)) = REF_KEYS.iter().find(|(k, _)| *k == kv.key) {
+                add(kind, &kv.val);
+            } else if kv.key == "Path" && kv.val.to_lowercase().ends_with(".wav") {
+                add("sounds", &kv.val);
+            }
+        }
+    };
+    for e in &g.elements {
+        visit(&e.data, &mut add);
+        for c in e.affectors.iter().chain(e.loose_ctrls.iter()) {
+            visit(&c.data, &mut add);
+        }
+        for kp in &e.keypoints {
+            visit(&kp.data, &mut add);
+            for c in &kp.ctrls {
+                visit(&c.data, &mut add);
+            }
+        }
+    }
+    out
+}
+
+pub fn to_dictionary(g: &GfxText) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    put(&mut d, "version", g.header.get("MOXTVersion").map(crate::text::to_int).unwrap_or(0));
+    put(&mut d, "header", lines(&g.header));
+    let mut els = VarArray::new();
+    for e in &g.elements {
+        els.push(&element(e).to_variant());
+    }
+    put(&mut d, "elements", els);
+    let mut r = VarDictionary::new();
+    for (kind, list) in refs(g) {
+        put(&mut r, kind, list.iter().map(GString::from).collect::<PackedStringArray>());
+    }
+    put(&mut d, "refs", r);
+    d
+}

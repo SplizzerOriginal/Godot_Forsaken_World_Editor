@@ -10,6 +10,7 @@
 //                               Vergleichsrechnung für den Test: einfache Partikel (Bewegung, Schwerkraft, Abprallen am
 //                               Boden) in f64 - dieselbe Rechnung in GDScript ergibt dieselbe Prüfsumme
 //   compile_gfx(Text)           .gfx-Text -> {ok, data (Kompilat), problems, notes, elements} (N2)
+//   read_gfx(Text)              .gfx-Text -> verlustfreies Modell als Dictionary (E1, Aufbau in model.rs)
 //   bench_eval(Kompilat, Bilder) Zeit der reinen Auswertung (µs), image_diff(a, b, ...) Bildvergleich für die Tests
 // Alle Funktionen sind statisch; die Klasse läuft auch im Editor (tool), damit die GFX-Werkbank (E3) sie nutzen kann.
 // =====================================================================================================================
@@ -18,6 +19,7 @@ use godot::prelude::*;
 
 pub mod compile;
 pub mod eval;
+pub mod model;
 pub mod player;
 pub mod program;
 pub mod text;
@@ -35,6 +37,13 @@ pub struct FwGfxRuntime {
 
 #[godot_api]
 impl FwGfxRuntime {
+    /// .gfx-Text (UTF-8) -> verlustfreies Modell (Dictionary, Aufbau in model.rs): alle Zeilen und Blöcke in der Reihenfolge
+    /// der Datei, dazu die Verweise (Texturen, Unter-GFX, Modelle, Klänge ...)
+    #[func]
+    fn read_gfx(text: GString) -> VarDictionary {
+        model::to_dictionary(&text::parse(&text.to_string()))
+    }
+
     /// .gfx-Text (UTF-8) -> Kompilat. ok = alles nativ möglich; sonst problems (die GFX bleibt Knoten-Szene).
     /// notes: was wie bei den Knoten bewusst nicht zählt.
     #[func]
