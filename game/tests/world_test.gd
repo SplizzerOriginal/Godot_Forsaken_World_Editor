@@ -2633,10 +2633,14 @@ func _skill_chain(w) -> void:
 		if e[1] == "end" and e[2] == 122:
 			t_end = int(e[0])
 	await _until(func(): return int(w.casting.get("id", 0)) == SECOND and w.casting.has("end"), 5.0)
-	var t_next = Time.get_ticks_msec()
+	var t_seen = Time.get_ticks_msec()
+	# Beginn = Antwort des Servers auf das Zaubern (world_screen.gd _casts start), nicht wann der Test es im Bild bemerkt: unter
+	# GL hält das erste Zeichnen der GFX einer neu gelernten Fertigkeit ein Bild lang an (Shader, siehe _warm_late) - das ist
+	# kein Fehler der Verkettung und steht als "Test sah es" daneben
+	var t_next = int(w._casts.get(me, {}).get("start", t_seen)) if int(w._casts.get(me, {}).get("skill", 0)) == SECOND else t_seen
 	var between = hits.call(t_end, t_next)
-	_check("Hieb im Angriff beendet ihn (%s), 破魔斩 vorgemerkt (%d), beginnt %.2f s nach Hiebs Ende, Normalangriff dazwischen %d" % [
-		str(ended), queued, (t_next - t_end) / 1000.0, between.size()], ended and queued == SECOND and int(w.casting.get("id", 0)) == SECOND
+	_check("Hieb im Angriff beendet ihn (%s), 破魔斩 vorgemerkt (%d), beginnt %.2f s nach Hiebs Ende (Test sah es nach %.2f s), Normalangriff dazwischen %d; GL: %d GFX nach dem Laden vorgezeichnet" % [
+		str(ended), queued, (t_next - t_end) / 1000.0, (t_seen - t_end) / 1000.0, between.size(), w.late_warmed], ended and queued == SECOND and int(w.casting.get("id", 0)) == SECOND
 		and t_next - t_end < 500 and between.is_empty())
 	await _shot("19b_skill_chain")
 	# 3. danach Normalangriff (autoattack 0), wieder erst nach dem Ausholen - lebt das Wildschwein noch
