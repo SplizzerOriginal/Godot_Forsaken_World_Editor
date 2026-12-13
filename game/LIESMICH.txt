@@ -102,6 +102,8 @@ Aufbau
   tests/login_test.gd     Test des Logins im Spielstil (18 Prüfungen), braucht einen Server
   tests/char_test.gd      Test von Figurenauswahl und -erstellung, braucht einen Server
   tests/renderer_test.gd  Test der Renderer-Wahl beim Start (Vulkan-Wächter, gemerkte Wahl, Effekt-Vorrat und RAM), ohne Server
+  tests/native_test.gd    Test der nativen Laufzeit (Rust / gdext, Plugin Runtime/): geladen, Daten, Partikel-Rechnung gleich
+                          wie in GDScript und schneller, ohne Server
   tests/fx_bench.gd       Effekt-Prüfstand (Performance-Fahrplan-2 P8, kein Teil von run_all): Magier Stufe 80 bei den Wildschweinen
                           in s9 zaubert Feuerball, Eispfeil, Arktische Wut, Finsterer Schutz je 3 Mal, eine Kriegerin daneben Hieb,
                           Blitzschläger, Böser Wächter; je Zauber längstes Bild, Bilder > 33 ms, Pipeline-Übersetzungen, Nachladen,
