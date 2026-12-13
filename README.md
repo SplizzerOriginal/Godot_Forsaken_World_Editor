@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory, automatic OpenGL on old graphics</summary>
+<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory, automatic OpenGL on old graphics, groundwork for a native Rust runtime</summary>
 
 **Performance**
 - Every skill effect of every class, race and gender (about 1,700 effects: casting, projectile, hit and status effects)
@@ -37,6 +37,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - The chosen graphics API is remembered for the next start (`renderer_override.cfg`), so OpenGL starts right away instead
   of trying Vulkan first and restarting.
 - The skill-effect store stays off on PCs with less than 6 GB of RAM or less than 3 GB free (it needs about 1.3 GB).
+
+**Native runtime (groundwork)**
+- The plugin now has a native part written in Rust with [godot-rust/gdext](https://github.com/godot-rust/gdext)
+  (`addons/PWE-Manager/Runtime/`). It will carry the new effect runtime, which is meant to play effects as fast as the
+  original C++ client. For now it proves the chain: it loads in the editor, in the tests and in exported clients, and
+  the same particle calculation runs about 150 times faster than in GDScript.
+- `Runtime/bauen.sh` builds it in the official Rust container (podman) on Debian 11, so the library needs at most
+  glibc 2.31 and also runs on older Linux systems such as Linux Mint 20/21. The built library is included; podman is
+  only needed to change it.
 
 </details>
 
@@ -577,6 +586,8 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - **Game data readers**: item and NPC database, quests, skills and status effects, plus a small
   interpreter for the client's compiled Lua scripts.
 - **Data check**: compares client and server data (versions, quests, maps, spawns).
+- **Native runtime** (`Runtime/`, Rust with godot-rust/gdext, MPL-2.0): groundwork for a fast effect runtime in
+  exported clients.
 
 ## The game (client + server, written in GDScript)
 
