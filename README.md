@@ -53,6 +53,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
   node scenes for now; a report lists each of them with its reasons and counts which effect type would unlock the most
   effects next. The step is skipped when neither the compiler, the skill list nor `res://GFX_Edit/` changed. The
   exported client's smoke test checks that both packs load.
+- New native effect manager: one per world, it plays effects from the packs without creating nodes – each running effect
+  is a handle with its own time, speed, alpha and binding (a fixed place, a node or a bone), drawn through the
+  RenderingServer from a pool of meshes prepared in advance. In the game, action effects (on the hook, with the model's
+  bone scale), projectiles and hit effects that are already native now use it; all others stay node scenes. It draws the
+  same pixels as the native player. 300 copies start in 3.4 ms instead of 120 ms as node scenes.
 - Same picture as the node effects: 13 decal effects at 6 points in time each differ by at most 0.4 of 255 on average,
   under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per frame instead of 11.7 ms (Vulkan) and
   2.2 ms instead of 5.4 ms (OpenGL).
