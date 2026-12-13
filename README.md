@@ -73,6 +73,12 @@ an editor plugin that reads the original game data, plus a playable client/serve
   mode, draw rank), shared by all effects, filled with every visible quad each frame. 300 copies of a 6-decal skill
   effect now start in 0.2 ms and take 0.3 ms per frame in 6 draw calls, instead of 120 ms and 8.3 ms (Vulkan) or 6.4 ms
   (OpenGL) as node scenes.
+- Particles run natively: point, box, ellipsoid and cylinder emitters bound to their effect, with all affectors,
+  camera-facing, 3D and direction-facing quads and texture animation, computed per slot from the same random hash as
+  the node shaders. Natively playable effects grow from 441 to 1,690; seven particle effects match the node version
+  within 0.34 of 255 under Vulkan and OpenGL. Unbound particles (which stay behind in the world) follow next.
+- Node particles no longer lose the particle of a reused pool slot on some graphics cards (a rounding error when
+  dividing in the shader).
 - The four fixed shader variants of native effects are drawn once behind the loading screen, so the first spell
   compiles no new pipeline (Vulkan) and no longer stalls for about 80 ms (OpenGL).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
