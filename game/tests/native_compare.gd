@@ -317,6 +317,12 @@ func _bench(path: String) -> void:
 	for p in players:
 		upd += p.last_update_usec()
 	var eval_us = ClassDB.class_call_static("FwGfxRuntime", "bench_eval", c["data"], 1000) / 1000.0
+	# Bild aller Kopien zu festen Zeiten (Vergleich mit dem Manager unten: zeichnet er wirklich alle?)
+	for i in players.size():
+		players[i].playing = false
+		players[i].time_ms = i * 37.0
+		players[i].update_now()
+	var shot_players = await _shot()
 	holder.queue_free()
 	await _frames(2)
 	# Effekt-Manager: Vorrat vorab (wie im Ladebildschirm), dann BENCH_COUNT Instanzen ohne Knoten
@@ -329,15 +335,27 @@ func _bench(path: String) -> void:
 	var scale = Basis.from_scale(Vector3.ONE * float(mgr.default_scale(key)))
 	var made0 = mgr.meshes_created()
 	t0 = Time.get_ticks_usec()
+	var handles = []
 	for i in BENCH_COUNT:
 		_grid(probe, i)
 		var h = mgr.play(key, Transform3D(scale, probe.position))
 		mgr.set_time(h, i * 37.0)
+		handles.append(h)
 	var t_mgr_make = (Time.get_ticks_usec() - t0) / 1000.0
 	probe.free()
 	var m_mgr = await _measure()
 	var mgr_upd = mgr.last_update_usec()
 	var made_late = mgr.meshes_created() - made0
+	var draws = mgr.last_draw_count()
+	for i in handles.size():
+		mgr.set_speed(handles[i], 0.0)
+		mgr.set_time(handles[i], i * 37.0)
+	var shot_mgr = await _shot()
+	var dm: PackedFloat64Array = ClassDB.class_call_static("FwGfxRuntime", "image_diff", shot_players.get_data(), shot_mgr.get_data(),
+		FLOOR, BIG)
+	if shots != "":
+		shot_players.save_png(shots.path_join("%s_bench_abspieler.png" % tag))
+		shot_mgr.save_png(shots.path_join("%s_bench_manager.png" % tag))
 	mgr.queue_free()
 	await _frames(2)
 	print("  leer:   Bild %.2f ms, Zeichnen CPU %.2f ms, GPU %.2f ms" % base)
@@ -348,6 +366,9 @@ func _bench(path: String) -> void:
 		t_mgr_make, made_late, m_mgr[0], mgr_upd / 1000.0, m_mgr[1], m_mgr[2]])
 	print("  reine Auswertung je GFX und Bild: %.2f µs" % eval_us)
 	_check("Zeitvergleich gemessen (Manager ohne nachgelegte Netze: %s)" % [made_late == 0], made_late == 0)
+	_check("Manager zeichnet alle %d Kopien in %d Aufrufen (C3): Abweichung zu den Abspielern Mittel %.3f, groß %.2f %%, Effekt-Pixel %d" % [
+		BENCH_COUNT, draws, dm[0], dm[1] * 100.0, int(dm[3])], draws > 0 and draws <= 8 and dm[0] <= MAX_MEAN and dm[1] <= MAX_SHARE
+		and dm[3] > 0)
 
 func _own(n: Node, owner: Node) -> void:
 	for ch in n.get_children():

@@ -21,7 +21,8 @@ extends SceneTree
 # X2 (Leiste EXPORT, Schritt GFX-Pakete, Export/client_gfx.gd build): je Gruppe ein Paket mit den nativen GFX, die übrigen mit
 # gezählten Gründen, fehlende gemeldet; der Stempel des Schritts ändert sich mit einer Fassung in GFX_Edit und ist danach
 # wieder der alte; fw_gfx.gd open_group meldet ein fehlendes Paket mit Grund.
-# C1a (Effekt-Manager FwGfxManager): Vorlage vorbereiten, Vorrat (zweites Abspielen ohne neues Netz, reserve), alter Griff
+# C1a (Effekt-Manager FwGfxManager): Vorlage vorbereiten, Vorrat (zweites Abspielen ohne neues Netz; C3: Bündel je Material,
+# reserve sichert Platz, alle Instanzen in so vielen Zeichenaufrufen wie Bündel), alter Griff
 # ungültig nach Wiederverwendung des Platzes, einmal abgespielt endet, Bindung an Knoten und Knochen folgt, Knoten weg ->
 # Ende, Ausblenden bleibt stehen und endet, Lebensdauer mit und ohne Ausblenden. C1c: Länge eines Durchlaufs wie die
 # Knoten-GFX, unsichtbarer gebundener Knoten -> nicht gezeichnet (Zeit läuft weiter). C1d: Platzhalter statt nativer GFX in
@@ -44,6 +45,7 @@ const NOT_NATIVE = "人物/击中/战士击中_斩击.gfx" # Partikel: noch nich
 const FIRST_SUFFIX = ["Vec", "TexSpeed", "NoScale", "OrgPt", "GridVector"] # gfx_parser.gd: schon das erste Vorkommen mit _1
 const BENCH_COUNT = 2000
 const BENCH_STEPS = 300
+const RESERVE_N = 40 # Instanzen, für die reserve() im Manager-Test Platz schafft
 
 var checks = 0
 var failures = 0
@@ -391,16 +393,20 @@ func _check_manager() -> void:
 		prepared, not not_native, h1, h2, reused, not m.alive(h1)],
 		prepared and not not_native and h1 >= 0 and h2 >= 0 and h1 != h2 and reused and not m.alive(h1) and m.alive(h2))
 	m.stop(h2)
-	var made = m.reserve(path, 3)
+	# C3: Platz in den Bündeln (je Material eins); reserve sichert ihn für weitere Instanzen
+	var made = m.reserve(path, RESERVE_N)
 	var before = m.meshes_created()
 	var hs = []
-	for i in 3:
-		hs.append(m.play(path, Transform3D.IDENTITY))
-	var after3 = m.meshes_created()
+	for i in RESERVE_N:
+		hs.append(m.play(path, Transform3D(Basis(), Vector3(i * 0.5, 0, 0))))
+	var after_n = m.meshes_created()
 	hs.append(m.play(path, Transform3D.IDENTITY))
-	_check("Vorrat: reserve legt %d an, 3 Abspielen ohne neues Netz %s, das vierte legt eines an %s, laufend %d" % [made, after3 == before,
-		m.meshes_created() == before + 1, m.live_count()], made == 2 and after3 == before and m.meshes_created() == before + 1
-		and m.live_count() == 4)
+	m.advance(0.0)
+	var elements = m.element_infos(path).size()
+	_check("Bündel: %d (je Material, %d Elemente), reserve vergrößert %d, %d Abspielen ohne neues Netz %s, das nächste vergrößert %s; %d laufend in %d Zeichenaufrufen" % [
+		m.batch_count(), elements, made, RESERVE_N, after_n == before, m.meshes_created() > before, m.live_count(), m.last_draw_count()],
+		made == m.batch_count() and m.batch_count() <= elements and after_n == before and m.meshes_created() > before
+		and m.live_count() == RESERVE_N + 1 and m.last_draw_count() > 0 and m.last_draw_count() <= m.batch_count())
 	m.clear()
 	# einmal abspielen: endet nach dem spätesten Element
 	var end = float(m.end_ms(path))
@@ -482,7 +488,8 @@ func _check_manager() -> void:
 	_check_slots(m, path)
 	var pooled = m.pooled_count()
 	m.release()
-	_check("Freigeben: %d Netze im Vorrat, danach %d Vorlagen" % [pooled, m.template_count()], pooled > 0 and m.template_count() == 0)
+	_check("Freigeben: Platz für %d Vierecke in den Bündeln, danach %d Vorlagen / %d Bündel" % [pooled, m.template_count(), m.batch_count()],
+		pooled > 0 and m.template_count() == 0 and m.batch_count() == 0)
 	m.free()
 
 # C1d: native GFX in einem Baum / einer Szene gegen Platzhalter (fw_gfx.gd nativize_tree / nativize_scene, fw_gfx_slot.gd)

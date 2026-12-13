@@ -553,6 +553,8 @@ func _hud(w, other) -> void:
 	var circle = clampi(int(w.npc_data.info(monster.tid).get("circle", 0)) + 1, 0, 5) if monster != null else -1
 	var ring_pos = w.attack_fx.placement(w._ring).origin if w._ring != null else Vector3.INF
 	var ring_shown = w._ring != null and (w.attack_fx.fx.is_shown(w._ring) if typeof(w._ring) == TYPE_INT else w._ring.visible)
+	if typeof(w._ring) == TYPE_INT: # gebündelt (C3): der Ring steckt in mindestens einem gezeichneten Bündel
+		ring_shown = ring_shown and w.attack_fx.fx.last_draw_count() > 0
 	_check("Ring unter dem Ziel: 目标被选中%d.gfx (id_circle + 1 = %d, %s)" % [w._ring_idx, circle, "nativ" if typeof(w._ring) == TYPE_INT else "Knoten"],
 		ring_shown and w._ring_idx == circle and ring_pos.distance_to(w._target_node().global_position) < 0.2
 		and (typeof(w._ring) == TYPE_INT) == (w.attack_fx.fx != null and w.attack_fx.native(w.RING_GFX[circle])))
@@ -3968,23 +3970,31 @@ func _native_fx(w) -> void:
 		typeof(o) == TYPE_INT and o_mid and not fx.attached(o))
 	# C1d: native Karten-GFX als Platzhalter (fw_gfx_slot.gd) - jede spielt bzw. ist zur Tageszeit / im Abstand versteckt, keine
 	# Knoten-GFX mit nativem Pfad mehr in der Karte; native CoGfx der NPC-Modelle in neu gepackten Szenen
+	# C3: feste Shader-Menge im Ladebildschirm vorgewärmt, alles Laufende in wenigen gebündelten Zeichenaufrufen
+	_check("Native GFX gebündelt (C3): %d Shader-Varianten vorgewärmt, %d Bündel, %d Instanzen in %d Zeichenaufrufen" % [fx.warmed,
+		mgr.batch_count(), mgr.live_count(), mgr.last_draw_count()], fx.warmed == 4 and mgr.batch_count() > 0
+		and mgr.last_draw_count() <= mgr.batch_count())
 	var Slot = load("res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd")
 	var slots = 0
 	var running = 0
 	var placed = 0
+	var seen = 0
 	var left = []
 	for n in w.map_root.find_children("*", "Node3D", true, false):
 		if n.get_script() == Slot:
 			slots += 1
+			if n.is_visible_in_tree():
+				seen += 1
 			if n.playing():
 				running += 1
 				if mgr.placement(n.handle).is_equal_approx(n.global_transform):
 					placed += 1
 		elif n.scene_file_path.begins_with("res://ECM_Import/gfx/") and fx.native(FwGfxRef.gfx_path_of(n)):
 			left.append(n.name)
-	_check("Native Karten-GFX als Platzhalter: %d (getauscht %d, Modell-Szenen %d), spielen %d, an ihrer Lage %d, native Knoten-GFX übrig %s" % [
-		slots, fx.nativized, fx.nativized_scenes, running, placed, str(left.slice(0, 3))], slots > 0 and slots <= fx.nativized
-		and running == slots and placed == running and left.is_empty())
+	await _frames(2)
+	_check("Native Karten-GFX als Platzhalter: %d (getauscht %d, Modell-Szenen %d), spielen %d, an ihrer Lage %d, sichtbar %d (Tageszeit, Abstand) in %d Zeichenaufrufen, native Knoten-GFX übrig %s" % [
+		slots, fx.nativized, fx.nativized_scenes, running, placed, seen, mgr.last_draw_count(), str(left.slice(0, 3))], slots > 0
+		and slots <= fx.nativized and running == slots and placed == running and left.is_empty() and (seen == 0 or mgr.last_draw_count() > 0))
 
 func _fade_unbind(w) -> void:
 	var fx = w.attack_fx
