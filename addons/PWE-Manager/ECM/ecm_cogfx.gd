@@ -11,6 +11,8 @@ extends RefCounted
 #          matTran = FX_BASE_INFO::BuildTranMat: Drehung A3DQUATERNION(HookPitch, HookYaw, HookRot)
 #          (EulerAngleToQuad = Rot um Z * Yaw um Y * Pitch um X), Position HookOffset
 #   Scale  GfxScale * DedaultScale der GFX, Tempo GfxSpeed (Play_Speed), Alpha GfxAlpha (Alpha)
+#   Pfad   Meta gfx_path = FxFilePath (relativ zu gfx\, mit /): der Client tauscht native GFX gegen Platzhalter
+#          (Runtime/fw_gfx.gd nativize_tree, Performance-Fahrplan 3 C1d)
 #   GfxParam  Blitz-Endpunkte an Hooks (InnerUpdateCoGfxParam, ID_PARAM_LTN_POS1/2): Node
 #          "CoGfx_Param" (ecm_cogfx_param.gd) unter der GFX setzt StartPos / EndPos jeden Frame
 # Die .gfx samt Texturen, Unter-GFX und Modellen kommt aus den Spieldaten (gfx_sources.gd,
@@ -25,6 +27,7 @@ const ParamLink = preload("ecm_cogfx_param.gd")
 const EVENT_TYPE_GFX = 100
 const ATTACH_PREFIX = "CoGfx_"
 const PARAM_NODE = "CoGfx_Param"
+const GFX_PATH_META = &"gfx_path" # Runtime/fw_gfx.gd GFX_PATH_META
 # GfxParam-ID -> Uniform des Blitz-Shaders (create_id_150.gd)
 const LTN_UNIFORMS = {200: "StartPos", 201: "EndPos"}
 const LTN_ELEMENT_ID = "150" # A3DGFXLightning
@@ -76,6 +79,7 @@ func build(root: Node3D, sk: Skeleton3D, hook_bones: Dictionary, cogfx: Array, g
 				_warn("CoGfx " + gfx_file.get_file() + ": unbekannte Element-ID " + str(raw_id) + " übersprungen")
 			creator.build_elements(node)
 		node.transform = tran_matrix(info, node.scale.x * _float(info, "GfxScale", 1.0))
+		node.set_meta(GFX_PATH_META, rel.replace("\\", "/")) # GfxPath (Runtime/fw_gfx.gd: native GFX gegen Platzhalter, C1d)
 		node.Play_Speed = _float(info, "GfxSpeed", 1.0)
 		node.Alpha = _float(info, "GfxAlpha", 1.0)
 		var parent = _parent(info, root, sk, hook_bones)
