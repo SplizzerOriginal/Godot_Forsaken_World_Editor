@@ -122,6 +122,27 @@ fn compiles_sample() {
     assert_eq!(b.priority, 1);
 }
 
+// Ende beim Einmal-Abspielen (C1, wie gfx_data_node.gd element_end_ms / end_ms) und CanDoFadeOut
+#[test]
+fn end_of_once() {
+    let c = compile(SAMPLE);
+    let p = &c.program;
+    assert_eq!(p.decals[0].end_ms(), 1600.0); // Start 100 + 1 Durchlauf zu 1500 ms
+    assert_eq!(p.decals[1].end_ms(), f32::INFINITY); // TimeSpan -1
+    assert_eq!(p.end_ms(), f32::INFINITY);
+    let three = SAMPLE.replacen("RepeatCount: 1\nRepeatDelay: 0", "RepeatCount: 3\nRepeatDelay: 200", 1);
+    let only_first = three.replacen("GFXELEMENTCOUNT: 2", "GFXELEMENTCOUNT: 1", 1);
+    let only_first = &only_first[..only_first.find("GFXELEMENTID: 101").unwrap()];
+    let c3 = compile(only_first);
+    assert!(c3.problems.is_empty(), "{:?}", c3.problems);
+    assert_eq!(c3.program.end_ms(), 100.0 + 3.0 * 1500.0 + 2.0 * 200.0);
+    let zero = only_first.replace("RepeatCount: 3", "RepeatCount: 0");
+    assert_eq!(compile(&zero).program.end_ms(), 100.0);
+    assert!(!p.decals[0].has(EL_NO_FADE));
+    let no_fade = only_first.replacen("MatchSurface: 0", "MatchSurface: 0\nCanDoFadeOut: 0", 1);
+    assert!(compile(&no_fade).program.decals[0].has(EL_NO_FADE));
+}
+
 #[test]
 fn roundtrip_binary() {
     let c = compile(SAMPLE);

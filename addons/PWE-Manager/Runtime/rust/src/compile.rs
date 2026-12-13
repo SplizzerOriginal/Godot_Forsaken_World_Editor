@@ -187,7 +187,9 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
             | bit(truthy("TileMode"), EL_TILE)
             | bit(truthy("UReverse"), EL_U_REV)
             | bit(truthy("VReverse"), EL_V_REV)
-            | bit(truthy("UVExchg"), EL_UV_EXCHG),
+            | bit(truthy("UVExchg"), EL_UV_EXCHG)
+            | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
+            | bit(total0 <= start && !endless, EL_ZERO_SPAN),
         start,
         total,
         // fehlende Hauptparameter: GLSL-Standard 0 (Universal-Shader ohne Ersatzwert)

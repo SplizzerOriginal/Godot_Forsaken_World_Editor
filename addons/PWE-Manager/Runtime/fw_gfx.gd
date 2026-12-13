@@ -17,6 +17,12 @@ extends RefCounted
 #   open_group(Gruppe)          Paket einer Gruppe aus der Leiste EXPORT (X2: PACK_DIR/<Gruppe>.fwgx, GROUPS) -> FwGfxPack,
 #                               einmal geöffnet und behalten; null wenn es fehlt, unlesbar ist oder die Erweiterung fehlt
 #                               (Grund: group_error(Gruppe)). close_groups() vergisst sie (neuer Export im Editor).
+#   new_manager()               Effekt-Manager einer Welt (C1, FwGfxManager in rust/src/manager.rs) mit den Paketen aus
+#                               open_group; null ohne Erweiterung. Abspielen über Griffnummern (play / play_on_node /
+#                               play_on_bone, set_once, set_life, fade_out, stop, alive ...), siehe manager.rs
+#   prepare(Manager, GfxPath[, Vorrat, Texturen])  Vorlage vorbereiten: Materialien wie bei spawn, Vorrat an Netzen
+#                               -> false, wenn die GFX nicht nativ geht (nicht im Paket oder eine Textur fehlt - dann
+#                               spielt der Aufrufer die Knoten-Szene)
 #   release()                   Shader und Materialien freigeben (Weltwechsel, Ende)
 # Materialien: ein fester Shader je Mischmodus (additiv / Alpha) und Tiefentest, durch dieselben Nachbearbeitungen wie die
 # Knoten-GFX (gfx_parser.gd add_gfx_alpha: GFX_Alpha, SrcBlend ONE, Pixel-Shader-Platz, sRGB-Mischen unter Vulkan, Nebel
@@ -29,6 +35,7 @@ extends RefCounted
 const RUNTIME = "FwGfxRuntime"
 const PLAYER = "FwGfxPlayer"
 const PACK = "FwGfxPack"
+const MANAGER = "FwGfxManager"
 const PACK_DIR = "res://ECM_Import/GFX_Pakete" # schreibt Export/client_gfx.gd, kommt ins Daten-Paket
 const PACK_EXT = "fwgx"
 const GROUPS = ["fertigkeiten", "uebrige"]
@@ -141,24 +148,60 @@ static func spawn_from_pack(pack: RefCounted, gfx_path: String, textures: Callab
 static func _dress(player: Node3D, key: String, textures: Callable) -> Node3D:
 	var mats: Array = _materials.get(key, [])
 	if mats.size() != player.element_count():
-		mats = []
-		var cache = {}
+		var infos = []
 		for i in player.element_count():
-			var info: Dictionary = player.element_info(i)
-			var mat = ShaderMaterial.new()
-			mat.shader = shader(info["blend_add"], info["z_off"])
-			var tex_path = str(info["texture"])
-			if tex_path != "":
-				if not cache.has(tex_path):
-					cache[tex_path] = textures.call(tex_path) if textures.is_valid() else Sources.texture(tex_path)
-				if cache[tex_path] != null:
-					mat.set_shader_parameter("TexFile", cache[tex_path])
-			if info["src_one"]:
-				mat.set_shader_parameter(Parser.SRC_ONE, true)
-			mat.render_priority = int(info["priority"])
-			mats.append(mat)
+			infos.append(player.element_info(i))
+		mats = element_materials(infos, textures, false)
 		_materials[key] = mats
 	for i in mats.size():
 		player.set_element_material(i, mats[i])
 	player.scale = Vector3.ONE * player.default_scale()
 	return player
+
+# Ein Material je Element (element_info: Textur, Mischmodus, Tiefentest, SrcBlend ONE, Zeichenrang); strict: fehlt eine
+# Textur, [] (der Manager spielt die GFX dann nicht)
+static func element_materials(infos: Array, textures: Callable = Callable(), strict: bool = false) -> Array:
+	var mats = []
+	var cache = {}
+	for info in infos:
+		var mat = ShaderMaterial.new()
+		mat.shader = shader(info["blend_add"], info["z_off"])
+		var tex_path = str(info["texture"])
+		if tex_path != "":
+			if not cache.has(tex_path):
+				cache[tex_path] = textures.call(tex_path) if textures.is_valid() else Sources.texture(tex_path)
+			if cache[tex_path] != null:
+				mat.set_shader_parameter("TexFile", cache[tex_path])
+			elif strict:
+				return []
+		if info["src_one"]:
+			mat.set_shader_parameter(Parser.SRC_ONE, true)
+		mat.render_priority = int(info["priority"])
+		mats.append(mat)
+	return mats
+
+static func new_manager() -> Node3D:
+	if not ClassDB.class_exists(MANAGER):
+		return null
+	var m: Node3D = ClassDB.instantiate(MANAGER)
+	m.name = "Effekte nativ"
+	for g in GROUPS:
+		var pack = open_group(g)
+		if pack != null:
+			m.add_pack(pack)
+	return m
+
+static func prepare(manager: Node3D, gfx_path: String, count: int = 0, textures: Callable = Callable()) -> bool:
+	if manager == null:
+		return false
+	if not manager.is_prepared(gfx_path):
+		var infos: Array = manager.element_infos(gfx_path)
+		if infos.is_empty():
+			return false
+		var mats = element_materials(infos, textures, true)
+		if mats.is_empty():
+			return false
+		manager.set_materials(gfx_path, mats)
+	if count > 0:
+		manager.reserve(gfx_path, count)
+	return true

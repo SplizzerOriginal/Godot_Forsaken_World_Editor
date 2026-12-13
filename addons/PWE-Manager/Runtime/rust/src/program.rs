@@ -15,6 +15,11 @@ pub const EL_TILE: u32 = 256;
 pub const EL_U_REV: u32 = 512;
 pub const EL_V_REV: u32 = 1024;
 pub const EL_UV_EXCHG: u32 = 2048;
+pub const EL_NO_FADE: u32 = 4096; // CanDoFadeOut 0: beim Ausblenden sofort weg (A3DGFXEx::SetFadingOut)
+pub const EL_ZERO_SPAN: u32 = 8192; // Keypoints ohne Dauer (total ist dann Start + 3000 ms Ersatz, das Ende aber der Start)
+
+// GlobalLoopTime beim Einmal-Abspielen: kein Neustart (gfx_data_node.gd NO_LOOP_MS)
+pub const NO_LOOP_MS: f32 = 1.0e9;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CtrlEntry {
@@ -76,6 +81,19 @@ impl Decal {
     pub fn has(&self, bit: u32) -> bool {
         self.flags & bit != 0
     }
+
+    // Ende beim Einmal-Abspielen in GFX-ms (A3DGFXKeyPointSet: RepeatCount Durchläufe, RepeatDelay dazwischen; wie
+    // gfx_data_node.gd element_end_ms), unendlich bei endlosem Keypoint oder RepeatCount < 0
+    pub fn end_ms(&self) -> f32 {
+        if self.has(EL_ENDLESS) || self.repeat < 0.0 {
+            return f32::INFINITY;
+        }
+        if self.repeat == 0.0 {
+            return self.start;
+        }
+        let span = if self.has(EL_ZERO_SPAN) { 0.0 } else { self.total - self.start };
+        self.start + self.repeat * span + (self.repeat - 1.0) * self.delay.max(0.0)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -90,6 +108,19 @@ pub struct Program {
 }
 
 impl Program {
+    // Ende beim Einmal-Abspielen: das späteste Element (gfx_data_node.gd end_ms; ohne Elemente unendlich)
+    pub fn end_ms(&self) -> f32 {
+        let mut end = -1.0f32;
+        for d in &self.decals {
+            end = end.max(d.end_ms());
+        }
+        if end >= 0.0 {
+            end
+        } else {
+            f32::INFINITY
+        }
+    }
+
     // Ende eines Durchlaufs in GFX-ms (spätestes Ende der nicht endlosen Elemente, sonst GlobalLoopTime)
     pub fn length_ms(&self) -> f32 {
         let mut end = 0.0f32;

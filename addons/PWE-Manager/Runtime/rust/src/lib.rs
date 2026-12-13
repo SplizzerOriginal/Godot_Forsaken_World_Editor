@@ -15,13 +15,17 @@
 //   build_pack({Pfad: Text})    viele GFX -> ein Paket (X1, Format in pack.rs); Klasse FwGfxPack öffnet Pakete,
 //                               FwGfxPackBuilder baut eines Stück für Stück (X2, Leiste EXPORT)
 //   bench_eval(Kompilat, Bilder) Zeit der reinen Auswertung (µs), image_diff(a, b, ...) Bildvergleich für die Tests
+// C1: FwGfxManager (manager.rs) spielt GFX aus den Paketen ohne Knoten ab - Vorlagen, Instanzen mit Griffnummer, Vorrat
+// gezeichneter Netze, Bindung an Knoten / Knochen; Zeichnen geteilt mit FwGfxPlayer (draw.rs).
 // Alle Funktionen sind statisch; die Klasse läuft auch im Editor (tool), damit die GFX-Werkbank (E3) sie nutzen kann.
 // =====================================================================================================================
 
 use godot::prelude::*;
 
 pub mod compile;
+pub mod draw;
 pub mod eval;
+pub mod manager;
 pub mod model;
 pub mod pack;
 pub mod player;
