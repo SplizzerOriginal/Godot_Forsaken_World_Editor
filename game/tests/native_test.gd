@@ -23,7 +23,8 @@ extends SceneTree
 # wieder der alte; fw_gfx.gd open_group meldet ein fehlendes Paket mit Grund.
 # C1a (Effekt-Manager FwGfxManager): Vorlage vorbereiten, Vorrat (zweites Abspielen ohne neues Netz, reserve), alter Griff
 # ungültig nach Wiederverwendung des Platzes, einmal abgespielt endet, Bindung an Knoten und Knochen folgt, Knoten weg ->
-# Ende, Ausblenden bleibt stehen und endet, Lebensdauer mit und ohne Ausblenden.
+# Ende, Ausblenden bleibt stehen und endet, Lebensdauer mit und ohne Ausblenden. C1c: Länge eines Durchlaufs wie die
+# Knoten-GFX, unsichtbarer gebundener Knoten -> nicht gezeichnet (Zeit läuft weiter).
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -33,6 +34,7 @@ const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd")
 const Sources = preload("res://addons/PWE-Manager/GFX/gfx_sources.gd")
 const Parser = preload("res://addons/PWE-Manager/GFX/gfx_parser.gd")
 const COMPARE = preload("native_compare.gd")
+const Builder = preload("res://addons/PWE-Manager/GFX/create_id_200.gd")
 const GfxPacks = preload("res://addons/PWE-Manager/Export/client_gfx.gd")
 const PACK_TEST_DIR = "user://native_test/gfx_pakete"
 const MISSING_GFX = "gibt/es/nicht.gfx"
@@ -402,6 +404,15 @@ func _check_manager() -> void:
 	# einmal abspielen: endet nach dem spätesten Element
 	var end = float(m.end_ms(path))
 	var speed = float(m.file_speed(path))
+	# Länge eines Durchlaufs (attach_for) wie die Knoten-GFX (gfx_data_node.gd player_length_ms)
+	var b = Builder.new()
+	var node: Node3D = b.build_sub_gfx(path)
+	b.free()
+	var node_len = float(node.player_length_ms()) if node != null else -1.0
+	if node != null:
+		node.free()
+	_check("Durchlauf: %.0f ms, Knoten-GFX %.0f ms" % [float(m.loop_length_ms(path)), node_len],
+		node_len > 0.0 and absf(float(m.loop_length_ms(path)) - node_len) < 0.5)
 	var h = m.play(path, Transform3D.IDENTITY)
 	m.set_once(h, true)
 	var done0 = m.finished_count()
@@ -433,6 +444,17 @@ func _check_manager() -> void:
 	m.advance(0.0)
 	var on_bone = m.placement(hb).is_equal_approx(sk.global_transform * sk.get_bone_global_pose(1) * local)
 	_check("Bindung: folgt dem Knoten %s, dem Knochen %s" % [follows, on_bone], follows and on_bone)
+	# C1c: unsichtbarer Knoten (z.B. ausgeblendete Figur) -> nicht gezeichnet, läuft weiter; wieder sichtbar -> gezeichnet
+	var t_before = float(m.get_time(hb))
+	holder.visible = false
+	m.advance(0.1)
+	var hidden = not m.is_shown(hn) and not m.is_shown(hb) and m.alive(hb) and float(m.get_time(hb)) > t_before
+	holder.visible = true
+	m.advance(0.0)
+	var hw = m.play(path, Transform3D.IDENTITY)
+	_check("Sichtbarkeit: Knoten unsichtbar -> nicht gezeichnet, Zeit läuft %s; wieder sichtbar %s; frei stehend %s" % [hidden,
+		m.is_shown(hn) and m.is_shown(hb), m.is_shown(hw)], hidden and m.is_shown(hn) and m.is_shown(hb) and m.is_shown(hw))
+	m.stop(hw)
 	# Ausblenden: bleibt stehen, endet nach ms
 	var at = m.placement(hn)
 	m.fade_out(hn, 500.0)

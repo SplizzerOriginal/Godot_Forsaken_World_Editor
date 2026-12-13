@@ -551,8 +551,11 @@ func _hud(w, other) -> void:
 		w.target_kind == "monster" and h.dlg("TargetMonster").visible and h.dlg("TargetMonster").get_text("Txt_LV") == str(monster.level))
 	await _frames(2)
 	var circle = clampi(int(w.npc_data.info(monster.tid).get("circle", 0)) + 1, 0, 5) if monster != null else -1
-	_check("Ring unter dem Ziel: 目标被选中%d.gfx (id_circle + 1 = %d)" % [w._ring_idx, circle], w._ring != null and w._ring.visible
-		and w._ring_idx == circle and w._ring.global_position.distance_to(w._target_node().global_position) < 0.2)
+	var ring_pos = w.attack_fx.placement(w._ring).origin if w._ring != null else Vector3.INF
+	var ring_shown = w._ring != null and (w.attack_fx.fx.is_shown(w._ring) if typeof(w._ring) == TYPE_INT else w._ring.visible)
+	_check("Ring unter dem Ziel: 目标被选中%d.gfx (id_circle + 1 = %d, %s)" % [w._ring_idx, circle, "nativ" if typeof(w._ring) == TYPE_INT else "Knoten"],
+		ring_shown and w._ring_idx == circle and ring_pos.distance_to(w._target_node().global_position) < 0.2
+		and (typeof(w._ring) == TYPE_INT) == (w.attack_fx.fx != null and w.attack_fx.native(w.RING_GFX[circle])))
 	await _shot("3_target")
 	# Klick auf Lady Vestry (Kamera zu ihr gedreht)
 	var vestry = null
@@ -594,8 +597,12 @@ func _hud(w, other) -> void:
 	_click(w.player.camera.unproject_position(w.player.global_position + fwd * 3.0))
 	await _frames(3)
 	var mark = w.move_mark
-	var crosses = mark.find_children("Sprite3D_GFX_Kreuz", "", true, false).size() if mark != null else 0
-	var mark_up = mark.global_position.y - (w.player.target as Vector3).y if mark != null and w.player.target is Vector3 else -1.0
+	var crosses = 0
+	if typeof(mark) == TYPE_INT: # nativ: Kreuz-Flächen (102) der Vorlage
+		crosses = w.attack_fx.fx.element_infos(w.MOVE_TARGET_GFX).filter(func(i): return int(i["kind"]) == 102).size()
+	elif mark != null:
+		crosses = mark.find_children("Sprite3D_GFX_Kreuz", "", true, false).size()
+	var mark_up = w.attack_fx.placement(mark).origin.y - (w.player.target as Vector3).y if mark != null and w.player.target is Vector3 else -1.0
 	var had_mark = mark != null # nach der Ankunft ist der Knoten freigegeben
 	await _until(func(): return w.player.target == null, 8.0)
 	await _frames(3)
@@ -983,7 +990,7 @@ func _inventory(w) -> void:
 		rack != null and Vector3(rp[0], rp[1], rp[2]).distance_to(rack.global_position) < 1.0)
 	await _shot("12_rack")
 	var rinfo: Dictionary = w.npc_data.info(RACK)
-	var glow_before = rack.get_node_or_null("Quest_Glitzer") != null
+	var glow_before = w.attack_fx.attached(w._mine_glow.get(rack.id)) and (typeof(w._mine_glow[rack.id]) == TYPE_INT or rack.get_node_or_null("Quest_Glitzer") != null)
 	w.select_target(rack.id)
 	await _until(func(): return h.progress_shown(), 10.0)
 	_check("Klick auf das Regal: Sammeln mit Fortschrittsbalken (%s)" % h.dlg(h.PROGRESS).get_text("Txt_info"), h.progress_shown())
@@ -1004,7 +1011,8 @@ func _inventory(w) -> void:
 	await _until(func(): return w.quest_data.is_active(7997), 3.0)
 	_check("Schwert in der Tasche (Chat), 8366 erfüllt, weiter mit 7997", bag_pos.call(SWORD) >= 0 and w.quest_data.is_active(7997)
 		and h.chat_lines.any(func(l): return l.contains(sword_name)))
-	_check("nach dem Sammeln kein Glitzer mehr am Waffenregal", not is_instance_valid(rack) or rack.get_node_or_null("Quest_Glitzer") == null)
+	_check("nach dem Sammeln kein Glitzer mehr am Waffenregal", not is_instance_valid(rack) or (rack.get_node_or_null("Quest_Glitzer") == null
+		and not w._mine_glow.has(rack.id)))
 	# Ziehen auf den Waffenplatz
 	_key(KEY_B, true)
 	_key(KEY_B, false)
@@ -1049,11 +1057,14 @@ func _inventory(w) -> void:
 	h.close_window(h.CHARACTER)
 	h._trace_label.meta_clicked.emit("npc:%d" % JOHNNY)
 	await _until(func(): return h.npc_open(), 40.0)
+	var lvl_native0 = w.attack_fx.native_played
 	var done = await _talk_through(w, 7997, 0)
 	await _until(func(): return int(h.stats.get("level", 1)) == 3, 3.0)
 	await _frames(2)
+	var lvl_gfx = w.attack_fx.native_played > lvl_native0 if w.attack_fx.native(w.LEVELUP_GFX) else \
+		w.player.model.find_children("*", "Node3D", false, false).any(func(c): return c.has_method("player_length_ms"))
 	_check("Stufenaufstieg (B10): Klang 升级音效 spielt (%s), GFX 角色升级 am Modell" % str(w.get_node_or_null("Stufenaufstieg") != null),
-		w.get_node_or_null("Stufenaufstieg") != null and w.player.model.find_children("*", "Node3D", false, false).any(func(c): return c.has_method("player_length_ms")))
+		w.get_node_or_null("Stufenaufstieg") != null and lvl_gfx)
 	_check("5679 bei Johnny abgeschlossen: Stufe 3 (40 * 5 EXP)", done and int(h.stats.get("level", 1)) == 3
 		and w.quest_data.task(5679) != {} and not w.quest_data.is_active(5679))
 
@@ -2114,8 +2125,7 @@ func _gfx_order(w) -> void:
 	# Lage-Geschichte (B10): das Überfall-GFX 加速 am Rücken bekommt sie für seine ungebundenen Partikel
 	var wind = w.attack_fx.attach(w.player, w.player.model, "策划联入/加速.gfx", "HH_Spine")
 	var drivers = wind.find_children("Lage_Geschichte", "", true, false).size() if wind != null else 0
-	if wind != null:
-		wind.queue_free()
+	w.attack_fx.detach(wind)
 	_check("Überfall-GFX 加速 an der Figur: %d ungebundene Partikel-Netze mit Lage-Geschichte" % drivers, drivers >= 3)
 	_check("Feuerball: Warp zeichnet zuerst (%d), Kern 101 zuletzt (%d von %s), Warp zeigt nur das verschobene Bild, Partikel mit GFX-Maßstab (%s)" % [
 		warp_prio, core, str(prio.values()), scaled], sc != null and warp_prio == Material.RENDER_PRIORITY_MIN and not others.is_empty()
@@ -2688,14 +2698,14 @@ func _buff_display(w, mob) -> void:
 		and tip.contains(left) and tip2.contains(bd.title(583)) and tip2.contains(left) and bd.title(583) != "")
 	var nodes: Dictionary = w._buff_gfx.get(mid, {}).get("nodes", {})
 	var fire = nodes.get(8)
-	_check("Flammen-GFX (Sichtbar-Index 8, %s) am Wildschwein (%s)" % [str(bd.gfx(0, 0, 8)), fire.get_class() if fire != null else "-"],
-		fire != null and is_instance_valid(fire) and mob.is_ancestor_of(fire) and fire.get_child_count() > 0)
+	_check("Flammen-GFX (Sichtbar-Index 8, %s) am Wildschwein (%s)" % [str(bd.gfx(0, 0, 8)), ("Griff" if typeof(fire) == TYPE_INT else fire.get_class()) if fire != null else "-"],
+		w.attack_fx.attached(fire) and (typeof(fire) == TYPE_INT or (mob.is_ancestor_of(fire) and fire.get_child_count() > 0)))
 	await _shot("21_buffs")
 	w._on_pushed("buffs", {"id": me, "list": []})
 	w._on_pushed("buffs", {"id": mid, "list": []})
 	await _frames(2)
 	_check("leere Listen: Win_Buff und Ziel-Fenster ohne Effekte, GFX weg", not b1.visible and not b10.visible and deb.texture == null
-		and not w._buff_gfx.has(mid) and not is_instance_valid(fire))
+		and not w._buff_gfx.has(mid) and not w.attack_fx.attached(fire))
 	w.select_target(0)
 
 # Kontrolle (F5) im Client mit einer Meldung seal wie vom Server: betäubt (root, silent, melee, idle)
@@ -3724,8 +3734,7 @@ func _frost_pool(w) -> void:
 		var n = w.attack_fx.attach(target, target.get("model"), "策划联入/寒冰.gfx", "")
 		await _frames(60)
 		counts.append([D.copies_made - made0, D.copies_reused - reused0])
-		if n != null:
-			n.queue_free()
+		w.attack_fx.detach(n)
 		await _frames(3)
 	var watchers = get_root().get_tree().node_added.get_connections().size()
 	_check("Frost als Statuseffekt: erstes Mal %d Kopien neu, zweites Mal %d neu / %d aus dem Vorrat; Empfänger von node_added %d" % [
@@ -3895,7 +3904,8 @@ func _gfx_colors(w) -> void:
 # nicht mehr mit der Figur (Nachhall von Kehlenschnitt, Vermerk des Spielers 06.12.)
 # C1b (Performance-Fahrplan 3): steht eine GFX in den Paketen der Leiste EXPORT (X2), spielt attack_fx.gd sie über den
 # Effekt-Manager - Aktions-Ereignis am Haken ohne neuen Knoten, Ende der Aktion blendet aus und gibt frei, Treffer-GFX einmal
-# abgespielt. Ohne Pakete (noch kein Export) übersprungen
+# abgespielt. C1c: Dauer-GFX (attach) als Griff am Haken, mit dem Modell unsichtbar, detach; attach_for endet nach einem
+# Durchlauf. Ohne Pakete (noch kein Export) übersprungen
 const NATIVE_GFX = "人物/技能/战士/冲击_曝光.gfx"
 const NATIVE_HOOK = "HH_spine"
 func _native_fx(w) -> void:
@@ -3912,7 +3922,7 @@ func _native_fx(w) -> void:
 	var nodes0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	fx._event(e, p, p.model, 5.0)
 	var nodes1 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
-	var handles = fx._event_nodes.get(p.get_instance_id(), []).filter(func(x): return x is int)
+	var handles = fx._event_nodes.get(p.get_instance_id(), []).filter(func(x): return typeof(x) == TYPE_INT)
 	var h: int = handles[-1] if not handles.is_empty() else -1
 	await _frames(2)
 	var dist = mgr.placement(h).origin.distance_to((sk.global_transform * sk.get_bone_global_pose(bone)).origin) if bone >= 0 else INF
@@ -3929,6 +3939,32 @@ func _native_fx(w) -> void:
 	await create_timer(float(mgr.end_ms(NATIVE_GFX)) / 1000.0 + 0.3).timeout
 	_check("Natives Treffer-GFX: läuft (%d -> %d) und ist nach einmal Abspielen weg (%d)" % [live0, live1, mgr.live_count()],
 		live1 == live0 + 1 and mgr.live_count() == live0)
+	# C1c: Dauer-GFX (Statuseffekt) nativ am Haken: Griff, keine Knoten, folgt dem Knochen, mit dem Modell unsichtbar, detach
+	nodes0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	var a = fx.attach(p, p.model, NATIVE_GFX, NATIVE_HOOK)
+	nodes1 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	await _frames(2)
+	var a_dist = mgr.placement(a).origin.distance_to((sk.global_transform * sk.get_bone_global_pose(bone)).origin) if typeof(a) == TYPE_INT and bone >= 0 else INF
+	var shown = typeof(a) == TYPE_INT and mgr.is_shown(a)
+	p.model.visible = false
+	await _frames(2)
+	var hidden = typeof(a) == TYPE_INT and mgr.alive(a) and not mgr.is_shown(a)
+	p.model.visible = true
+	await _frames(2)
+	var back = typeof(a) == TYPE_INT and mgr.is_shown(a)
+	fx.detach(a)
+	_check("Natives attach (Statuseffekt) %s: Griff %s, Knochen %s (%.3f m), neue Knoten %d, Modell unsichtbar -> nicht gezeichnet %s, wieder %s, detach %s" % [
+		NATIVE_GFX.get_file(), str(a), fx.attached_bone, a_dist, nodes1 - nodes0, str(hidden), str(back), str(not fx.attached(a))],
+		typeof(a) == TYPE_INT and nodes1 == nodes0 and a_dist < 0.05 and shown and hidden and back and not fx.attached(a)
+		and fx.attached_bone.to_lower() == NATIVE_HOOK.to_lower())
+	# Einmal-GFX (Stufenaufstieg, Verwandlung, Seelen-Wirbel): für einen Durchlauf, danach weg
+	var o = fx.attach_for(p, p.model, NATIVE_GFX, "", 0.1, 0.4)
+	var life = clampf(float(mgr.loop_length_ms(NATIVE_GFX)) / 1000.0, 0.1, 0.4)
+	await create_timer(life * 0.5).timeout
+	var o_mid = fx.attached(o)
+	await create_timer(life * 0.5 + 0.2).timeout
+	_check("Natives attach_for: läuft nach %.2f s %s, nach %.2f s weg %s" % [life * 0.5, str(o_mid), life, str(not fx.attached(o))],
+		typeof(o) == TYPE_INT and o_mid and not fx.attached(o))
 
 func _fade_unbind(w) -> void:
 	var fx = w.attack_fx

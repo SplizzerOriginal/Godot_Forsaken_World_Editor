@@ -41,6 +41,7 @@ const GFX_LIST = [
 	"人物/技能/狼人/优雅光.gfx", # Fertigkeit: 109
 	"人物/技能/血袭者/旋影斩_跳起闪光.gfx", # Fertigkeit: 105 / 106
 	"人物/技能/刺客/刺客_幽雅_刀光粒子子效果.gfx", # Fertigkeit: Bahn 102
+	"程序联入/目标被选中4.gfx", # Zielring (C1c): 5 Decals mit MatchSurface (auf dem Boden), 4 drehen sich (101)
 ]
 const FRACTIONS = [0.02, 0.15, 0.3, 0.5, 0.7, 0.9]
 const FLOOR = 3 # 0-255: dunkler gilt als Hintergrund
