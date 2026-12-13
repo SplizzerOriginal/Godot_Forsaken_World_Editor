@@ -19,6 +19,22 @@ pub const EL_NO_FADE: u32 = 4096; // CanDoFadeOut 0: beim Ausblenden sofort weg 
 pub const EL_ZERO_SPAN: u32 = 8192; // Keypoints ohne Dauer (total ist dann Start + 3000 ms Ersatz, das Ende aber der Start)
 pub const EL_SURFACE: u32 = 16384; // MatchSurface: liegt auf dem Boden (Ebene XZ der GFX) statt in der Ebene der Keypoint-Richtung
 pub const EL_SURFACE_PARENT_DIR: u32 = 32768; // SurfaceUseParentDir: Drehung auf dem Boden aus der Keypoint-Richtung
+pub const EL_NO_ZTEST: u32 = 65536; // ZEnable 0 (Partikel; mit 2DRender der GFX)
+
+// Partikel (120 - 125, C2): Schalter aus der Datei (pflags)
+pub const PA_BIND: u32 = 1; // IsBind (fehlt: an)
+pub const PA_SCALE_NO_OFF: u32 = 2;
+pub const PA_3D: u32 = 4; // 3DParticle
+pub const PA_FACING: u32 = 8;
+pub const PA_SURFACE: u32 = 16; // IsSurface
+pub const PA_DRAG: u32 = 32;
+pub const PA_HSV: u32 = 64; // IsUseHSVInterp
+pub const PA_AVG_GEN: u32 = 128; // IsAvgGen (123 / 124)
+pub const PA_PAR_UV: u32 = 256; // IsUseParUV: Bildfolge je Partikel
+pub const PA_RAND_TEX: u32 = 512; // InitRandomTexture
+pub const PA_ORIGIN: u32 = 1024; // Keypoint 0 hat Position (Emitter-Ursprung)
+pub const PA_AXIS: u32 = 2048; // ein Affector mit Achse (102 - 104) hat Pos: Achs-Versatz ungebundener Partikel
+pub const PA_EMIT: u32 = 4096; // Emitter_Enabled
 
 // GlobalLoopTime beim Einmal-Abspielen: kein Neustart (gfx_data_node.gd NO_LOOP_MS)
 pub const NO_LOOP_MS: f32 = 1.0e9;
@@ -98,6 +114,84 @@ impl Decal {
     }
 }
 
+// Partikel-Element (120 Punkt, 121 Quader, 123 Ellipsoid, 124 Zylinder; C2a) wie der Universal-Shader der Knoten-Partikel
+// (create_id_120.gd: Uniforms + _pack_particle_data) - zustandslos: jeder Platz des Pools rechnet seinen Partikel aus der
+// Emissionsnummer, dem Alter und dem 32-Bit-Zufall (seed) wie die GPU
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Particle {
+    pub kind: u32,
+    pub priority: i32,
+    pub tex: i32,
+    pub flags: u32,  // EL_* (Mischen, endlos, NoScale, Kacheln, Spiegeln, CanDoFadeOut, ohne Dauer)
+    pub pflags: u32, // PA_*
+    pub start: f32,  // ms (LocalStartTime)
+    pub total: f32,  // ms (LocalTotalTime)
+    pub repeat: f32,
+    pub delay: f32,
+    pub kp0_pos: [f32; 3],
+    pub kp0_dir: [f32; 4],
+    pub kp0_scale: f32,
+    pub kp0_rad: f32,
+    pub kp0_alpha: f32,
+    pub axis_pos: [f32; 3],
+    pub seed: u32, // Random_Seed = hash(Knotenname) & 0xFFFF
+    pub pool: u32, // Pool_Size
+    pub rate: f32,
+    pub ttl: f32,
+    pub quota: f32,
+    pub speed: f32,
+    pub par_acc: f32,
+    pub acc: f32,
+    pub acc_dir: [f32; 3],
+    pub scale_min: f32,
+    pub scale_max: f32,
+    pub rot_min: f32,
+    pub rot_max: f32,
+    pub col_min: [f32; 4],
+    pub col_max: [f32; 4],
+    pub angle: f32,
+    pub par_ini: [f32; 4], // ParIniDir als Quaternion
+    pub drag_pow: f32,
+    pub area: [f32; 3],
+    pub alpha_seg: f32,
+    pub beta_seg: f32,
+    pub avg_ring: f32,
+    pub avg_cycle: f32,
+    pub width: f32,
+    pub height: f32,
+    pub org1: f32,
+    pub org2: f32,
+    pub zoff: f32,
+    pub tex_row: f32,
+    pub tex_col: f32,
+    pub tex_interval: f32,
+    pub speed1: f32,
+    pub speed2: f32,
+    pub ctrls: Vec<CtrlEntry>,     // Emitter (Keypoint-CtrlMethods); 108 / 111: b = [Zeit 5, Count, Stufen, 0]
+    pub orbits: Vec<OrbitEntry>,
+    pub affectors: Vec<CtrlEntry>, // je Partikel nach Alter; 102 / 103: a = Pos, b = Achse; 108: b[3] = AlphaOnly
+}
+
+impl Particle {
+    pub fn has(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+    pub fn pa(&self, bit: u32) -> bool {
+        self.pflags & bit != 0
+    }
+    // Ende beim Einmal-Abspielen wie Decal::end_ms
+    pub fn end_ms(&self) -> f32 {
+        if self.has(EL_ENDLESS) || self.repeat < 0.0 {
+            return f32::INFINITY;
+        }
+        if self.repeat == 0.0 {
+            return self.start;
+        }
+        let span = if self.has(EL_ZERO_SPAN) { 0.0 } else { self.total - self.start };
+        self.start + self.repeat * span + (self.repeat - 1.0) * self.delay.max(0.0)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub global_loop: f32,
@@ -107,6 +201,7 @@ pub struct Program {
     pub head_flags: u32,
     pub textures: Vec<String>,
     pub decals: Vec<Decal>,
+    pub particles: Vec<Particle>,
 }
 
 impl Program {
@@ -114,6 +209,9 @@ impl Program {
     pub fn end_ms(&self) -> f32 {
         let mut end = -1.0f32;
         for d in &self.decals {
+            end = end.max(d.end_ms());
+        }
+        for d in &self.particles {
             end = end.max(d.end_ms());
         }
         if end >= 0.0 {
@@ -127,6 +225,11 @@ impl Program {
     pub fn length_ms(&self) -> f32 {
         let mut end = 0.0f32;
         for d in &self.decals {
+            if !d.has(EL_ENDLESS) {
+                end = end.max(d.total);
+            }
+        }
+        for d in &self.particles {
             if !d.has(EL_ENDLESS) {
                 end = end.max(d.total);
             }

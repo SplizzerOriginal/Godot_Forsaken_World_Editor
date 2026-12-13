@@ -23,6 +23,7 @@ use godot::prelude::*;
 
 use crate::draw::{Batch, HIDE_ALPHA};
 use crate::eval::{self, Quad};
+use crate::peval::{self, Cam};
 use crate::pack;
 use crate::player::element_info;
 use crate::program::{Program, EL_NO_FADE, NO_LOOP_MS};
@@ -127,7 +128,7 @@ impl FwGfxManager {
         let mut out = VarArray::new();
         if let Some(t) = self.template(&path.to_string()) {
             let p = &self.templates[t].prog;
-            for i in 0..p.decals.len() {
+            for i in 0..p.decals.len() + p.particles.len() {
                 out.push(&element_info(p, i).to_variant());
             }
         }
@@ -337,6 +338,7 @@ impl FwGfxManager {
     fn advance(&mut self, delta: f64) {
         let t0 = std::time::Instant::now();
         let cam = self.camera_position();
+        let pcam = Cam::from(self.camera_transform());
         let mut rs = RenderingServer::singleton();
         let mut ended: Vec<usize> = Vec::new();
         for b in self.batches.iter_mut() {
@@ -388,7 +390,7 @@ impl FwGfxManager {
                 continue;
             }
             fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.alpha * fade, inst.fading.is_some(),
-                inst.world, cam);
+                inst.world, cam, &pcam);
         }
         for i in ended {
             self.finished += 1;
@@ -554,7 +556,8 @@ impl FwGfxManager {
     // Elemente der Vorlage ihren Bündeln zuordnen (Bündel je Material, neu im Szenario der Welt) -> false ohne Materialien /
     // außerhalb des Baums
     fn ensure_batches(&mut self, t: usize) -> bool {
-        if !self.templates[t].elem_batch.is_empty() || self.templates[t].prog.decals.is_empty() {
+        let prog = &self.templates[t].prog;
+        if !self.templates[t].elem_batch.is_empty() || (prog.decals.is_empty() && prog.particles.is_empty()) {
             return !self.templates[t].elem_batch.is_empty();
         }
         let Some(scenario) = self.scenario() else {
@@ -563,10 +566,12 @@ impl FwGfxManager {
         let Some(mats) = self.templates[t].materials.clone() else {
             return false;
         };
-        let mut elem_batch = Vec::with_capacity(self.templates[t].prog.decals.len());
+        let mut elem_batch = Vec::new();
         let mut quads: Vec<(usize, usize)> = Vec::new();
-        let kinds: Vec<u32> = self.templates[t].prog.decals.iter().map(|d| d.kind).collect();
-        for (i, kind) in kinds.into_iter().enumerate() {
+        // Vierecke je Element und Instanz: Decal 1 (Kreuz 102: 2), Partikel ihr Pool
+        let per: Vec<usize> = self.templates[t].prog.decals.iter().map(|d| if d.kind == 102 { 2 } else { 1 })
+            .chain(self.templates[t].prog.particles.iter().map(|q| q.pool as usize)).collect();
+        for (i, q) in per.into_iter().enumerate() {
             let Some(Some(m)) = mats.get(i) else {
                 elem_batch.push(None);
                 continue;
@@ -577,7 +582,6 @@ impl FwGfxManager {
                     self.templates[t].path, i + 1);
             }
             elem_batch.push(Some(b));
-            let q = if kind == 102 { 2 } else { 1 };
             match quads.iter_mut().find(|e| e.0 == b) {
                 Some(e) => e.1 += q,
                 None => quads.push((b, q)),
@@ -660,6 +664,14 @@ impl FwGfxManager {
         self.free_slots.push(i);
     }
 
+    fn camera_transform(&self) -> Option<Transform3D> {
+        let cam = match &self.camera {
+            Some(c) if c.is_instance_valid() => Some(c.clone()),
+            _ => self.base().get_viewport().and_then(|v| v.get_camera_3d()),
+        };
+        cam.filter(|c| c.is_inside_tree()).map(|c| c.get_global_transform())
+    }
+
     fn camera_position(&self) -> Option<Vector3> {
         let cam = match &self.camera {
             Some(c) if c.is_instance_valid() => Some(c.clone()),
@@ -703,7 +715,7 @@ fn bone_world(sk: &Gd<Skeleton3D>, bone: i32) -> Option<Transform3D> {
 // Flächen einer Instanz in ihre Bündel schreiben (Ecken in Weltkoordinaten)
 #[allow(clippy::too_many_arguments)]
 fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, once: bool, alpha: f64, fading: bool,
-        world: Transform3D, cam: Option<Vector3>) {
+        world: Transform3D, cam: Option<Vector3>, pcam: &Cam) {
     if tpl.elem_batch.is_empty() {
         return;
     }
@@ -732,5 +744,19 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
         }
         quad.color[3] *= gfx_alpha;
         batches[*b].push(quad, &world);
+    }
+    // Partikel (C2a): Vierecke schon in Weltkoordinaten
+    let nd = tpl.prog.decals.len();
+    for (j, part) in tpl.prog.particles.iter().enumerate() {
+        let Some(Some(b)) = tpl.elem_batch.get(nd + j) else {
+            continue;
+        };
+        if fading && part.has(EL_NO_FADE) {
+            continue;
+        }
+        let batch = &mut batches[*b];
+        peval::particle_quads(part, time_ms as f32, global_loop, &world, pcam, gfx_alpha, quad, &mut |q: &Quad| {
+            batch.push(q, &Transform3D::IDENTITY);
+        });
     }
 }

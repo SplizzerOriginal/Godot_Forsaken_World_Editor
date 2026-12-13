@@ -108,25 +108,34 @@ fn decal_stage(c: &CtrlEntry, t_ms: f32) -> [f32; 4] {
 
 // Zeit des Elements (v_current_time) zur GFX-Zeit active (ms)
 pub fn element_time(d: &Decal, active: f32, global_loop: f32) -> f32 {
-    let loop_active = (d.total - d.start).max(0.001);
-    let loop_full = loop_active + d.delay.max(0.0);
-    if d.total <= 0.0 {
+    elem_time(d.start, d.total, d.repeat, d.delay, active, global_loop)
+}
+
+// dasselbe mit den Werten eines Elements (auch Partikel, gfx_keypoint_eval.gd element_time)
+pub fn elem_time(start: f32, total: f32, repeat: f32, delay: f32, active: f32, global_loop: f32) -> f32 {
+    let loop_active = (total - start).max(0.001);
+    let loop_full = loop_active + delay.max(0.0);
+    if total <= 0.0 {
         return active;
     }
     let mut t_global = active;
-    if d.repeat >= 0.0 {
+    if repeat >= 0.0 {
         t_global = gmod(active, global_loop.max(0.001));
     }
-    let since = t_global - d.start;
+    let since = t_global - start;
     if since < 0.0 {
         return t_global;
     }
     let current_loop = (since / loop_full).floor();
-    if d.repeat >= 0.0 && current_loop >= d.repeat {
+    if repeat >= 0.0 && current_loop >= repeat {
         t_global
     } else {
-        d.start + gmod(since, loop_full)
+        start + gmod(since, loop_full)
     }
+}
+
+pub fn fbm1d_pub(x: f32, octaves: i32, persistence: f32) -> f32 {
+    fbm1d(x, octaves, persistence)
 }
 
 pub struct Quad {

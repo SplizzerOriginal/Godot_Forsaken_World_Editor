@@ -112,7 +112,7 @@ impl FwGfxPlayer {
 
     #[func]
     fn element_count(&self) -> i32 {
-        self.prog.as_ref().map(|p| p.decals.len() as i32).unwrap_or(0)
+        self.prog.as_ref().map(|p| (p.decals.len() + p.particles.len()) as i32).unwrap_or(0)
     }
 
     /// Ende eines Durchlaufs in GFX-ms
@@ -161,6 +161,7 @@ impl FwGfxPlayer {
     fn element_corners(&mut self, i: i32) -> PackedVector3Array {
         let mut out = PackedVector3Array::new();
         let cam = self.camera_local();
+        let (world, cam_xf) = self.world_and_camera();
         if let Some(p) = &self.prog {
             if let Some(d) = p.decals.get(i as usize) {
                 let mut q = Quad::default();
@@ -170,6 +171,16 @@ impl FwGfxPlayer {
                         out.push(Vector3::new(q.pos[k][0], q.pos[k][1], q.pos[k][2]));
                     }
                 }
+            } else if let Some(part) = p.particles.get(i as usize - p.decals.len()) {
+                // Partikel: Ecken aller lebenden Partikel im Raum der GFX
+                let inv = world.affine_inverse();
+                let mut q = Quad::default();
+                crate::peval::particle_quads(part, self.time_ms as f32, p.global_loop, &world, &crate::peval::Cam::from(cam_xf), 1.0,
+                    &mut q, &mut |qd: &Quad| {
+                        for k in 0..4 {
+                            out.push(inv * Vector3::new(qd.pos[k][0], qd.pos[k][1], qd.pos[k][2]));
+                        }
+                    });
             }
         }
         out
@@ -182,8 +193,21 @@ pub fn put(d: &mut VarDictionary, key: &str, v: impl ToGodot) {
 
 // Was die Anbindung (Runtime/fw_gfx.gd) für das Material eines Elements braucht
 pub fn element_info(p: &Program, i: usize) -> VarDictionary {
-    use crate::program::{EL_BLEND_ADD, EL_SRC_ONE, HEAD_2D_RENDER};
+    use crate::program::{EL_BLEND_ADD, EL_NO_ZTEST, EL_SRC_ONE, HEAD_2D_RENDER};
     let mut d = VarDictionary::new();
+    if i >= p.decals.len() {
+        // Partikel (Elemente nach den Decals)
+        if let Some(e) = p.particles.get(i - p.decals.len()) {
+            let tex = if e.tex >= 0 { p.textures.get(e.tex as usize).cloned().unwrap_or_default() } else { String::new() };
+            put(&mut d, "kind", e.kind as i64);
+            put(&mut d, "texture", GString::from(&tex));
+            put(&mut d, "blend_add", e.has(EL_BLEND_ADD));
+            put(&mut d, "src_one", e.has(EL_SRC_ONE));
+            put(&mut d, "z_off", e.has(EL_NO_ZTEST));
+            put(&mut d, "priority", e.priority as i64);
+        }
+        return d;
+    }
     if let Some(e) = p.decals.get(i) {
         let tex = if e.tex >= 0 { p.textures.get(e.tex as usize).cloned().unwrap_or_default() } else { String::new() };
         put(&mut d, "kind", e.kind as i64);
@@ -211,6 +235,17 @@ impl FwGfxPlayer {
         self.refresh();
     }
 
+    // Lage des Knotens in der Welt und der Kamera (Partikel); außerhalb des Baums IDENTITY / keine
+    fn world_and_camera(&self) -> (Transform3D, Option<Transform3D>) {
+        let cam = match &self.camera {
+            Some(c) if c.is_instance_valid() => Some(c.clone()),
+            _ => self.base().get_viewport().and_then(|v| v.get_camera_3d()),
+        };
+        let world = if self.base().is_inside_tree() { self.base().get_global_transform() } else { Transform3D::IDENTITY };
+        let cam_xf = cam.filter(|c| c.is_inside_tree()).map(|c| c.get_global_transform());
+        (world, cam_xf)
+    }
+
     fn camera_local(&self) -> [f32; 3] {
         let cam = match &self.camera {
             Some(c) if c.is_instance_valid() => Some(c.clone()),
@@ -235,12 +270,15 @@ impl FwGfxPlayer {
             self.prog = Some(p);
             return;
         };
+        let (world, cam_xf) = self.world_and_camera();
         let frame = Frame {
             active: self.time_ms as f32,
             global_loop: p.global_loop,
             cam: self.camera_local(),
             gfx_alpha: (self.alpha * p.default_alpha as f64) as f32,
             fading: false,
+            world,
+            cam_xf,
         };
         let aabb = self.writer.write(mesh.get_rid(), &p, &mut self.layouts, &frame);
         self.prog = Some(p);

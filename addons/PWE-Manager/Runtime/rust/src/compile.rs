@@ -19,6 +19,10 @@ const LAYER_RANK: [(i32, i32); 9] = [(0, 0), (1, -1), (2, 1), (3, -2), (4, 2), (
 const ORDER_STEP: i32 = 25;
 const PRIORITY_MIN: i32 = -128; // Material.RENDER_PRIORITY_MIN (Warp)
 const PRIORITY_MAX: i32 = 127;
+const PARTICLE_KINDS: [i32; 4] = [120, 121, 123, 124]; // C2a; 122 (Ebenen) und 125 (Kurve) folgen
+const MAX_QUOTA: i64 = 750; // create_id_120.gd MAX_QUOTA (_max_quota in A3DParticleSystemEx.cpp)
+const EMITTER_CTRLS: [i32; 10] = [100, 101, 104, 105, 106, 107, 108, 109, 110, 111]; // create_id_120.gd EMITTER_CTRL_TYPES
+const AFFECTOR_CTRLS: [i32; 12] = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111];
 
 fn f(b: &Block, key: &str, def: f32) -> f32 {
     b.get(key).map(text::to_float).unwrap_or(def)
@@ -89,6 +93,12 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
     for (idx, e) in gfx.elements.iter().enumerate() {
         let name = e.data.get("Name").unwrap_or("").to_string();
         let label = format!("Element {} ({}, {})", idx + 1, e.id, name);
+        if PARTICLE_KINDS.contains(&e.id) {
+            if let Some(d) = compile_particle(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
+                p.particles.push(d);
+            }
+            continue;
+        }
         if !(100..=102).contains(&e.id) {
             problems.push(format!("{}: Element-Art {} noch nicht nativ", label, e.id));
             continue;
@@ -333,6 +343,340 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
             _ => {}
         }
         d.ctrls.push(en);
+    }
+    Some(d)
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------- Partikel
+
+// String::hash von Godot (djb2 über die Zeichen) - Random_Seed = hash(Knotenname) & 0xFFFF (create_id_120.gd)
+pub fn godot_hash(s: &str) -> u32 {
+    let mut h: u32 = 5381;
+    for c in s.chars() {
+        h = h.wrapping_shl(5).wrapping_add(h).wrapping_add(c as u32);
+    }
+    h
+}
+
+// Quaternion.from_euler (Godot: YXZ, Winkel in Bogenmaß) -> [x, y, z, w]
+fn quat_from_euler(e: [f32; 3]) -> [f32; 4] {
+    let (s1, c1) = (e[1] * 0.5).sin_cos();
+    let (s2, c2) = (e[0] * 0.5).sin_cos();
+    let (s3, c3) = (e[2] * 0.5).sin_cos();
+    [
+        s1 * c2 * s3 + c1 * s2 * c3,
+        s1 * c2 * c3 - c1 * s2 * s3,
+        -s1 * s2 * c3 + c1 * c2 * s3,
+        s1 * s2 * s3 + c1 * c2 * c3,
+    ]
+}
+
+// _avg_ring_count: Winkel in float32-Schritten bis über 2 pi (wie die C++-Engine)
+fn avg_ring_count(alpha_seg: i64) -> i64 {
+    let two_pi = std::f32::consts::TAU;
+    let delta = two_pi / (alpha_seg.max(1) as f32);
+    let mut alpha = 0.0f32;
+    let mut count = 0;
+    while count < 100000 {
+        count += 1;
+        alpha += delta;
+        if alpha > two_pi {
+            break;
+        }
+    }
+    count
+}
+
+// Eintrag einer CtrlMethod / eines Affectors wie create_id_120.gd _pack_entry (fehlende Werte 0); None = Typ 0 (entfällt)
+fn particle_entry(c: &Ctrl, base: f32, dur: f32, blocked: bool, affector: bool) -> Option<CtrlEntry> {
+    let b = &c.data;
+    if !b.has("StartTime") {
+        return None;
+    }
+    let g = |k: &str| f(b, k, 0.0);
+    let v4 = |k: &str| {
+        let v = b.get(k).map(text::to_vec::<3>).unwrap_or([0.0; 3]);
+        [v[0], v[1], v[2], 0.0]
+    };
+    let mut en = CtrlEntry {
+        ty: c.ctype as u32,
+        blocked,
+        start: g("StartTime"),
+        end: g("EndTime"),
+        base,
+        dur,
+        vel: g("Vel"),
+        acc: g("Acc"),
+        ..Default::default()
+    };
+    match c.ctype {
+        100 => en.a = v4("Dir"),
+        102 | 103 => {
+            en.a = v4("Pos");
+            en.b = v4("Axis");
+        }
+        104 => en.a = v4("Pos"),
+        105 => {
+            // Text "R, G, B, A" (gfx_ctrl_105.gd liest ihn als A, R, G, B; _pack_entry nimmt .argb) -> RGBA / 255
+            let parts: Vec<f32> = b.get("ColorDelta").unwrap_or("").split(',').map(text::to_float).collect();
+            if parts.len() >= 4 {
+                en.a = [parts[0] / 255.0, parts[1] / 255.0, parts[2] / 255.0, parts[3] / 255.0];
+            }
+        }
+        106 => {
+            let key = if b.has("ScaleChage") { "ScaleChage" } else { "ScaleChange" };
+            if !b.has(key) {
+                return None;
+            }
+            en.a = v4(key);
+        }
+        107 | 109 => {
+            en.b = [g("Amplitude"), g("WaveLen"), g("Persistence"), b.get("OctaveNum").map(|v| text::to_int(v) as f32).unwrap_or(0.0)];
+            if c.ctype == 107 {
+                en.a = b.get("BaseColor").map(text::argb_int).unwrap_or([0.0; 4]);
+            }
+        }
+        108 | 111 => {
+            let key = if c.ctype == 108 { "Color" } else { "Scale" };
+            let mut vals = 0;
+            while vals < 6 && b.nth(key, vals).is_some() {
+                vals += 1;
+            }
+            if vals == 0 {
+                return None;
+            }
+            let mut times = 0;
+            while times + 1 < vals && b.nth("TimeSpan", times).is_some() {
+                times += 1;
+            }
+            let tv: Vec<f32> = (0..5).map(|k| if k < times { b.nth("TimeSpan", k).map(text::to_float).unwrap_or(0.0) } else { 0.0 }).collect();
+            en.a = [tv[0], tv[1], tv[2], tv[3]];
+            let alpha_only = if affector && c.ctype == 108 { g("AlphaOnly") } else { 0.0 };
+            en.b = [tv[4], b.get("Count").map(|v| text::to_int(v) as f32).unwrap_or(0.0), ((vals - 1).min(times)) as f32, alpha_only];
+            for k in 0..6 {
+                en.stages[k] = match b.nth(key, k) {
+                    Some(v) if k < vals && c.ctype == 108 => text::argb_int(v),
+                    Some(v) if k < vals => [text::to_float(v), 0.0, 0.0, 0.0],
+                    _ => [0.0; 4],
+                };
+            }
+        }
+        _ => {}
+    }
+    Some(en)
+}
+
+fn compile_particle(e: &Element, idx: usize, p: &mut Program, label: &str, problems: &mut Vec<String>, notes: &mut Vec<String>,
+    head: &Block) -> Option<Particle> {
+    let d0 = &e.data;
+    let n_before = problems.len();
+    let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
+    if truthy("Warp") {
+        problems.push(format!("{}: Warp (Hitzeflimmern) noch nicht nativ", label));
+    }
+    if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
+        problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
+    }
+    if d0.get("ShaderFile").map(|v| !v.is_empty()).unwrap_or(false) || !e.ps_consts.is_empty() {
+        problems.push(format!("{}: Pixel-Shader (ShaderFile / PSConst) noch nicht nativ", label));
+    }
+    if d0.get("DummyEle").map(|v| !v.trim().is_empty() && v.trim() != "0").unwrap_or(false) {
+        problems.push(format!("{}: DummyEle (Kopien an den Partikeln) noch nicht nativ", label));
+    }
+    if !e.loose_ctrls.is_empty() {
+        problems.push(format!("{}: CtrlMethods ohne Keypoint noch nicht nativ", label));
+    }
+    if truthy("IsDummy") {
+        notes.push(format!("{}: IsDummy - nicht gezeichnet", label));
+        return None;
+    }
+    if !d0.get("IsBind").map(text::to_bool).unwrap_or(true) {
+        // ungebunden bleiben sie im Spiel dort, wo die GFX bei der Emission war (gfx_world_trail.gd) - braucht die Lage-Geschichte
+        problems.push(format!("{}: ungebundene Partikel (IsBind 0) noch nicht nativ", label));
+    }
+    let ctrls: Vec<&Ctrl> = e.all_ctrls();
+    if ctrls.iter().any(|c| c.ctype == 110) || e.affectors.iter().any(|c| c.ctype == 110) {
+        problems.push(format!("{}: CtrlType 110 (Pfad) noch nicht nativ", label));
+    }
+    if problems.len() > n_before {
+        return None;
+    }
+
+    let (start, total0, endless) = element_times(e);
+    let total = if total0 <= start && !endless { start + 3000.0 } else { total0 };
+    let dest = d0.get("DestBlend").unwrap_or("");
+    let blend_add = dest == "2" || dest == "4";
+    let src_one = d0.get("SrcBlend").unwrap_or("5").trim() == "2";
+    let layer = d0.get("RenderLayer").map(|v| text::to_int(v) as i32).unwrap_or(0);
+    let rank = LAYER_RANK.iter().find(|(l, _)| *l == layer).map(|(_, r)| *r).unwrap_or(0);
+    let priority = (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX);
+    let tex = match d0.get("TexFile") {
+        Some(t) if !t.is_empty() => {
+            let t = t.to_string();
+            match p.textures.iter().position(|x| *x == t) {
+                Some(i) => i as i32,
+                None => {
+                    p.textures.push(t);
+                    (p.textures.len() - 1) as i32
+                }
+            }
+        }
+        _ => -1,
+    };
+    // ZEnable des Elements und 2DRender der GFX (gfx_parser.gd z_test_enabled)
+    let z_on = d0.get("ZEnable").map(text::to_bool).unwrap_or(true) && !head.get("2DRender").map(text::to_bool).unwrap_or(false);
+    let b = |k: &str, def: bool| d0.get(k).map(text::to_bool).unwrap_or(def);
+    let fl = |k: &str, def: f32| f(d0, k, def);
+    let col = |k: &str| d0.get(k).map(text::argb_int).unwrap_or([1.0; 4]);
+    let rate = fl("EmissionRate", 0.0);
+    let ttl = fl("TTL", 0.0);
+    let quota = d0.get("Quota").map(text::to_int).unwrap_or(-1);
+    let mut pool = (ttl * rate) as i64 + 1;
+    if quota != -1 && pool > quota {
+        pool = quota;
+    }
+    let alpha_seg = d0.get("AlphaSeg").map(text::to_int).unwrap_or(10);
+    let beta_seg = d0.get("BetaSeg").map(text::to_int).unwrap_or(10);
+    let ring = avg_ring_count(alpha_seg);
+    let cycle = if e.id == 124 { (beta_seg + 1) * ring } else { 2 + (beta_seg.max(1) - 1) * ring };
+    let mut d = Particle {
+        kind: e.id as u32,
+        priority,
+        tex,
+        flags: bit(blend_add, EL_BLEND_ADD)
+            | bit(src_one, EL_SRC_ONE)
+            | bit(endless, EL_ENDLESS)
+            | bit(d0.nth("NoScale", 0).map(text::to_bool).unwrap_or(false), EL_NO_SCALE_1)
+            | bit(d0.nth("NoScale", 1).map(text::to_bool).unwrap_or(false), EL_NO_SCALE_2)
+            | bit(truthy("TileMode"), EL_TILE)
+            | bit(truthy("UReverse"), EL_U_REV)
+            | bit(truthy("VReverse"), EL_V_REV)
+            | bit(truthy("UVExchg"), EL_UV_EXCHG)
+            | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
+            | bit(total0 <= start && !endless, EL_ZERO_SPAN)
+            | bit(!z_on, EL_NO_ZTEST),
+        pflags: bit(b("IsBind", true), PA_BIND)
+            | bit(b("ScaleNoOff", false), PA_SCALE_NO_OFF)
+            | bit(b("3DParticle", false), PA_3D)
+            | bit(b("Facing", false), PA_FACING)
+            | bit(b("IsSurface", false), PA_SURFACE)
+            | bit(b("IsDrag", false), PA_DRAG)
+            | bit(b("IsUseHSVInterp", false), PA_HSV)
+            | bit(b("IsAvgGen", false), PA_AVG_GEN)
+            | bit(b("IsUseParUV", false), PA_PAR_UV)
+            | bit(b("InitRandomTexture", false), PA_RAND_TEX)
+            | PA_EMIT,
+        start,
+        total,
+        repeat: d0.get("RepeatCount").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        delay: d0.get("RepeatDelay").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        kp0_dir: [0.0, 0.0, 0.0, 1.0],
+        kp0_scale: 1.0,
+        kp0_alpha: 1.0,
+        // Knotenname wie gfx_parser.gd: "Element_" + String.num(Zähler als Kommazahl, "1.0") + "_ID_" + Art; Godot macht aus dem
+        // Punkt im Knotennamen einen Unterstrich
+        seed: godot_hash(&format!("Element_{}_0_ID_{}", idx + 1, e.id)) & 0xFFFF,
+        pool: pool.clamp(0, MAX_QUOTA) as u32,
+        rate,
+        ttl,
+        quota: quota as f32,
+        speed: fl("Speed", 0.0),
+        par_acc: fl("ParAcc", 0.0),
+        acc: fl("Acc", 0.0),
+        acc_dir: d0.get("AccDir").map(text::to_vec::<3>).unwrap_or([0.0, 0.0, -1.0]),
+        scale_min: fl("ScaleMin", 1.0),
+        scale_max: fl("ScaleMax", 1.0),
+        rot_min: fl("RotMin", 0.0),
+        rot_max: fl("RotMax", 0.0),
+        col_min: col("ColorMin"),
+        col_max: col("ColorMax"),
+        angle: fl("Angle", 0.0),
+        par_ini: d0.get("ParIniDir").map(|v| quat_from_euler(text::to_vec::<3>(v))).unwrap_or([0.0, 0.0, 0.0, 1.0]),
+        drag_pow: fl("DragPow", 1.0),
+        area: d0.get("AreaSize").map(text::to_vec::<3>).unwrap_or([1.0; 3]),
+        alpha_seg: alpha_seg as f32,
+        beta_seg: beta_seg as f32,
+        avg_ring: ring as f32,
+        avg_cycle: cycle as f32,
+        width: fl("ParticleWidth", 1.0),
+        height: fl("ParticleHeight", 1.0),
+        org1: d0.nth("OrgPt", 0).map(text::to_float).unwrap_or(0.5),
+        org2: d0.nth("OrgPt", 1).map(text::to_float).unwrap_or(0.5),
+        zoff: fl("ZOffset", 0.0),
+        tex_row: d0.get("TexRow").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        tex_col: d0.get("TexCol").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        tex_interval: d0.get("TexInterval").map(|v| text::to_int(v) as f32).unwrap_or(50.0),
+        speed1: d0.nth("TexSpeed", 0).map(text::to_float).unwrap_or(0.0),
+        speed2: d0.nth("TexSpeed", 1).map(text::to_float).unwrap_or(0.0),
+        ..Default::default()
+    };
+    if let Some(kp0) = e.keypoints.first() {
+        let k = &kp0.data;
+        if let Some(v) = k.get("Position") {
+            d.kp0_pos = text::to_vec::<3>(v);
+            d.pflags |= PA_ORIGIN;
+        }
+        if let Some(v) = k.get("Direction") {
+            d.kp0_dir = text::to_vec::<4>(v);
+        }
+        if let Some(v) = k.get("Scale") {
+            d.kp0_scale = text::to_float(v);
+        }
+        if let Some(v) = k.get("Rad_2D") {
+            d.kp0_rad = text::to_float(v);
+        }
+        if let Some(v) = k.get("Color") {
+            d.kp0_alpha = text::argb_int(v)[3];
+        }
+    }
+    // Beginn / Dauer des Keypoints je CtrlMethod
+    let mut kp_of: Vec<(f32, f32)> = Vec::new();
+    let mut cur = 0.0f32;
+    for kp in &e.keypoints {
+        let ts = kp.data.get("TimeSpan").map(text::to_float).unwrap_or(0.0);
+        let ts_sec = if ts != -1.0 { ts * 0.001 } else { -1.0 };
+        for _ in 0..kp.data.get("CtrlMethodCount").map(text::to_int).unwrap_or(0).max(0) {
+            kp_of.push((cur, ts_sec));
+        }
+        if ts > 0.0 {
+            cur += ts_sec;
+        }
+    }
+    for (i, c) in ctrls.iter().enumerate() {
+        let (base, dur) = kp_of.get(i).copied().unwrap_or((0.0, -1.0));
+        if c.ctype == 102 || c.ctype == 103 {
+            if !c.data.has("StartTime") {
+                continue;
+            }
+            let g = |k: &str| f(&c.data, k, 0.0);
+            d.orbits.push(OrbitEntry {
+                ty: c.ctype as u32,
+                start: g("StartTime"),
+                end: g("EndTime"),
+                base,
+                dur,
+                vel: g("Vel"),
+                acc: g("Acc"),
+                pos: c.data.get("Pos").map(text::to_vec::<3>).unwrap_or([0.0; 3]),
+                axis: c.data.get("Axis").map(text::to_vec::<3>).unwrap_or([0.0; 3]),
+            });
+        } else if EMITTER_CTRLS.contains(&c.ctype) {
+            if let Some(en) = particle_entry(c, base, dur, false, false) {
+                d.ctrls.push(en);
+            }
+        }
+    }
+    for a in &e.affectors {
+        if (a.ctype == 102 || a.ctype == 103 || a.ctype == 104) && a.data.has("Pos") {
+            d.axis_pos = a.data.get("Pos").map(text::to_vec::<3>).unwrap_or([0.0; 3]);
+            d.pflags |= PA_AXIS;
+        }
+        if AFFECTOR_CTRLS.contains(&a.ctype) {
+            if let Some(en) = particle_entry(a, 0.0, -1.0, false, true) {
+                d.affectors.push(en);
+            }
+        }
     }
     Some(d)
 }

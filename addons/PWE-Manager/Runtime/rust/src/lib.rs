@@ -27,6 +27,7 @@ pub mod draw;
 pub mod eval;
 pub mod manager;
 pub mod model;
+pub mod peval;
 pub mod pack;
 pub mod player;
 pub mod program;
@@ -322,6 +323,32 @@ impl FwGfxRuntime {
         values.as_slice().iter().map(|v| *v as f64).sum()
     }
 
+    /// Partikel eines übersetzten Partikel-Elements zur GFX-Zeit (Test, C2a): je lebendem Partikel {e_idx, age, pos, size, rad,
+    /// col, k_scale, k_alpha} wie gfx_particle_eval.gd particles(); element = Nummer unter den Partikel-Elementen
+    #[func]
+    fn particle_debug(data: PackedByteArray, element: i64, time_ms: f64) -> VarArray {
+        let mut out = VarArray::new();
+        let Ok(p) = pack::read_single(data.as_slice()) else {
+            return out;
+        };
+        let Some(part) = p.particles.get(element.max(0) as usize) else {
+            return out;
+        };
+        peval::for_each_particle(part, time_ms as f32, p.global_loop, &mut |e_idx, age, _t_emit, _v_time, pt| {
+            let mut d = VarDictionary::new();
+            player::put(&mut d, "e_idx", e_idx as f64);
+            player::put(&mut d, "age", age as f64);
+            player::put(&mut d, "pos", Vector3::new(pt.pos[0], pt.pos[1], pt.pos[2]));
+            player::put(&mut d, "size", pt.size as f64);
+            player::put(&mut d, "rad", pt.rad as f64);
+            player::put(&mut d, "col", Vector4::new(pt.col[0], pt.col[1], pt.col[2], pt.col[3]));
+            player::put(&mut d, "k_scale", pt.k_scale as f64);
+            player::put(&mut d, "k_alpha", pt.k_alpha as f64);
+            out.push(&d.to_variant());
+        });
+        out
+    }
+
     /// Vergleichsrechnung: count Partikel, steps Schritte zu 1/60 s -> Prüfsumme (Summe aller Endpositionen)
     #[func]
     fn bench_particles(count: i64, steps: i64) -> f64 {
@@ -365,7 +392,7 @@ fn compiled_dict(c: compile::Compiled) -> VarDictionary {
     player::put(&mut d, "data", data);
     player::put(&mut d, "problems", c.problems.iter().map(GString::from).collect::<PackedStringArray>());
     player::put(&mut d, "notes", c.notes.iter().map(GString::from).collect::<PackedStringArray>());
-    player::put(&mut d, "elements", c.program.decals.len() as i64);
+    player::put(&mut d, "elements", (c.program.decals.len() + c.program.particles.len()) as i64);
     d
 }
 

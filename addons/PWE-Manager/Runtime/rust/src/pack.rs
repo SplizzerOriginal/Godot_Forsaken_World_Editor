@@ -14,7 +14,8 @@
 //                      Länge des Blocks in Wörtern, Bits, Zeichenrang, Textur (Text oder -1), StartTime, Ende, RepeatCount,
 //                      RepeatDelay, Keypoint 0 (Farbe 4, Richtung 4, Position 3, Scale), Anzahl Controller, Anzahl Bahnen),
 //                      dem Block der Art (Decals 100 - 102: DECAL_BODY Wörter) und den Controllern (CTRL_WORDS) / Bahnen
-//                      (ORBIT_WORDS) als Typ + Zahlen.
+//                      (ORBIT_WORDS) als Typ + Zahlen. Partikel 120 - 124 (Format 3, C2a): eigener Kopf (P_HEAD), Werte
+//                      (P_BODY), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS).
 // Die Laufzeit liest die Datei einmal ein; open() prüft nur Kopf und Verzeichnisse (keine GFX), eine GFX wird erst beim
 // ersten Abspielen aus ihrem festen Block gelesen (program(), kein Text, keine Suche). Eine andere Formatversion lehnt
 // open() mit klarer Meldung ab (kein Umbau zur Laufzeit); eine andere Prüfsumme des Übersetzers lädt, meldet aber, dass
@@ -25,7 +26,7 @@ use std::collections::HashMap;
 use crate::program::*;
 
 pub const MAGIC: &[u8; 4] = b"FWGX";
-pub const FORMAT: u32 = 2; // 1 = einzelne GFX (N2), nicht mehr gelesen
+pub const FORMAT: u32 = 3; // 1 = einzelne GFX (N2), 2 = nur Decals (X1); nicht mehr gelesen
 
 pub const TEXT_PATH: u32 = 0; // Pfad eines Eintrags
 pub const TEXT_TEXTURE: u32 = 1;
@@ -37,6 +38,8 @@ const EL_HEAD: usize = 23;
 const DECAL_BODY: usize = 12;
 const CTRL_WORDS: usize = 8 + 4 + 4 + 24;
 const ORBIT_WORDS: usize = 7 + 3 + 3;
+const P_HEAD: usize = 9; // Partikel: Art, Länge, Bits, Zeichenrang, Textur, StartTime, Ende, RepeatCount, RepeatDelay
+const P_BODY: usize = 63; // Partikel-Werte (write_particle) samt Anzahl Controller / Bahnen / Affectors
 
 // Prüfsumme des Übersetzers: aus dem Quelltext von Leser, Übersetzer und Format beim Bau errechnet - ändert sich mit jeder
 // Änderung daran von selbst
@@ -113,8 +116,74 @@ impl Strings {
     }
 }
 
+fn write_ctrl(w: &mut W, c: &CtrlEntry) {
+    w.u(c.ty);
+    w.u(c.blocked as u32);
+    w.fs(&[c.start, c.end, c.base, c.dur, c.vel, c.acc]);
+    w.fs(&c.a);
+    w.fs(&c.b);
+    for s in &c.stages {
+        w.fs(s);
+    }
+}
+
+fn write_orbit(w: &mut W, o: &OrbitEntry) {
+    w.u(o.ty);
+    w.fs(&[o.start, o.end, o.base, o.dur, o.vel, o.acc]);
+    w.fs(&o.pos);
+    w.fs(&o.axis);
+}
+
+fn write_particle(w: &mut W, p: &Program, d: &Particle, strings: &mut Strings) {
+    let start = w.0.len();
+    let tex = if d.tex >= 0 {
+        p.textures.get(d.tex as usize).map(|t| strings.add(t, TEXT_TEXTURE) as i32).unwrap_or(-1)
+    } else {
+        -1
+    };
+    w.u(d.kind);
+    w.u(0); // Länge, unten gesetzt
+    w.u(d.flags);
+    w.i(d.priority);
+    w.i(tex);
+    w.fs(&[d.start, d.total, d.repeat, d.delay]);
+    w.u(d.pflags);
+    w.u(d.seed);
+    w.u(d.pool);
+    w.fs(&d.kp0_pos);
+    w.fs(&d.kp0_dir);
+    w.fs(&[d.kp0_scale, d.kp0_rad, d.kp0_alpha]);
+    w.fs(&d.axis_pos);
+    w.fs(&[d.rate, d.ttl, d.quota, d.speed, d.par_acc, d.acc]);
+    w.fs(&d.acc_dir);
+    w.fs(&[d.scale_min, d.scale_max, d.rot_min, d.rot_max]);
+    w.fs(&d.col_min);
+    w.fs(&d.col_max);
+    w.f(d.angle);
+    w.fs(&d.par_ini);
+    w.f(d.drag_pow);
+    w.fs(&d.area);
+    w.fs(&[d.alpha_seg, d.beta_seg, d.avg_ring, d.avg_cycle]);
+    w.fs(&[d.width, d.height, d.org1, d.org2, d.zoff]);
+    w.fs(&[d.tex_row, d.tex_col, d.tex_interval, d.speed1, d.speed2]);
+    w.u(d.ctrls.len() as u32);
+    w.u(d.orbits.len() as u32);
+    w.u(d.affectors.len() as u32);
+    for c in &d.ctrls {
+        write_ctrl(w, c);
+    }
+    for o in &d.orbits {
+        write_orbit(w, o);
+    }
+    for c in &d.affectors {
+        write_ctrl(w, c);
+    }
+    let words = (w.0.len() - start) / 4;
+    w.set_u(start + 4, words as u32);
+}
+
 fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
-    w.u(p.decals.len() as u32);
+    w.u((p.decals.len() + p.particles.len()) as u32);
     w.u(p.head_flags);
     w.fs(&[p.global_loop, p.play_speed, p.default_alpha, p.default_scale, p.length_ms(), 0.0]);
     for d in &p.decals {
@@ -140,23 +209,16 @@ fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
         w.fs(&[d.width, d.height, d.org1, d.org2, d.tex_row, d.tex_col, d.tex_interval, d.speed1, d.speed2]);
         w.fs(&d.shift);
         for c in &d.ctrls {
-            w.u(c.ty);
-            w.u(c.blocked as u32);
-            w.fs(&[c.start, c.end, c.base, c.dur, c.vel, c.acc]);
-            w.fs(&c.a);
-            w.fs(&c.b);
-            for s in &c.stages {
-                w.fs(s);
-            }
+            write_ctrl(w, c);
         }
         for o in &d.orbits {
-            w.u(o.ty);
-            w.fs(&[o.start, o.end, o.base, o.dur, o.vel, o.acc]);
-            w.fs(&o.pos);
-            w.fs(&o.axis);
+            write_orbit(w, o);
         }
         let words = (w.0.len() - start) / 4;
         w.set_u(start + 4, words as u32);
+    }
+    for d in &p.particles {
+        write_particle(w, p, d, strings);
     }
 }
 
@@ -382,10 +444,15 @@ impl Pack {
             let el_start = r.at;
             let kind = r.u()?;
             let words = r.u()? as usize;
-            if words < EL_HEAD || el_start + words * 4 > end {
+            if words < P_HEAD.min(EL_HEAD) || el_start + words * 4 > end {
                 return Err(format!("Element-Block mit {} Wörtern passt nicht", words));
             }
-            if !(100..=102).contains(&kind) {
+            if (120..=125).contains(&kind) {
+                let d = self.read_particle(&mut r, kind, words, &mut p, &mut local)?;
+                p.particles.push(d);
+                continue;
+            }
+            if !(100..=102).contains(&kind) || words < EL_HEAD {
                 return Err(format!("Element-Art {} kennt diese Laufzeit nicht", kind));
             }
             let mut d = Decal { kind, flags: r.u()?, priority: r.i()?, ..Default::default() };
@@ -429,37 +496,106 @@ impl Pack {
             d.speed2 = body[8];
             d.shift = r.fa()?;
             for _ in 0..nc {
-                let mut c = CtrlEntry { ty: r.u()?, blocked: r.u()? != 0, ..Default::default() };
-                let t: [f32; 6] = r.fa()?;
-                c.start = t[0];
-                c.end = t[1];
-                c.base = t[2];
-                c.dur = t[3];
-                c.vel = t[4];
-                c.acc = t[5];
-                c.a = r.fa()?;
-                c.b = r.fa()?;
-                for s in c.stages.iter_mut() {
-                    *s = r.fa()?;
-                }
-                d.ctrls.push(c);
+                d.ctrls.push(read_ctrl(&mut r)?);
             }
             for _ in 0..no {
-                let mut o = OrbitEntry { ty: r.u()?, ..Default::default() };
-                let t: [f32; 6] = r.fa()?;
-                o.start = t[0];
-                o.end = t[1];
-                o.base = t[2];
-                o.dur = t[3];
-                o.vel = t[4];
-                o.acc = t[5];
-                o.pos = r.fa()?;
-                o.axis = r.fa()?;
-                d.orbits.push(o);
+                d.orbits.push(read_orbit(&mut r)?);
             }
             p.decals.push(d);
         }
         Ok(p)
+    }
+
+    fn texture_of(&self, tex: i32, p: &mut Program, local: &mut HashMap<i32, i32>) -> Result<i32, String> {
+        if tex < 0 {
+            return Ok(-1);
+        }
+        if tex as usize >= self.text_count {
+            return Err(format!("Textur {} gibt es nicht", tex));
+        }
+        let next = p.textures.len() as i32;
+        let li = *local.entry(tex).or_insert(next);
+        if li == next {
+            p.textures.push(self.text(tex as usize).0.to_string());
+        }
+        Ok(li)
+    }
+
+    fn read_particle(&self, r: &mut R, kind: u32, words: usize, p: &mut Program, local: &mut HashMap<i32, i32>)
+        -> Result<Particle, String> {
+        let mut d = Particle { kind, flags: r.u()?, priority: r.i()?, ..Default::default() };
+        let tex = r.i()?;
+        d.tex = self.texture_of(tex, p, local)?;
+        let t: [f32; 4] = r.fa()?;
+        d.start = t[0];
+        d.total = t[1];
+        d.repeat = t[2];
+        d.delay = t[3];
+        d.pflags = r.u()?;
+        d.seed = r.u()?;
+        d.pool = r.u()?;
+        d.kp0_pos = r.fa()?;
+        d.kp0_dir = r.fa()?;
+        let k: [f32; 3] = r.fa()?;
+        d.kp0_scale = k[0];
+        d.kp0_rad = k[1];
+        d.kp0_alpha = k[2];
+        d.axis_pos = r.fa()?;
+        let m: [f32; 6] = r.fa()?;
+        d.rate = m[0];
+        d.ttl = m[1];
+        d.quota = m[2];
+        d.speed = m[3];
+        d.par_acc = m[4];
+        d.acc = m[5];
+        d.acc_dir = r.fa()?;
+        let sr: [f32; 4] = r.fa()?;
+        d.scale_min = sr[0];
+        d.scale_max = sr[1];
+        d.rot_min = sr[2];
+        d.rot_max = sr[3];
+        d.col_min = r.fa()?;
+        d.col_max = r.fa()?;
+        d.angle = r.f()?;
+        d.par_ini = r.fa()?;
+        d.drag_pow = r.f()?;
+        d.area = r.fa()?;
+        let a: [f32; 4] = r.fa()?;
+        d.alpha_seg = a[0];
+        d.beta_seg = a[1];
+        d.avg_ring = a[2];
+        d.avg_cycle = a[3];
+        let q: [f32; 5] = r.fa()?;
+        d.width = q[0];
+        d.height = q[1];
+        d.org1 = q[2];
+        d.org2 = q[3];
+        d.zoff = q[4];
+        let u: [f32; 5] = r.fa()?;
+        d.tex_row = u[0];
+        d.tex_col = u[1];
+        d.tex_interval = u[2];
+        d.speed1 = u[3];
+        d.speed2 = u[4];
+        let nc = r.u()? as usize;
+        let no = r.u()? as usize;
+        let na = r.u()? as usize;
+        if P_HEAD + P_BODY + (nc + na) * CTRL_WORDS + no * ORBIT_WORDS != words {
+            return Err("Partikel-Block hat eine falsche Länge".to_string());
+        }
+        if d.pool > 750 {
+            return Err(format!("Partikel-Pool {} zu groß", d.pool));
+        }
+        for _ in 0..nc {
+            d.ctrls.push(read_ctrl(r)?);
+        }
+        for _ in 0..no {
+            d.orbits.push(read_orbit(r)?);
+        }
+        for _ in 0..na {
+            d.affectors.push(read_ctrl(r)?);
+        }
+        Ok(d)
     }
 
     pub fn program_of(&self, path: &str) -> Result<Program, String> {
@@ -510,4 +646,35 @@ pub fn read_single(bytes: &[u8]) -> Result<Program, String> {
         return Err("Kompilat ist leer".to_string());
     }
     pack.program(0)
+}
+
+fn read_ctrl(r: &mut R) -> Result<CtrlEntry, String> {
+    let mut c = CtrlEntry { ty: r.u()?, blocked: r.u()? != 0, ..Default::default() };
+    let t: [f32; 6] = r.fa()?;
+    c.start = t[0];
+    c.end = t[1];
+    c.base = t[2];
+    c.dur = t[3];
+    c.vel = t[4];
+    c.acc = t[5];
+    c.a = r.fa()?;
+    c.b = r.fa()?;
+    for s in c.stages.iter_mut() {
+        *s = r.fa()?;
+    }
+    Ok(c)
+}
+
+fn read_orbit(r: &mut R) -> Result<OrbitEntry, String> {
+    let mut o = OrbitEntry { ty: r.u()?, ..Default::default() };
+    let t: [f32; 6] = r.fa()?;
+    o.start = t[0];
+    o.end = t[1];
+    o.base = t[2];
+    o.dur = t[3];
+    o.vel = t[4];
+    o.acc = t[5];
+    o.pos = r.fa()?;
+    o.axis = r.fa()?;
+    Ok(o)
 }

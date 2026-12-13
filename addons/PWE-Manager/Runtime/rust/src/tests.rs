@@ -263,8 +263,8 @@ fn text_roundtrip() {
 fn refuses_unsupported() {
     let warp = SAMPLE.replace("Warp: 0", "Warp: 1");
     assert!(!compile(&warp).problems.is_empty());
-    let other = SAMPLE.replace("GFXELEMENTID: 101", "GFXELEMENTID: 120");
-    assert!(compile(&other).problems.iter().any(|p| p.contains("120")));
+    let other = SAMPLE.replace("GFXELEMENTID: 101", "GFXELEMENTID: 150");
+    assert!(compile(&other).problems.iter().any(|p| p.contains("150")));
 }
 
 #[test]
@@ -338,4 +338,103 @@ fn dump_all() {
     println!("Paket: {} GFX, {} Byte, {} Texturen; schreiben {:?}, öffnen {:?}, alle finden + lesen {:?}", p.count(), bytes.len(),
         p.texts_of_kind(pack::TEXT_TEXTURE).len(), t_write, t_open, t_all);
     assert!(files.len() > 0);
+}
+
+
+// Partikel (C2a): Ellipsoid-Emitter mit Affector, gebunden
+const PARTICLE: &str = "MOXTVersion: 60
+DedaultScale: 1.000000
+PlaySpeed: 1.000000
+DefaultAlpha: 1.000000
+GFXELEMENTCOUNT: 1
+GFXELEMENTID: 123
+Name: Funken
+SrcBlend: 5
+DestBlend: 2
+RepeatCount: 1
+RepeatDelay: 0
+TexFile: 光效\\点.dds
+TexRow: 1
+TexCol: 1
+TexInterval: 50
+Warp: 0
+Quota: -1
+ParticleWidth: 0.500000
+ParticleHeight: 0.500000
+3DParticle: 0
+Facing: 0
+EmissionRate: 20.000000
+Angle: 0.300000
+Speed: 2.000000
+ParAcc: 0.000000
+AccDir: 0.000000, -1.000000, 0.000000
+Acc: 1.000000
+TTL: 1.000000
+ColorMin: -1
+ColorMax: -16711936
+ScaleMin: 0.500000
+ScaleMax: 1.000000
+RotMin: 0.000000
+RotMax: 1.000000
+IsSurface: 0
+IsBind: 1
+AreaSize: 2.000000, 1.000000, 2.000000
+IsAvgGen: 0
+AlphaSeg: 10
+BetaSeg: 10
+AffectorCount: 1
+CtrlType: 106
+StartTime: 0.000000
+EndTime: -1.000000
+ScaleChage: -0.500000, 0.100000, 2.000000
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: 2000
+Position: 0.000000, 1.000000, 0.000000
+Color: -1
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 0
+";
+
+#[test]
+fn particles() {
+    let c = compile(PARTICLE);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    assert_eq!(p.particles.len(), 1);
+    let d = &p.particles[0];
+    assert_eq!(d.pool, 21); // int(TTL * Rate) + 1
+    assert_eq!(d.seed, crate::compile::godot_hash("Element_1_0_ID_123") & 0xFFFF);
+    assert!(d.pa(PA_BIND) && d.pa(PA_ORIGIN) && d.has(EL_BLEND_ADD));
+    assert_eq!(d.affectors.len(), 1);
+    assert_eq!(d.affectors[0].a[0], -0.5);
+    // Paket hin und zurück: gleich
+    let back = pack::read_single(&pack::single(p)).expect("lesbar");
+    assert_eq!(&back, p);
+    // nach 0,5 s: 10 Partikel emittiert, alle im Pool, Ecken endlich, Farbe zwischen Min und Max
+    let cam = crate::peval::Cam::from(None);
+    let mut q = Quad::default();
+    let mut n = 0;
+    let world = godot::prelude::Transform3D::IDENTITY;
+    crate::peval::particle_quads(d, 500.0, p.global_loop, &world, &cam, 1.0, &mut q, &mut |qd: &Quad| {
+        n += 1;
+        for k in 0..4 {
+            assert!(qd.pos[k].iter().all(|v| v.is_finite()), "{:?}", qd.pos);
+        }
+        assert!(qd.color[1] > 0.99 && (qd.color[3] - 1.0).abs() < 0.01 && qd.color[0] <= 1.0, "{:?}", qd.color); // Weiß .. Grün
+    });
+    assert_eq!(n, 10);
+    // ungebunden: noch nicht nativ (Lage-Geschichte fehlt)
+    let unbound = compile(&PARTICLE.replace("IsBind: 1", "IsBind: 0"));
+    assert!(unbound.problems.iter().any(|x| x.contains("IsBind 0")), "{:?}", unbound.problems);
+}
+
+// Zufall wie im Shader (uint-Hash) und String::hash wie Godot
+#[test]
+fn particle_hashes() {
+    assert_eq!(crate::compile::godot_hash(""), 5381);
+    assert_eq!(crate::compile::godot_hash("a"), 5381 * 33 + 97);
 }
