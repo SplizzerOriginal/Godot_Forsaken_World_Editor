@@ -18,6 +18,9 @@ extends SceneTree
 # X1 (Paket): build_pack nimmt die nativen GFX auf und nennt die übrigen mit Grund; FwGfxPack findet sie per Pfad (Groß / klein,
 # \ /), der Abspieler lädt aus dem Paket; eine andere Formatversion wird mit Meldung abgelehnt, eine andere Prüfsumme des
 # Übersetzers geladen, aber gemeldet.
+# X2 (Leiste EXPORT, Schritt GFX-Pakete, Export/client_gfx.gd build): je Gruppe ein Paket mit den nativen GFX, die übrigen mit
+# gezählten Gründen, fehlende gemeldet; der Stempel des Schritts ändert sich mit einer Fassung in GFX_Edit und ist danach
+# wieder der alte; fw_gfx.gd open_group meldet ein fehlendes Paket mit Grund.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -27,6 +30,9 @@ const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd")
 const Sources = preload("res://addons/PWE-Manager/GFX/gfx_sources.gd")
 const Parser = preload("res://addons/PWE-Manager/GFX/gfx_parser.gd")
 const COMPARE = preload("native_compare.gd")
+const GfxPacks = preload("res://addons/PWE-Manager/Export/client_gfx.gd")
+const PACK_TEST_DIR = "user://native_test/gfx_pakete"
+const MISSING_GFX = "gibt/es/nicht.gfx"
 const SKILL_GFX = "res://addons/PWE-Manager/Data/skill_gfx.json"
 const NOT_NATIVE = "人物/击中/战士击中_斩击.gfx" # Partikel: noch nicht nativ
 const FIRST_SUFFIX = ["Vec", "TexSpeed", "NoScale", "OrgPt", "GridVector"] # gfx_parser.gd: schon das erste Vorkommen mit _1
@@ -61,6 +67,7 @@ func _run() -> void:
 		_check_model()
 		_check_writer()
 		_check_pack()
+		_check_export_packs()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -255,7 +262,9 @@ func _check_writer() -> void:
 		made_dirs.append(d)
 		d = d.get_base_dir()
 	var orig_data = FwGfx.compile_path(EDIT_GFX)["data"]
+	var stamp0 = GfxPacks.input_stamp()
 	var saved = header.save_gfx() # Knopf "Als .gfx speichern (GFX_Edit)" des Kopfs
+	var stamp1 = GfxPacks.input_stamp()
 	var err = OK if saved == target else FAILED
 	var src = Sources.gfx_file(EDIT_GFX)
 	var src_upper = Sources.gfx_file(EDIT_GFX.to_upper())
@@ -267,11 +276,14 @@ func _check_writer() -> void:
 	for dd in made_dirs:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(dd))
 	Sources.forget_edited()
+	var stamp2 = GfxPacks.input_stamp()
 	var back = Sources.gfx_file(EDIT_GFX)
 	_check("Überlagerung: gespeichert %s, gefunden %s (groß geschrieben %s), Übersetzer sieht die Änderung %s, Szene am Pfad des Originals %s, danach wieder das Original %s" % [
 		error_string(err), src == target, src_upper == target, edited_data != orig_data, same_out, back == file],
 		err == OK and src == target and src_upper == target and edited_data != orig_data and same_out and back == file
 		and not FileAccess.file_exists(target))
+	_check("Stempel des Schritts GFX-Pakete: %s, mit der Fassung in GFX_Edit %s, danach %s" % [stamp0.left(8), stamp1.left(8),
+		stamp2.left(8)], stamp0 != "" and stamp1 != stamp0 and stamp2 == stamp0)
 
 # X1: Paket
 func _check_pack() -> void:
@@ -316,6 +328,39 @@ func _check_pack() -> void:
 	_check("Formatversion 1 abgelehnt ('%s'); anderer Übersetzer geladen mit Hinweis ('%s')" % [bad.error(), stale.error()],
 		bad.count() == 0 and bad.error().contains("Formatversion 1") and stale.count() == pack.count()
 		and not stale.compiler_matches() and stale.error().contains("neu übersetzen"))
+
+# X2: Schritt GFX-Pakete im Kleinen - zwei Gruppen in einen Test-Ordner
+func _check_export_packs() -> void:
+	var packs = GfxPacks.new()
+	var split = 5
+	var groups = {"a": COMPARE.GFX_LIST.slice(0, split), "b": COMPARE.GFX_LIST.slice(split) + [NOT_NATIVE, MISSING_GFX,
+		COMPARE.GFX_LIST[split].to_upper()]}
+	var t0 = Time.get_ticks_usec()
+	var res: Dictionary = packs.build(groups, Sources.importer(), PACK_TEST_DIR)
+	var ms = (Time.get_ticks_usec() - t0) / 1000.0
+	if res.has("error"):
+		_check("Export-Pakete: " + str(res["error"]), false)
+		return
+	var a = FwGfx.open_pack(FileAccess.get_file_as_bytes(res["a"]["path"]))
+	var b = FwGfx.open_pack(FileAccess.get_file_as_bytes(res["b"]["path"]))
+	var rb: Dictionary = res["b"]
+	var why = rb["skipped"].get(NOT_NATIVE, PackedStringArray())
+	var reasons = rb["reasons"].keys()
+	_check("Export-Pakete (%.0f ms): a %d / %d GFX, b %d / %d; b ohne %s (%s), Gründe %s, fehlt %s, doppelt %d, Dateien %s" % [
+		ms, a.count(), res["a"]["total"], b.count(), rb["total"], NOT_NATIVE, " | ".join(why), str(reasons), str(rb["missing"]),
+		rb["doubles"], str(packs.written)],
+		a.count() == split and b.count() == COMPARE.GFX_LIST.size() - split and a.compiler_matches() and b.compiler_matches()
+		and rb["total"] == b.count() + 1 and not why.is_empty() and not b.has(NOT_NATIVE) and not reasons.is_empty()
+		and not str(reasons[0]).begins_with("Element ") and rb["missing"] == [MISSING_GFX] and rb["doubles"] == 1
+		and packs.written.size() == 2 and b.has(COMPARE.GFX_LIST[split]))
+	for p in packs.written:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(PACK_TEST_DIR))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(PACK_TEST_DIR.get_base_dir()))
+	var gone = FwGfx.open_group("gibt_es_nicht")
+	_check("open_group ohne Paket: null, Grund '%s'" % FwGfx.group_error("gibt_es_nicht"), gone == null
+		and FwGfx.group_error("gibt_es_nicht").contains("fehlt"))
+	FwGfx.close_groups()
 
 # Zeilen eines Modells in der Reihenfolge der Datei
 static func model_lines(m: Dictionary) -> PackedStringArray:
