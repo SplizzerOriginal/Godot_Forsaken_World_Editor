@@ -11,6 +11,10 @@ extends SceneTree
 # E1 (verlustfreies Modell): für alle Fertigkeits-GFX ergibt das Modell (gfx_parser.gd read_model) Zeile für Zeile den Text
 # der Datei, und der GDScript-Leser, nach dem die Knoten-GFX gebaut werden (_parse_full_gfx_file_chunked), sieht dieselben
 # Elemente, Keypoints, CtrlMethods, Affektoren und Werte.
+# E2 (Schreiber): Modell -> Text (gfx_parser.gd write_model) gibt für alle Fertigkeits-GFX den Dateitext zurück; dasselbe über
+# die Knoten-GFX (build_file_node -> model_from_nodes) ohne Änderung; Änderungen im Inspektor (Kopf, Element, Keypoint,
+# CtrlMethod, neuer Wert) landen genau in ihren Zeilen; eine gespeicherte Fassung in res://GFX_Edit überlagert das Original
+# (gfx_sources.gd gfx_file, Übersetzer, Pfad der umgewandelten Szene) und wird danach wieder entfernt.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -52,6 +56,7 @@ func _run() -> void:
 			absf(native - script) <= 1e-9 * maxf(1.0, absf(script)) and t_native < t_script)
 		_check_compiler()
 		_check_model()
+		_check_writer()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -151,6 +156,118 @@ func _check_model() -> void:
 		files > 0 and lossy.is_empty())
 	_check("GDScript-Leser sieht dasselbe wie das Modell (%d GFX, %.1f s) %s; Verweise %s" % [files,
 		(Time.get_ticks_msec() - t0) / 1000.0, str(differ), str(refs)], files > 0 and differ.is_empty())
+
+# E2: Schreiber, Knoten -> Modell, Überlagerung durch GFX_Edit
+const EDIT_GFX = "人物/技能/战士/冲击_曝光.gfx"
+
+static func _norm(text: String) -> PackedStringArray:
+	var out = PackedStringArray()
+	for l in text.replace("\r", "").split("\n"):
+		var t = l.strip_edges()
+		if t != "":
+			out.append(t)
+	return out
+
+func _check_writer() -> void:
+	var list: Array = JSON.parse_string(FileAccess.get_file_as_string(SKILL_GFX))["gfx"]
+	var gp = Parser.new()
+	var files = 0
+	var bad_text = []
+	var bad_nodes = []
+	var t_nodes = 0
+	for path in list:
+		var file = Sources.gfx_file(str(path))
+		if file == "":
+			continue
+		files += 1
+		var orig = PackedStringArray()
+		for l in Parser._decoder().read_lines(file):
+			var t = l.strip_edges()
+			if t != "":
+				orig.append(t)
+		if _norm(Parser.write_model(Parser.read_model(file))) != orig and bad_text.size() < 3:
+			bad_text.append(str(path))
+		var t0 = Time.get_ticks_usec()
+		var header = gp.build_file_node(file, "Sub_GFX")
+		var r = Parser.model_from_nodes(header)
+		header.free()
+		t_nodes += Time.get_ticks_usec() - t0
+		if (r["error"] != "" or r["changes"] != 0 or _norm(Parser.write_model(r["model"])) != orig) and bad_nodes.size() < 3:
+			bad_nodes.append("%s: %s %d %s" % [path, r["error"], r["changes"], str(r["notes"])])
+	_check("Schreiber: Modell -> Text = Datei für %d Fertigkeits-GFX %s" % [files, str(bad_text)], files > 0 and bad_text.is_empty())
+	_check("Knoten -> Modell -> Text = Datei ohne Änderung (%d GFX, %.1f s) %s" % [files, t_nodes / 1e6, str(bad_nodes)],
+		files > 0 and bad_nodes.is_empty())
+
+	# Änderungen über die Knoten wie im Inspektor
+	var file = Sources.gfx_file(EDIT_GFX)
+	var header = gp.build_file_node(file, "Sub_GFX")
+	var el: Node = header.get_child(0)
+	var ctrl: Node = el.get_node("CtrlMethods").get_child(0)
+	header.set("🟢 PlaySpeed", 2.0)
+	el.set("Width", 1.25)
+	el.set("KeyPoint 0/Scale", 2.5)
+	ctrl.set("StartTime", 0.25)
+	var missing = "" # ein Kopf-Wert, den die Datei nicht hat (wie "🔵 [Fehlt]" im Inspektor gesetzt)
+	for k in header.KNOWN_PARAMS:
+		if not header.parsed_data.has(k) and header.PARAM_TYPES.get(k, TYPE_STRING) == TYPE_BOOL:
+			missing = k
+			break
+	if missing != "":
+		header.set("🔵 " + missing, true)
+	var r = Parser.model_from_nodes(header)
+	var before = _norm("\n".join(Parser._decoder().read_lines(file)))
+	var after = _norm(Parser.write_model(r["model"]))
+	var diff = []
+	var i = 0
+	var j = 0
+	while i < before.size() or j < after.size():
+		if i < before.size() and j < after.size() and before[i] == after[j]:
+			i += 1
+			j += 1
+		elif j < after.size() and (i >= before.size() or (j + 1 < after.size() and before[i] == after[j + 1])):
+			diff.append("+" + after[j]) # eingefügte Zeile
+			j += 1
+		else:
+			diff.append("%s -> %s" % [before[i], after[j] if j < after.size() else "?"])
+			i += 1
+			j += 1
+	var want = ["-> PlaySpeed: 2.000000", "-> Width: 1.250000", "-> Scale: 2.500000", "-> StartTime: 0.250000"]
+	if missing != "":
+		want.append("+" + missing + ": 1")
+	var ok = r["error"] == "" and diff.size() == want.size()
+	for w in want:
+		ok = ok and diff.any(func(d): return str(d).ends_with(w) or str(d) == w)
+	_check("Knoten-Änderungen landen in ihren Zeilen (%d geändert, Hinweise %s): %s" % [r["changes"], str(r["notes"]), str(diff)], ok)
+
+	# Überlagerung: gespeicherte Fassung in GFX_Edit gilt überall, danach wieder weg
+	var target = Parser.edit_path_for(file)
+	if FileAccess.file_exists(target):
+		_check("Überlagerung übersprungen: %s gibt es schon (wird nicht angefasst)" % target, true)
+		header.free()
+		return
+	var made_dirs = []
+	var d = target.get_base_dir()
+	while d != Parser.EDIT_DIR.get_base_dir() and not DirAccess.dir_exists_absolute(d):
+		made_dirs.append(d)
+		d = d.get_base_dir()
+	var orig_data = FwGfx.compile_path(EDIT_GFX)["data"]
+	var saved = header.save_gfx() # Knopf "Als .gfx speichern (GFX_Edit)" des Kopfs
+	var err = OK if saved == target else FAILED
+	var src = Sources.gfx_file(EDIT_GFX)
+	var src_upper = Sources.gfx_file(EDIT_GFX.to_upper())
+	var edited_data = FwGfx.compile_path(EDIT_GFX)["data"]
+	var imp = Sources.importer()
+	var same_out = imp.out_path(target, ".scn") == imp.out_path(file, ".scn")
+	header.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(target))
+	for dd in made_dirs:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(dd))
+	Sources.forget_edited()
+	var back = Sources.gfx_file(EDIT_GFX)
+	_check("Überlagerung: gespeichert %s, gefunden %s (groß geschrieben %s), Übersetzer sieht die Änderung %s, Szene am Pfad des Originals %s, danach wieder das Original %s" % [
+		error_string(err), src == target, src_upper == target, edited_data != orig_data, same_out, back == file],
+		err == OK and src == target and src_upper == target and edited_data != orig_data and same_out and back == file
+		and not FileAccess.file_exists(target))
 
 # Zeilen eines Modells in der Reihenfolge der Datei
 static func model_lines(m: Dictionary) -> PackedStringArray:
