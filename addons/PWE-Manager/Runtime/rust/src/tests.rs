@@ -1,0 +1,223 @@
+// Tests ohne Godot: bash ../bauen.sh test (im Container). Mit FWGX_DUMP=<Ordner mit .gfx-Texten, UTF-8> zusätzlich ein
+// Lauf über alle Dateien darin (bauen.sh hängt den Ordner ein): keine darf den Leser oder Übersetzer abstürzen lassen,
+// jedes Kompilat muss sich unverändert zurücklesen lassen.
+
+use crate::compile::compile;
+use crate::eval::{self, Quad};
+use crate::program::{self, *};
+
+const SAMPLE: &str = "MOXTVersion: 60
+DedaultScale: 2.000000
+PlaySpeed: 1.500000
+DefaultAlpha: 1.000000
+2DRender: 0
+GFXELEMENTCOUNT: 2
+GFXELEMENTID: 100
+Name: Ring
+SrcBlend: 5
+DestBlend: 2
+RepeatCount: 1
+RepeatDelay: 0
+TexFile: 光效\\环.dds
+BindEle: 
+TexRow: 2
+TexCol: 2
+TexInterval: 100
+Warp: 0
+TileMode: 0
+TexSpeed: 0.000000
+TexSpeed: 0.000000
+UReverse: 0
+VReverse: 0
+UVExchg: 0
+RenderLayer: 0
+Width: 1.000000
+Height: 0.500000
+RotFromView: 0
+NoScale: 0
+NoScale: 1
+OrgPt: 0.500000
+OrgPt: 0.250000
+MatchSurface: 0
+StartTime: 100
+KEYPOINTCOUNT: 2
+InterpolateMode: 0
+TimeSpan: 1000
+Position: 0.000000, 1.000000, 0.000000
+Color: -16711936
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 2
+CtrlType: 101
+StartTime: 0.000000
+EndTime: -1.000000
+Vel: 3.141593
+Acc: 0.000000
+CtrlType: 108
+StartTime: 0.000000
+EndTime: -1.000000
+Color: -1
+Count: 1
+AlphaOnly: 0
+Color: 16777215
+TimeSpan: 500.000000
+InterpolateMode: 0
+TimeSpan: 500
+Position: 0.000000, 0.000000, 0.000000
+Color: -1
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 1
+CtrlType: 106
+StartTime: 0.000000
+EndTime: -1.000000
+ScaleChage: 2.000000, 0.000000, 3.000000
+GFXELEMENTID: 101
+Name: Blitz
+SrcBlend: 2
+DestBlend: 6
+RepeatCount: -1
+RepeatDelay: 0
+TexFile: 光效\\环.dds
+Width: 0.500000
+Height: 0.500000
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: -1
+Position: 0.000000, 0.000000, 0.000000
+Color: -1
+Scale: 2.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 0
+";
+
+#[test]
+fn compiles_sample() {
+    let c = compile(SAMPLE);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    assert_eq!(p.decals.len(), 2);
+    assert_eq!(p.textures, vec!["光效\\环.dds".to_string()]);
+    assert_eq!(p.play_speed, 1.5);
+    assert_eq!(p.default_scale, 2.0);
+    assert_eq!(p.global_loop, 1600.0); // 100 + 1000 + 500, das endlose Element zählt nicht
+    let a = &p.decals[0];
+    assert_eq!(a.kind, 100);
+    assert!(a.has(EL_BLEND_ADD) && !a.has(EL_SRC_ONE) && a.has(EL_NO_SCALE_2) && !a.has(EL_NO_SCALE_1));
+    assert_eq!((a.start, a.total), (100.0, 1600.0));
+    assert_eq!(a.org2, 0.25);
+    assert_eq!(a.kp0_color, [0.0, 1.0, 0.0, 1.0]); // 0xFF00FF00
+    assert_eq!(a.ctrls.len(), 3);
+    assert_eq!((a.ctrls[0].ty, a.ctrls[0].base, a.ctrls[0].dur), (101, 0.0, 1.0));
+    assert_eq!((a.ctrls[2].ty, a.ctrls[2].base, a.ctrls[2].dur), (106, 1.0, 0.5));
+    assert_eq!(a.ctrls[1].stages[1], [1.0, 1.0, 1.0, 0.0]); // 0x00FFFFFF
+    let b = &p.decals[1];
+    assert!(b.has(EL_ENDLESS) && b.has(EL_SRC_ONE) && !b.has(EL_BLEND_ADD));
+    assert_eq!(b.priority, 1);
+}
+
+#[test]
+fn roundtrip_binary() {
+    let c = compile(SAMPLE);
+    let bytes = program::write(&c.program);
+    assert_eq!(bytes.len() % 4, 0);
+    let back = program::read(&bytes).expect("lesbar");
+    assert_eq!(back, c.program);
+    // falsche Version / abgeschnitten -> Fehler, kein Absturz
+    let mut bad = bytes.clone();
+    bad[4] = 99;
+    assert!(program::read(&bad).is_err());
+    for cut in [0, 3, 8, 20, bytes.len() - 1] {
+        assert!(program::read(&bytes[..cut]).is_err());
+    }
+}
+
+#[test]
+fn evaluates_sample() {
+    let c = compile(SAMPLE);
+    let p = &c.program;
+    let a = &p.decals[0];
+    let mut q = Quad::default();
+    // vor StartTime unsichtbar
+    eval::evaluate(a, 50.0, p.global_loop, [0.0, 0.0, 10.0], &mut q);
+    assert!(!q.visible);
+    // genau StartTime: Fläche 2 x 1 um OrgPt (0.5, 0.25), Bildfolge 2 x 2 Bild 0
+    eval::evaluate(a, 100.0, p.global_loop, [0.0, 0.0, 10.0], &mut q);
+    assert!(q.visible);
+    assert_eq!(q.pos[0], [-1.0, 1.0 + 0.75 * 1.0, 0.001]); // Versatz Element 1: 1 mm nach +Z
+    assert_eq!(q.pos[2], [1.0, 1.0 - 0.25 * 1.0, 0.001]);
+    assert_eq!(q.uv[2], [0.5, 0.5]);
+    // 250 ms später: Bild 2 (zweite Zeile), Farbe 108 halb von Weiß nach Weiß-ohne-Alpha, Drehung pi/4 * ...
+    eval::evaluate(a, 350.0, p.global_loop, [0.0, 0.0, 10.0], &mut q);
+    assert_eq!(q.uv[0], [0.0, 0.5]);
+    assert!((q.color[3] - 0.5).abs() < 1e-5, "{:?}", q.color);
+    // nach dem Durchlauf (RepeatCount 1): unsichtbar
+    eval::evaluate(a, 1650.0, p.global_loop, [0.0, 0.0, 10.0], &mut q);
+    assert!(!q.visible);
+    // 101 dreht sich zur Kamera
+    let b = &p.decals[1];
+    eval::evaluate(b, 0.0, p.global_loop, [10.0, 0.0, 0.0], &mut q);
+    assert!(q.visible);
+    for k in 0..4 {
+        assert!(q.pos[k][0].abs() < 1e-3, "Fläche steht quer zur Kamera auf der x-Achse: {:?}", q.pos);
+    }
+    assert_eq!(b.shift, [0.0, 0.0, 0.002]); // Element 2
+}
+
+#[test]
+fn refuses_unsupported() {
+    let warp = SAMPLE.replace("Warp: 0", "Warp: 1");
+    assert!(!compile(&warp).problems.is_empty());
+    let other = SAMPLE.replace("GFXELEMENTID: 101", "GFXELEMENTID: 120");
+    assert!(compile(&other).problems.iter().any(|p| p.contains("120")));
+}
+
+#[test]
+fn dump_all() {
+    let Ok(dir) = std::env::var("FWGX_DUMP") else {
+        return;
+    };
+    let mut files = Vec::new();
+    let mut stack = vec![std::path::PathBuf::from(dir)];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().map(|x| x.eq_ignore_ascii_case("gfx")).unwrap_or(false) {
+                files.push(p);
+            }
+        }
+    }
+    let (mut ok, mut decal_ok) = (0, 0);
+    let mut q = Quad::default();
+    for f in &files {
+        let t = std::fs::read_to_string(f).unwrap_or_default();
+        let c = compile(&t);
+        if c.problems.is_empty() {
+            ok += 1;
+            if !c.program.decals.is_empty() {
+                decal_ok += 1;
+            }
+            let bytes = program::write(&c.program);
+            let back = program::read(&bytes).unwrap();
+            assert_eq!(back, c.program, "{:?}", f);
+            for step in 0..20 {
+                for d in &back.decals {
+                    eval::evaluate(d, step as f32 * 97.0, back.global_loop, [1.0, 2.0, 8.0], &mut q);
+                    if q.visible {
+                        for k in 0..q.corners {
+                            assert!(q.pos[k].iter().all(|v| v.is_finite()), "{:?}", f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("FWGX_DUMP: {} Dateien, {} ganz nativ ({} mit Decals)", files.len(), ok, decal_ok);
+    assert!(files.len() > 0);
+}

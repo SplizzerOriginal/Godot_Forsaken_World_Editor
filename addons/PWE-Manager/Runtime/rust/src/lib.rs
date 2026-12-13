@@ -1,16 +1,26 @@
 // =====================================================================================================================
 // Native Laufzeit des PWE-Managers (Performance-Fahrplan 3, Teil N). Rust mit godot-rust/gdext, als GDExtension
-// geladen über ../../fw_gfx.gdextension. Später: Übersetzer .gfx -> Kompilat (X2) und Effekt-Manager (C1).
+// geladen über ../../fw_gfx.gdextension.
+// N2 (Durchstich, nur Decals 100 / 101 / 102): text.rs liest den .gfx-Text, compile.rs übersetzt ihn in ein Kompilat
+// (program.rs: Binärformat), eval.rs rechnet ein Decal zu einer Zeit, player.rs (Klasse FwGfxPlayer) spielt es ab.
 // N1 (Grundlage): die Klasse FwGfxRuntime mit
 //   version()                   Name und Version der Bibliothek (zeigt, dass sie geladen ist)
 //   sum_f32(Werte)              Summe eines PackedFloat32Array (Datenübergabe Godot -> Rust)
 //   bench_particles(Anzahl, Schritte)
 //                               Vergleichsrechnung für den Test: einfache Partikel (Bewegung, Schwerkraft, Abprallen am
 //                               Boden) in f64 - dieselbe Rechnung in GDScript ergibt dieselbe Prüfsumme
+//   compile_gfx(Text)           .gfx-Text -> {ok, data (Kompilat), problems, notes, elements} (N2)
+//   bench_eval(Kompilat, Bilder) Zeit der reinen Auswertung (µs), image_diff(a, b, ...) Bildvergleich für die Tests
 // Alle Funktionen sind statisch; die Klasse läuft auch im Editor (tool), damit die GFX-Werkbank (E3) sie nutzen kann.
 // =====================================================================================================================
 
 use godot::prelude::*;
+
+pub mod compile;
+pub mod eval;
+pub mod player;
+pub mod program;
+pub mod text;
 
 struct FwGfx;
 
@@ -25,6 +35,71 @@ pub struct FwGfxRuntime {
 
 #[godot_api]
 impl FwGfxRuntime {
+    /// .gfx-Text (UTF-8) -> Kompilat. ok = alles nativ möglich; sonst problems (die GFX bleibt Knoten-Szene).
+    /// notes: was wie bei den Knoten bewusst nicht zählt.
+    #[func]
+    fn compile_gfx(text: GString) -> VarDictionary {
+        let c = compile::compile(&text.to_string());
+        let mut d = VarDictionary::new();
+        let ok = c.problems.is_empty();
+        let data = if ok { PackedByteArray::from(program::write(&c.program)) } else { PackedByteArray::new() };
+        player::put(&mut d, "ok", ok);
+        player::put(&mut d, "data", data);
+        player::put(&mut d, "problems", c.problems.iter().map(GString::from).collect::<PackedStringArray>());
+        player::put(&mut d, "notes", c.notes.iter().map(GString::from).collect::<PackedStringArray>());
+        player::put(&mut d, "elements", c.program.decals.len() as i64);
+        d
+    }
+
+    /// Zeit für frames Auswertungen aller Decals eines Kompilats in µs (ohne Godot), z.B. für Zeitvergleiche
+    #[func]
+    fn bench_eval(data: PackedByteArray, frames: i64) -> f64 {
+        let Ok(p) = program::read(data.as_slice()) else {
+            return -1.0;
+        };
+        let mut q = eval::Quad::default();
+        let mut sink = 0.0f32;
+        let t0 = std::time::Instant::now();
+        for f in 0..frames.max(0) {
+            let t = (f as f32) * 16.0;
+            for d in &p.decals {
+                eval::evaluate(d, t, p.global_loop, [0.0, 2.0, 10.0], &mut q);
+                sink += q.pos[0][0] + q.color[3];
+            }
+        }
+        std::hint::black_box(sink);
+        t0.elapsed().as_secs_f64() * 1e6
+    }
+
+    /// Bildvergleich zweier gleich großer RGBA8-Bilder (Image.get_data): [Mittel der Abweichung in den Effekt-Pixeln (0-255,
+    /// größter Kanal), Anteil der Effekt-Pixel mit Abweichung > big, größte Abweichung, Zahl der Effekt-Pixel]. Effekt-Pixel:
+    /// in einem der Bilder heller als floor (0-255).
+    #[func]
+    fn image_diff(a: PackedByteArray, b: PackedByteArray, floor: i64, big: i64) -> PackedFloat64Array {
+        let (a, b) = (a.as_slice(), b.as_slice());
+        if a.len() != b.len() || a.len() % 4 != 0 {
+            return PackedFloat64Array::new();
+        }
+        let (mut sum, mut over, mut max, mut n) = (0u64, 0u64, 0i64, 0u64);
+        for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+            let la = pa[..3].iter().copied().max().unwrap_or(0) as i64;
+            let lb = pb[..3].iter().copied().max().unwrap_or(0) as i64;
+            if la <= floor && lb <= floor {
+                continue;
+            }
+            let d = (0..3).map(|k| (pa[k] as i64 - pb[k] as i64).abs()).max().unwrap_or(0);
+            n += 1;
+            sum += d as u64;
+            max = max.max(d);
+            if d > big {
+                over += 1;
+            }
+        }
+        let mean = if n > 0 { sum as f64 / n as f64 } else { 0.0 };
+        let share = if n > 0 { over as f64 / n as f64 } else { 0.0 };
+        PackedFloat64Array::from(&[mean, share, max as f64, n as f64])
+    }
+
     /// Name und Version der nativen Laufzeit
     #[func]
     fn version() -> GString {
@@ -70,3 +145,6 @@ impl FwGfxRuntime {
         sum
     }
 }
+
+#[cfg(test)]
+mod tests;

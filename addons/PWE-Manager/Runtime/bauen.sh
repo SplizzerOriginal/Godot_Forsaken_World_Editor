@@ -6,6 +6,8 @@
 # mit Linux Mint 21.3 hat 2.35). Danach prüft das Skript die höchste benötigte glibc-Version.
 #     bash bauen.sh            Release-Bau (für Editor, Tests und Export)
 #     bash bauen.sh debug      Debug-Bau mit Prüfungen (zum Fehlersuchen; ersetzt die Bibliothek bis zum nächsten Release)
+#     bash bauen.sh test [Ordner]   Rust-Tests (ohne Godot); mit Ordner zusätzlich alle .gfx-Texte darin (UTF-8) durch
+#                              Leser, Übersetzer und Format (z.B. ausgepackte Spieldaten); baut keine Bibliothek
 # Zwischenstände (target/, Cargo-Cache) liegen außerhalb des Projekts: ${XDG_CACHE_HOME:-~/.cache}/fw_gfx_bau.
 # Der Editor lädt die neue Bibliothek selbst nach (reloadable in fw_gfx.gdextension).
 # Braucht: podman und einmal "podman pull docker.io/library/rust:1-slim-bullseye" (~300 MB).
@@ -17,6 +19,13 @@ ABBILD="docker.io/library/rust@sha256:edaba24b1c1f5e231b76d65619b76610bf531f1ace
 GLIBC_GRENZE="2.31"
 MODUS="${1:-release}"
 mkdir -p "$BAU" "$HIER/bin"
+
+if [ "$MODUS" = test ]; then
+	EXTRA=()
+	if [ -n "$2" ]; then EXTRA=(-v "$(cd "$2" && pwd):/gfx:ro" -e FWGX_DUMP=/gfx); fi
+	exec podman run --rm -v "$HIER/rust:/src" -v "$BAU:/bau" -e CARGO_HOME=/bau/cargo -e CARGO_TARGET_DIR=/bau/target \
+		"${EXTRA[@]}" -w /src "$ABBILD" cargo test --release --locked -- --nocapture
+fi
 
 ARGS=(build)
 [ "$MODUS" = release ] && ARGS+=(--release)
