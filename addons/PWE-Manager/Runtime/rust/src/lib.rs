@@ -11,6 +11,7 @@
 //                               Boden) in f64 - dieselbe Rechnung in GDScript ergibt dieselbe Prüfsumme
 //   compile_gfx(Text)           .gfx-Text -> {ok, data (Kompilat), problems, notes, elements} (N2)
 //   read_gfx(Text)              .gfx-Text -> verlustfreies Modell als Dictionary (E1, Aufbau in model.rs)
+//   write_gfx(Modell)           Modell -> .gfx-Text in Original-Syntax (E2); compile_model(Modell) wie compile_gfx
 //   bench_eval(Kompilat, Bilder) Zeit der reinen Auswertung (µs), image_diff(a, b, ...) Bildvergleich für die Tests
 // Alle Funktionen sind statisch; die Klasse läuft auch im Editor (tool), damit die GFX-Werkbank (E3) sie nutzen kann.
 // =====================================================================================================================
@@ -44,20 +45,34 @@ impl FwGfxRuntime {
         model::to_dictionary(&text::parse(&text.to_string()))
     }
 
+    /// Modell (Dictionary wie von read_gfx, auch bearbeitet) -> .gfx-Text in Original-Syntax (Windows-Zeilenenden).
+    /// "" und eine Warnung, wenn das Dictionary nicht dem Aufbau entspricht.
+    #[func]
+    fn write_gfx(model: VarDictionary) -> GString {
+        match model::from_dictionary(&model) {
+            Ok(g) => GString::from(&text::write(&g)),
+            Err(e) => {
+                godot_warn!("write_gfx: {}", e);
+                GString::new()
+            }
+        }
+    }
+
+    /// Modell -> Kompilat wie compile_gfx (Vorschau bearbeiteter GFX ohne Umweg über den Text)
+    #[func]
+    fn compile_model(model: VarDictionary) -> VarDictionary {
+        match model::from_dictionary(&model) {
+            Ok(g) => compiled_dict(compile::compile_parsed(&g)),
+            Err(e) => compiled_dict(compile::Compiled { program: Default::default(), problems: vec![format!("Modell: {}", e)],
+                notes: vec![] }),
+        }
+    }
+
     /// .gfx-Text (UTF-8) -> Kompilat. ok = alles nativ möglich; sonst problems (die GFX bleibt Knoten-Szene).
     /// notes: was wie bei den Knoten bewusst nicht zählt.
     #[func]
     fn compile_gfx(text: GString) -> VarDictionary {
-        let c = compile::compile(&text.to_string());
-        let mut d = VarDictionary::new();
-        let ok = c.problems.is_empty();
-        let data = if ok { PackedByteArray::from(program::write(&c.program)) } else { PackedByteArray::new() };
-        player::put(&mut d, "ok", ok);
-        player::put(&mut d, "data", data);
-        player::put(&mut d, "problems", c.problems.iter().map(GString::from).collect::<PackedStringArray>());
-        player::put(&mut d, "notes", c.notes.iter().map(GString::from).collect::<PackedStringArray>());
-        player::put(&mut d, "elements", c.program.decals.len() as i64);
-        d
+        compiled_dict(compile::compile(&text.to_string()))
     }
 
     /// Zeit für frames Auswertungen aller Decals eines Kompilats in µs (ohne Godot), z.B. für Zeitvergleiche
@@ -153,6 +168,19 @@ impl FwGfxRuntime {
         }
         sum
     }
+}
+
+// Ergebnis des Übersetzers als Dictionary: {ok, data (Kompilat), problems, notes, elements}
+fn compiled_dict(c: compile::Compiled) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    let ok = c.problems.is_empty();
+    let data = if ok { PackedByteArray::from(program::write(&c.program)) } else { PackedByteArray::new() };
+    player::put(&mut d, "ok", ok);
+    player::put(&mut d, "data", data);
+    player::put(&mut d, "problems", c.problems.iter().map(GString::from).collect::<PackedStringArray>());
+    player::put(&mut d, "notes", c.notes.iter().map(GString::from).collect::<PackedStringArray>());
+    player::put(&mut d, "elements", c.program.decals.len() as i64);
+    d
 }
 
 #[cfg(test)]

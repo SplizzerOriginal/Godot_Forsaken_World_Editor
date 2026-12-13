@@ -163,3 +163,119 @@ pub fn to_dictionary(g: &GfxText) -> VarDictionary {
     put(&mut d, "refs", r);
     d
 }
+
+// ---- Dictionary -> Modell (E2): Gegenstück zu to_dictionary, für write_gfx / compile_model ----
+
+fn d_get(d: &VarDictionary, key: &str) -> Option<Variant> {
+    d.get(&key.to_variant())
+}
+
+fn d_arr(d: &VarDictionary, key: &str, at: &str) -> Result<VarArray, String> {
+    d_get(d, key).ok_or_else(|| format!("{}: \"{}\" fehlt", at, key))?.try_to::<VarArray>()
+        .map_err(|_| format!("{}: \"{}\" ist keine Liste", at, key))
+}
+
+fn as_dict(v: &Variant, at: &str) -> Result<VarDictionary, String> {
+    v.try_to::<VarDictionary>().map_err(|_| format!("{}: Eintrag ist kein Dictionary", at))
+}
+
+fn v_str(v: Option<Variant>) -> String {
+    match v {
+        Some(v) => match v.try_to::<GString>() {
+            Ok(s) => s.to_string(),
+            Err(_) => v.to_string(),
+        },
+        None => String::new(),
+    }
+}
+
+fn kv_of(d: &VarDictionary) -> Kv {
+    Kv { key: v_str(d_get(d, "k")), val: v_str(d_get(d, "v")) }
+}
+
+fn block_of(list: &VarArray, at: &str) -> Result<Block, String> {
+    let mut b = Block::default();
+    for v in list.iter_shared() {
+        b.kv.push(kv_of(&as_dict(&v, at)?));
+    }
+    Ok(b)
+}
+
+fn ctrl_of(v: &Variant, at: &str) -> Result<Ctrl, String> {
+    let d = as_dict(v, at)?;
+    let data = block_of(&d_arr(&d, "lines", at)?, at)?;
+    let ctype = match d_get(&d, "type") {
+        Some(t) => t.try_to::<i64>().unwrap_or(0) as i32,
+        None => data.get("CtrlType").map(|s| crate::text::to_int(s) as i32).unwrap_or(0),
+    };
+    Ok(Ctrl { ctype, data })
+}
+
+pub fn from_dictionary(m: &VarDictionary) -> Result<GfxText, String> {
+    use crate::text::{KeyPoint, PsConst, PsTarget};
+    let mut g = GfxText { header: block_of(&d_arr(m, "header", "Kopf")?, "Kopf")?, ..Default::default() };
+    for (ei, ev) in d_arr(m, "elements", "Modell")?.iter_shared().enumerate() {
+        let at = format!("Element {}", ei + 1);
+        let ed = as_dict(&ev, &at)?;
+        let mut e = Element { id: d_get(&ed, "id").and_then(|v| v.try_to::<i64>().ok()).unwrap_or(-1) as i32, ..Default::default() };
+        for entry in d_arr(&ed, "lines", &at)?.iter_shared() {
+            let x = as_dict(&entry, &at)?;
+            let Some(kind) = d_get(&x, "block") else {
+                e.data.kv.push(kv_of(&x));
+                e.order.push(Slot::Kv(e.data.kv.len() - 1));
+                continue;
+            };
+            let kind = v_str(Some(kind));
+            let items = d_arr(&x, "items", &at)?;
+            match kind.as_str() {
+                "keypoints" => {
+                    let from = e.keypoints.len();
+                    for it in items.iter_shared() {
+                        let kd = as_dict(&it, &at)?;
+                        let mut kp = KeyPoint { data: block_of(&d_arr(&kd, "lines", &at)?, &at)?, ..Default::default() };
+                        for c in d_arr(&kd, "ctrls", &at)?.iter_shared() {
+                            kp.ctrls.push(ctrl_of(&c, &at)?);
+                        }
+                        e.keypoints.push(kp);
+                    }
+                    e.order.push(Slot::KeyPoints(from, e.keypoints.len()));
+                }
+                "affectors" | "ctrls" => {
+                    let list: Result<Vec<Ctrl>, String> = items.iter_shared().map(|c| ctrl_of(&c, &at)).collect();
+                    if kind == "affectors" {
+                        let from = e.affectors.len();
+                        e.affectors.extend(list?);
+                        e.order.push(Slot::Affectors(from, e.affectors.len()));
+                    } else {
+                        let from = e.loose_ctrls.len();
+                        e.loose_ctrls.extend(list?);
+                        e.order.push(Slot::Ctrls(from, e.loose_ctrls.len()));
+                    }
+                }
+                "ps" => {
+                    let from = e.ps_consts.len();
+                    for it in items.iter_shared() {
+                        let pd = as_dict(&it, &at)?;
+                        let mut ps = PsConst { data: block_of(&d_arr(&pd, "lines", &at)?, &at)?, ..Default::default() };
+                        for t in d_arr(&pd, "targets", &at)?.iter_shared() {
+                            let td = as_dict(&t, &at)?;
+                            ps.targets.push(PsTarget { data: block_of(&d_arr(&td, "lines", &at)?, &at)? });
+                        }
+                        e.ps_consts.push(ps);
+                    }
+                    e.order.push(Slot::Ps(from, e.ps_consts.len()));
+                }
+                "grid" => {
+                    let from = e.grid_lines.len();
+                    for it in items.iter_shared() {
+                        e.grid_lines.push(v_str(Some(it)));
+                    }
+                    e.order.push(Slot::Grid(from, e.grid_lines.len()));
+                }
+                other => return Err(format!("{}: unbekannter Block \"{}\"", at, other)),
+            }
+        }
+        g.elements.push(e);
+    }
+    Ok(g)
+}

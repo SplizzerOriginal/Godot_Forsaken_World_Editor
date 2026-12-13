@@ -97,14 +97,21 @@ impl Element {
         self.order.push(Slot::Kv(self.data.kv.len() - 1));
     }
 
-    // Alle CtrlMethods in der Reihenfolge, in der gfx_parser.gd sie anlegt (_ctrl_methods: erst die der Keypoints, dann die
-    // ohne Keypoint)
+    // Alle CtrlMethods in der Reihenfolge der Datei, wie gfx_parser.gd sie anlegt (_ctrl_methods; bei manchen Partikeln steht
+    // ein Block ohne Keypoint vor den Keypoints)
     pub fn all_ctrls(&self) -> Vec<&Ctrl> {
         let mut v: Vec<&Ctrl> = Vec::new();
-        for kp in &self.keypoints {
-            v.extend(kp.ctrls.iter());
+        for slot in &self.order {
+            match slot {
+                Slot::KeyPoints(a, b) => {
+                    for kp in &self.keypoints[*a..*b] {
+                        v.extend(kp.ctrls.iter());
+                    }
+                }
+                Slot::Ctrls(a, b) => v.extend(self.loose_ctrls[*a..*b].iter()),
+                _ => {}
+            }
         }
-        v.extend(self.loose_ctrls.iter());
         v
     }
 }
