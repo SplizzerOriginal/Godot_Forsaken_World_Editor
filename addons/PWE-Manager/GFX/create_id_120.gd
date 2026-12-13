@@ -747,7 +747,9 @@ func _build_shader_code(parent_node: Node, parsed_data: Dictionary, param_types:
 	shader_code += "\t\tfloat e_last = emitted - 1.0;\n"
 	shader_code += "\t\tif (e_last >= slot) {\n"
 	shader_code += "\t\t\t// Jüngste Emission, die in diesem Slot liegt\n"
-	shader_code += "\t\t\tfloat e_idx = slot + pool * floor((e_last - slot) / pool);\n"
+	# + 0,5 / pool: (e_last - slot) / pool ist eine ganze Zahl plus j / pool; ohne Zuschlag rundete die Grafikkarte z.B. 3 / 3 zu
+	# 0,99999994 ab und der Partikel des wiederverwendeten Platzes fehlte (C2a, gefunden im Vergleich mit der nativen Laufzeit)
+	shader_code += "\t\t\tfloat e_idx = slot + pool * floor((e_last - slot) / pool + 0.5 / pool);\n"
 	shader_code += "\t\t\tfloat t_emit = (e_idx + 1.0) / rate;\n"
 	shader_code += "\t\t\tfloat age = t_now - t_emit;\n"
 	shader_code += "\t\t\tif (age >= 0.0 && age < ttl) {\n"
@@ -913,7 +915,7 @@ func _gen_dummy_state(declared: Dictionary, b_start: String, b_repeat: String, b
 	c += "\tif (" + u_quota + " > 0) emitted = min(emitted, float(" + u_quota + "));\n"
 	c += "\tfloat e_last = emitted - 1.0;\n"
 	c += "\tif (e_last < slot) return false;\n"
-	c += "\tfloat e_idx = slot + pool * floor((e_last - slot) / pool);\n"
+	c += "\tfloat e_idx = slot + pool * floor((e_last - slot) / pool + 0.5 / pool);\n"
 	c += "\tfloat t_emit = (e_idx + 1.0) / rate;\n"
 	c += "\tfloat age = t_now - t_emit;\n"
 	c += "\tif (age < 0.0 || age >= ttl) return false;\n"

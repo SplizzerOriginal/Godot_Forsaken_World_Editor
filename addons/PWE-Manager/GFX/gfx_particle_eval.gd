@@ -209,7 +209,7 @@ func particles(active_time: float) -> Array:
 	for slot in pool:
 		if e_last < slot:
 			continue
-		var e_idx = slot + pool * floor((e_last - slot) / pool)
+		var e_idx = slot + pool * floor((e_last - slot) / pool + 0.5 / pool) # wie der Shader (create_id_120.gd)
 		var t_emit = (e_idx + 1.0) / rate
 		var age = t_now - t_emit
 		if age < 0.0 or age >= ttl:
