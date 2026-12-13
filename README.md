@@ -68,8 +68,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
   lamp glows); more follow with each new native effect type. Model effects now record their effect path, so imports
   from before this change are rebuilt by the client until the **EXPORT** dock runs again.
 - Same picture as the node effects: 14 decal effects (one of them a target ring on the ground) at 6 points in time each
-  differ by at most 0.4 of 255 on average, under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per
-  frame instead of 11.7 ms (Vulkan) and 2.2 ms instead of 5.4 ms (OpenGL).
+  differ by at most 0.4 of 255 on average, under Vulkan and OpenGL.
+- Native effects are drawn in batches like the original's render slots: one dynamic mesh per material (texture, blend
+  mode, draw rank), shared by all effects, filled with every visible quad each frame. 300 copies of a 6-decal skill
+  effect now start in 0.2 ms and take 0.3 ms per frame in 6 draw calls, instead of 120 ms and 8.3 ms (Vulkan) or 6.4 ms
+  (OpenGL) as node scenes.
+- The four fixed shader variants of native effects are drawn once behind the loading screen, so the first spell
+  compiles no new pipeline (Vulkan) and no longer stalls for about 80 ms (OpenGL).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
