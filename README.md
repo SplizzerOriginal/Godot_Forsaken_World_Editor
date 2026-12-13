@@ -45,6 +45,9 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - First effect type through the whole chain: decals (flat, camera-facing and crossed quads). The original `.gfx` text
   is compiled into a compact binary file, and the runtime computes corners, texture frames and colours on the CPU each
   frame, like the original's vertex buffer – no nodes and no shader per element.
+- Compiled effects are stored as packs: one file holds many effects with a shared list of texture paths and an index
+  to find an effect by its path. All 425 effects that already run natively fit into 490 KB, open in 0.06 ms and are
+  read in 1.5 µs each. A pack from an older format is refused with a clear message instead of being rebuilt at runtime.
 - Same picture as the node effects: 13 decal effects at 6 points in time each differ by at most 0.4 of 255 on average,
   under Vulkan and OpenGL. 300 copies of a 6-decal skill effect take 4.7 ms per frame instead of 11.7 ms (Vulkan) and
   2.2 ms instead of 5.4 ms (OpenGL).
