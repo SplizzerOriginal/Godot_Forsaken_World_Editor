@@ -458,7 +458,7 @@ func _expire_after(holder: Node, gfx: Node, life: float, fade: int) -> void:
 # ihrer TimeSpan bzw. der Aktion (A3DCombActDynData::ExpireActFx / RemoveAllActiveFx), danach führt das Original die GFX in
 # der Ausblend-Liste nicht mehr nach (A3DGFXExMan::UpdateFadeOutGfxLst) - sonst drehte z.B. der Nachhall von Kehlenschnitt
 # mit der Figur
-func fade_out(holder: Node) -> void:
+func fade_out(holder) -> void: # ungetypt: der Zeitgeber (_expire_after) kann einen schon freigegebenen Halter liefern
 	if not is_instance_valid(holder) or holder.is_queued_for_deletion() or holder.has_meta("fading"):
 		return
 	holder.set_meta("fading", true)
