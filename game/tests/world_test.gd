@@ -3905,8 +3905,9 @@ func _gfx_colors(w) -> void:
 # C1b (Performance-Fahrplan 3): steht eine GFX in den Paketen der Leiste EXPORT (X2), spielt attack_fx.gd sie über den
 # Effekt-Manager - Aktions-Ereignis am Haken ohne neuen Knoten, Ende der Aktion blendet aus und gibt frei, Treffer-GFX einmal
 # abgespielt. C1c: Dauer-GFX (attach) als Griff am Haken, mit dem Modell unsichtbar, detach; attach_for endet nach einem
-# Durchlauf. Ohne Pakete (noch kein Export) übersprungen
+# Durchlauf. C1d: native Karten-GFX der Map als Platzhalter, spielen an ihrer Lage. Ohne Pakete (noch kein Export) übersprungen
 const NATIVE_GFX = "人物/技能/战士/冲击_曝光.gfx"
+const FwGfxRef = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd")
 const NATIVE_HOOK = "HH_spine"
 func _native_fx(w) -> void:
 	var fx = w.attack_fx
@@ -3965,6 +3966,25 @@ func _native_fx(w) -> void:
 	await create_timer(life * 0.5 + 0.2).timeout
 	_check("Natives attach_for: läuft nach %.2f s %s, nach %.2f s weg %s" % [life * 0.5, str(o_mid), life, str(not fx.attached(o))],
 		typeof(o) == TYPE_INT and o_mid and not fx.attached(o))
+	# C1d: native Karten-GFX als Platzhalter (fw_gfx_slot.gd) - jede spielt bzw. ist zur Tageszeit / im Abstand versteckt, keine
+	# Knoten-GFX mit nativem Pfad mehr in der Karte; native CoGfx der NPC-Modelle in neu gepackten Szenen
+	var Slot = load("res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd")
+	var slots = 0
+	var running = 0
+	var placed = 0
+	var left = []
+	for n in w.map_root.find_children("*", "Node3D", true, false):
+		if n.get_script() == Slot:
+			slots += 1
+			if n.playing():
+				running += 1
+				if mgr.placement(n.handle).is_equal_approx(n.global_transform):
+					placed += 1
+		elif n.scene_file_path.begins_with("res://ECM_Import/gfx/") and fx.native(FwGfxRef.gfx_path_of(n)):
+			left.append(n.name)
+	_check("Native Karten-GFX als Platzhalter: %d (getauscht %d, Modell-Szenen %d), spielen %d, an ihrer Lage %d, native Knoten-GFX übrig %s" % [
+		slots, fx.nativized, fx.nativized_scenes, running, placed, str(left.slice(0, 3))], slots > 0 and slots <= fx.nativized
+		and running == slots and placed == running and left.is_empty())
 
 func _fade_unbind(w) -> void:
 	var fx = w.attack_fx

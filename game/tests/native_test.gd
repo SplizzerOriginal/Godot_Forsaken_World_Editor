@@ -24,7 +24,8 @@ extends SceneTree
 # C1a (Effekt-Manager FwGfxManager): Vorlage vorbereiten, Vorrat (zweites Abspielen ohne neues Netz, reserve), alter Griff
 # ungültig nach Wiederverwendung des Platzes, einmal abgespielt endet, Bindung an Knoten und Knochen folgt, Knoten weg ->
 # Ende, Ausblenden bleibt stehen und endet, Lebensdauer mit und ohne Ausblenden. C1c: Länge eines Durchlaufs wie die
-# Knoten-GFX, unsichtbarer gebundener Knoten -> nicht gezeichnet (Zeit läuft weiter).
+# Knoten-GFX, unsichtbarer gebundener Knoten -> nicht gezeichnet (Zeit läuft weiter). C1d: Platzhalter statt nativer GFX in
+# Baum und Szene (Name, Lage, Metas, Tempo, Alpha), spielt im Baum, endet ausgehängt.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -478,10 +479,94 @@ func _check_manager() -> void:
 	m.advance(0.35)
 	_check("Lebensdauer: ohne Ausblenden weg %s, mit Ausblenden blendet %s und ist danach weg %s" % [a_gone, b_fading, not m.alive(lb)],
 		a_gone and b_fading and not m.alive(lb))
+	_check_slots(m, path)
 	var pooled = m.pooled_count()
 	m.release()
 	_check("Freigeben: %d Netze im Vorrat, danach %d Vorlagen" % [pooled, m.template_count()], pooled > 0 and m.template_count() == 0)
 	m.free()
+
+# C1d: native GFX in einem Baum / einer Szene gegen Platzhalter (fw_gfx.gd nativize_tree / nativize_scene, fw_gfx_slot.gd)
+func _check_slots(m: Node3D, path: String) -> void:
+	var Slot = load("res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd")
+	var native = func(p): return FwGfx.prepare(m, p)
+	var b = Builder.new()
+	var gfx: Node3D = b.build_sub_gfx(path)
+	var other: Node3D = b.build_sub_gfx(NOT_NATIVE)
+	var param: Node3D = b.build_sub_gfx(path)
+	b.free()
+	var top = Node3D.new()
+	var group = Node3D.new()
+	group.name = "Objects"
+	top.add_child(group)
+	gfx.name = "Lampe"
+	gfx.set_meta(&"gfx_path", path)
+	gfx.set_meta("valid_time", 1)
+	gfx.transform = Transform3D(Basis.from_euler(Vector3(0, 0.4, 0)).scaled(Vector3.ONE * 1.5), Vector3(2, 3, 4))
+	gfx.Play_Speed = 0.5
+	gfx.Alpha = 0.8
+	group.add_child(gfx)
+	other.set_meta(&"gfx_path", NOT_NATIVE)
+	group.add_child(other)
+	param.set_meta(&"gfx_path", path)
+	var pn = Node.new()
+	pn.name = "CoGfx_Param"
+	param.add_child(pn)
+	group.add_child(param)
+	for c in group.get_children():
+		c.owner = top
+	var xf = gfx.transform
+	var nodes0 = top.find_children("*", "", true, false).size()
+	var swapped = FwGfx.nativize_tree(top, native)
+	var slot = group.get_node_or_null("Lampe")
+	var is_slot = slot != null and slot.get_script() == Slot
+	_check("Platzhalter: %d getauscht (nicht nativ und mit GfxParam bleiben), Name / Lage / Tageszeit / Tempo / Alpha übernommen %s, Knoten %d -> %d" % [
+		swapped, is_slot and slot.transform.is_equal_approx(xf) and int(slot.get_meta("valid_time", -1)) == 1 and is_equal_approx(slot.speed, 0.5)
+		and is_equal_approx(slot.alpha, 0.8), nodes0, top.find_children("*", "", true, false).size()], swapped == 1 and is_slot
+		and slot.transform.is_equal_approx(xf) and int(slot.get_meta("valid_time", -1)) == 1 and is_equal_approx(slot.speed, 0.5)
+		and is_equal_approx(slot.alpha, 0.8) and group.get_child_count() == 3 and slot.get_index() == 0)
+	# im Baum: spielt über den Manager an sich gebunden; unsichtbar -> nicht gezeichnet; aus dem Baum -> beendet
+	Slot.manager = m
+	self.root.add_child(top)
+	m.advance(0.0)
+	var h: int = slot.handle if is_slot else -1
+	var at = m.placement(h).is_equal_approx(slot.global_transform) if h >= 0 else false
+	slot.visible = false
+	m.advance(0.0)
+	var hidden = h >= 0 and m.alive(h) and not m.is_shown(h)
+	slot.visible = true
+	self.root.remove_child(top)
+	var stopped = h >= 0 and not m.alive(h) and slot.handle == -1
+	self.root.add_child(top)
+	var again = slot.playing()
+	self.root.remove_child(top)
+	Slot.manager = null
+	_check("Platzhalter im Baum: spielt %s an seiner Lage %s, unsichtbar nicht gezeichnet %s, ausgehängt beendet %s, wieder eingehängt spielt %s" % [
+		h >= 0, at, hidden, stopped, again], h >= 0 and at and hidden and stopped and again)
+	# Szene: neu gepackt mit Platzhalter, ohne native GFX dieselbe
+	var packed = PackedScene.new()
+	var src = Node3D.new()
+	var b2 = Builder.new()
+	var g2: Node3D = b2.build_sub_gfx(path)
+	g2.set_meta(&"gfx_path", path)
+	src.add_child(g2)
+	g2.owner = src
+	packed.pack(src)
+	src.free()
+	var neu = FwGfx.nativize_scene(packed, native)
+	var inst = neu.instantiate()
+	var in_scene = inst.get_child(0).get_script() == Slot if inst.get_child_count() > 0 else false
+	inst.free()
+	var plain = PackedScene.new()
+	var src2 = Node3D.new()
+	var g3: Node3D = b2.build_sub_gfx(NOT_NATIVE)
+	b2.free()
+	src2.add_child(g3)
+	g3.owner = src2
+	plain.pack(src2)
+	src2.free()
+	_check("Szene: mit nativer GFX neu gepackt %s (Platzhalter darin %s), ohne dieselbe Szene %s" % [neu != packed, in_scene,
+		FwGfx.nativize_scene(plain, native) == plain], neu != packed and in_scene and FwGfx.nativize_scene(plain, native) == plain)
+	top.free()
 
 # Zeilen eines Modells in der Reihenfolge der Datei
 static func model_lines(m: Dictionary) -> PackedStringArray:

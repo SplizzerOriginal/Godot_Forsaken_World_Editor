@@ -111,7 +111,8 @@ Aufbau
                           GFX (FwGfxPack: finden, abspielen, Version 1 abgelehnt); Schritt GFX-Pakete der Leiste EXPORT im
                           Kleinen (Export/client_gfx.gd: Gruppen, Gründe, fehlende / doppelte GFX, Stempel mit GFX_Edit,
                           fw_gfx.gd open_group); Effekt-Manager FwGfxManager (Vorrat, Griffe, einmal, Bindung an Knoten /
-                          Knochen, Ausblenden, Lebensdauer, Durchlauf-Länge, unsichtbarer Knoten); ohne Server
+                          Knochen, Ausblenden, Lebensdauer, Durchlauf-Länge, unsichtbarer Knoten); Platzhalter nativer
+                          GFX in Baum und Szene (fw_gfx.gd nativize_tree / nativize_scene, fw_gfx_slot.gd); ohne Server
   tests/native_compare.gd Bildvergleich Knoten-GFX <-> native Laufzeit (Performance-Fahrplan-3 N2), mit Fenster: 14 Decal-GFX
                           (dazu ein Zielring mit MatchSurface) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager
                           = Abspieler; --bench: 300 Kopien
