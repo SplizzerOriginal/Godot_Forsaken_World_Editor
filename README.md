@@ -53,6 +53,10 @@ an editor plugin that reads the original game data, plus a playable client/serve
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
   plus the textures, sounds, models and sub-effects it uses. Checked on all 17,424 effects of the game data: every line
   comes back unchanged, and the node builder reads exactly the same values. Groundwork for the GFX workbench.
+- Edited effects can be saved again: **Als .gfx speichern (GFX_Edit)** on an effect's root node writes the effect,
+  including everything changed in the inspector, as a `.gfx` file to `res://GFX_Edit/` under the same path as in the game
+  data. That copy replaces the original everywhere – in the editor, in the native compiler and in the client export –
+  while the game's `.pck` files stay untouched.
 - `Runtime/bauen.sh` builds it in the official Rust container (podman) on Debian 11, so the library needs at most
   glibc 2.31 and also runs on older Linux systems such as Linux Mint 20/21. The built library is included; podman is
   only needed to change it.
