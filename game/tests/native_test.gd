@@ -21,6 +21,9 @@ extends SceneTree
 # X2 (Leiste EXPORT, Schritt GFX-Pakete, Export/client_gfx.gd build): je Gruppe ein Paket mit den nativen GFX, die übrigen mit
 # gezählten Gründen, fehlende gemeldet; der Stempel des Schritts ändert sich mit einer Fassung in GFX_Edit und ist danach
 # wieder der alte; fw_gfx.gd open_group meldet ein fehlendes Paket mit Grund.
+# C1a (Effekt-Manager FwGfxManager): Vorlage vorbereiten, Vorrat (zweites Abspielen ohne neues Netz, reserve), alter Griff
+# ungültig nach Wiederverwendung des Platzes, einmal abgespielt endet, Bindung an Knoten und Knochen folgt, Knoten weg ->
+# Ende, Ausblenden bleibt stehen und endet, Lebensdauer mit und ohne Ausblenden.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -68,6 +71,7 @@ func _run() -> void:
 		_check_writer()
 		_check_pack()
 		_check_export_packs()
+		_check_manager()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -361,6 +365,101 @@ func _check_export_packs() -> void:
 	_check("open_group ohne Paket: null, Grund '%s'" % FwGfx.group_error("gibt_es_nicht"), gone == null
 		and FwGfx.group_error("gibt_es_nicht").contains("fehlt"))
 	FwGfx.close_groups()
+
+# C1a: Effekt-Manager ohne Fenster (Zeichnen prüft native_compare.gd)
+func _check_manager() -> void:
+	var texts = {}
+	for path in COMPARE.GFX_LIST:
+		texts[path] = "\n".join(Parser._decoder().read_lines(Sources.gfx_file(path)))
+	var pack = FwGfx.open_pack(ClassDB.class_call_static(CLASS, "build_pack", texts)["data"])
+	var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	m.add_pack(pack)
+	root.add_child(m)
+	m.set_process(false) # Zeit nur über advance()
+	var path: String = COMPARE.GFX_LIST[COMPARE.BENCH_GFX]
+	var prepared = FwGfx.prepare(m, path)
+	var not_native = FwGfx.prepare(m, NOT_NATIVE)
+	var h1 = m.play(path, Transform3D.IDENTITY)
+	var first = m.meshes_created()
+	m.stop(h1)
+	var h2 = m.play(path, Transform3D.IDENTITY)
+	var reused = m.meshes_created() == first
+	_check("Manager: vorbereitet %s (nicht nativ abgelehnt %s), Griffe %d / %d, zweites Abspielen ohne neues Netz %s, alter Griff tot %s" % [
+		prepared, not not_native, h1, h2, reused, not m.alive(h1)],
+		prepared and not not_native and h1 >= 0 and h2 >= 0 and h1 != h2 and reused and not m.alive(h1) and m.alive(h2))
+	m.stop(h2)
+	var made = m.reserve(path, 3)
+	var before = m.meshes_created()
+	var hs = []
+	for i in 3:
+		hs.append(m.play(path, Transform3D.IDENTITY))
+	var after3 = m.meshes_created()
+	hs.append(m.play(path, Transform3D.IDENTITY))
+	_check("Vorrat: reserve legt %d an, 3 Abspielen ohne neues Netz %s, das vierte legt eines an %s, laufend %d" % [made, after3 == before,
+		m.meshes_created() == before + 1, m.live_count()], made == 2 and after3 == before and m.meshes_created() == before + 1
+		and m.live_count() == 4)
+	m.clear()
+	# einmal abspielen: endet nach dem spätesten Element
+	var end = float(m.end_ms(path))
+	var speed = float(m.file_speed(path))
+	var h = m.play(path, Transform3D.IDENTITY)
+	m.set_once(h, true)
+	var done0 = m.finished_count()
+	m.advance(end / speed / 1000.0 * 0.5)
+	var mid = m.alive(h)
+	m.advance(end / speed / 1000.0 * 0.6)
+	_check("Einmal abspielen: Ende %.0f ms (Tempo %.2f), zur Hälfte läuft %s, danach fertig %s" % [end, speed, mid, not m.alive(h)],
+		end > 0.0 and end != INF and mid and not m.alive(h) and m.finished_count() == done0 + 1)
+	# Bindung an einen Knoten und einen Knochen
+	var holder = Node3D.new()
+	root.add_child(holder)
+	holder.position = Vector3(3, 1, -2)
+	var local = Transform3D(Basis.from_euler(Vector3(0, 0.5, 0)), Vector3(0, 1.5, 0.2))
+	var hn = m.play_on_node(path, holder, local)
+	holder.position = Vector3(-4, 2, 5)
+	holder.rotation = Vector3(0, 1.2, 0)
+	m.advance(0.0)
+	var follows = m.placement(hn).is_equal_approx(holder.global_transform * local)
+	var sk = Skeleton3D.new()
+	sk.add_bone("HH_spine")
+	sk.add_bone("HH_righthand")
+	sk.set_bone_parent(1, 0)
+	holder.add_child(sk)
+	sk.set_bone_pose_position(0, Vector3(0, 1, 0))
+	sk.set_bone_pose_position(1, Vector3(0.4, 0.3, 0))
+	sk.set_bone_pose_rotation(1, Quaternion(Vector3.UP, 0.7))
+	var hb = m.play_on_bone(path, sk, 1, local)
+	sk.set_bone_pose_position(1, Vector3(-0.4, 0.5, 0.1))
+	m.advance(0.0)
+	var on_bone = m.placement(hb).is_equal_approx(sk.global_transform * sk.get_bone_global_pose(1) * local)
+	_check("Bindung: folgt dem Knoten %s, dem Knochen %s" % [follows, on_bone], follows and on_bone)
+	# Ausblenden: bleibt stehen, endet nach ms
+	var at = m.placement(hn)
+	m.fade_out(hn, 500.0)
+	holder.position += Vector3(10, 0, 0)
+	m.advance(0.3)
+	var stays = m.placement(hn).is_equal_approx(at) and m.alive(hn) and m.is_fading(hn)
+	m.advance(0.3)
+	_check("Ausblenden: bleibt stehen %s, nach 500 ms weg %s" % [stays, not m.alive(hn)], stays and not m.alive(hn))
+	# Knoten weg -> Ende
+	holder.free()
+	m.advance(0.0)
+	_check("Gebundener Knoten weg: GFX endet %s" % [not m.alive(hb)], not m.alive(hb))
+	# Lebensdauer
+	var la = m.play(path, Transform3D.IDENTITY)
+	m.set_life(la, 0.2, 0.0)
+	var lb = m.play(path, Transform3D.IDENTITY)
+	m.set_life(lb, 0.2, 300.0)
+	m.advance(0.25)
+	var a_gone = not m.alive(la)
+	var b_fading = m.alive(lb) and m.is_fading(lb)
+	m.advance(0.35)
+	_check("Lebensdauer: ohne Ausblenden weg %s, mit Ausblenden blendet %s und ist danach weg %s" % [a_gone, b_fading, not m.alive(lb)],
+		a_gone and b_fading and not m.alive(lb))
+	var pooled = m.pooled_count()
+	m.release()
+	_check("Freigeben: %d Netze im Vorrat, danach %d Vorlagen" % [pooled, m.template_count()], pooled > 0 and m.template_count() == 0)
+	m.free()
 
 # Zeilen eines Modells in der Reihenfolge der Datei
 static func model_lines(m: Dictionary) -> PackedStringArray:

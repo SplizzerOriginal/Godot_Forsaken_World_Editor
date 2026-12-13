@@ -12,8 +12,11 @@ extends SceneTree
 # großen Argumenten rechnen die Grafikkarten sin() ungenau): diese GFX werden mit Amplitude 0 verglichen (alles außer dem
 # Zufall gleich), der Text dafür liegt in user://native_compare/. Vergleich in den Effekt-Pixeln (FwGfxRuntime.image_diff): Mittel der Abweichung und
 # Anteil der Pixel mit großer Abweichung müssen unter den Grenzen bleiben. --shots: beide Bilder je Zeitpunkt als PNG.
+# C1a: dieselbe GFX zusätzlich über den Effekt-Manager (FwGfxManager, fw_gfx.gd prepare) - muss dem Abspieler gleichen
+# (MANAGER_MAX_MEAN), beide schreiben ihre Flächen mit draw.rs.
 # --bench: BENCH_COUNT Kopien einer GFX - Anlegen (Szene instanzieren / Kompilat laden) und Bildzeit ohne V-Sync (Wanduhr,
-# Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX) und nativ.
+# Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX), nativ (FwGfxPlayer je Kopie) und
+# über den Effekt-Manager (Instanzen ohne Knoten).
 # Ende: "NATIV-BILDVERGLEICH OK" (Exit 0) oder "NATIV-BILDVERGLEICH FEHLER".
 # ====================================================
 
@@ -45,6 +48,7 @@ const BIG = 24 # 0-255: "große" Abweichung
 # Grenzen je Bild (Effekt-Pixel): Mittel und Anteil großer Abweichungen
 const MAX_MEAN = 4.0
 const MAX_SHARE = 0.03
+const MANAGER_MAX_MEAN = 0.01
 const BENCH_GFX = 7 # 冲击_曝光 (6 Decals)
 const BENCH_COUNT = 300
 const BENCH_FRAMES = 120
@@ -197,9 +201,19 @@ func _compare(idx: int, path: String) -> void:
 	root.add_child(node)
 	var length = native.length_ms()
 	_frame_camera(native, length)
+	# Effekt-Manager: dieselbe Übersetzung als Paket mit einem Eintrag
+	var mgr: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	mgr.add_pack(FwGfx.open_pack(c["data"]))
+	root.add_child(mgr)
+	mgr.set_process(false)
+	var key = str(FwGfx.open_pack(c["data"]).paths()[0])
+	var h = mgr.play(key, native.transform) if FwGfx.prepare(mgr, key) else -1
+	mgr.set_alpha(h, 0.0)
+	mgr.advance(0.0)
 	var worst_mean = 0.0
 	var worst_share = 0.0
 	var pixels = 0
+	var mgr_mean = 0.0 if h >= 0 else INF
 	for f in FRACTIONS:
 		var t = length * f
 		node.Time_Ms = t
@@ -212,6 +226,17 @@ func _compare(idx: int, path: String) -> void:
 		node.visible = false
 		native.visible = true
 		var b = await _shot()
+		if h >= 0:
+			native.visible = false
+			mgr.set_time(h, t)
+			mgr.set_alpha(h, 1.0)
+			mgr.advance(0.0)
+			var m_img = await _shot()
+			mgr.set_alpha(h, 0.0)
+			mgr.advance(0.0)
+			native.visible = true
+			var dm: PackedFloat64Array = ClassDB.class_call_static("FwGfxRuntime", "image_diff", b.get_data(), m_img.get_data(), FLOOR, BIG)
+			mgr_mean = maxf(mgr_mean, dm[0])
 		var d: PackedFloat64Array = ClassDB.class_call_static("FwGfxRuntime", "image_diff", a.get_data(), b.get_data(), FLOOR, BIG)
 		worst_mean = maxf(worst_mean, d[0])
 		worst_share = maxf(worst_share, d[1])
@@ -225,8 +250,10 @@ func _compare(idx: int, path: String) -> void:
 	_check("%d %s (%d Elemente, %.0f ms%s): Abweichung Mittel bis %.2f, groß bis %.2f %%, Effekt-Pixel %d" % [idx, path,
 		native.element_count(), length, ", ohne Rauschen" if src[1] else "", worst_mean, worst_share * 100.0, pixels],
 		worst_mean <= MAX_MEAN and worst_share <= MAX_SHARE and pixels > 0)
+	_check("%d Effekt-Manager = Abspieler: Abweichung Mittel bis %.3f" % [idx, mgr_mean], mgr_mean <= MANAGER_MAX_MEAN)
 	native.queue_free()
 	node.queue_free()
+	mgr.queue_free()
 	await _frames(1)
 
 # Über BENCH_FRAMES Bilder ohne V-Sync: [Bildzeit ms (Wanduhr), Zeichnen CPU ms, Zeichnen GPU ms (letztes Bild)].
@@ -291,12 +318,35 @@ func _bench(path: String) -> void:
 	var eval_us = ClassDB.class_call_static("FwGfxRuntime", "bench_eval", c["data"], 1000) / 1000.0
 	holder.queue_free()
 	await _frames(2)
+	# Effekt-Manager: Vorrat vorab (wie im Ladebildschirm), dann BENCH_COUNT Instanzen ohne Knoten
+	var mgr: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	var key = str(FwGfx.open_pack(c["data"]).paths()[0])
+	mgr.add_pack(FwGfx.open_pack(c["data"]))
+	root.add_child(mgr)
+	FwGfx.prepare(mgr, key, BENCH_COUNT)
+	var probe = Node3D.new()
+	var scale = Basis.from_scale(Vector3.ONE * float(mgr.default_scale(key)))
+	var made0 = mgr.meshes_created()
+	t0 = Time.get_ticks_usec()
+	for i in BENCH_COUNT:
+		_grid(probe, i)
+		var h = mgr.play(key, Transform3D(scale, probe.position))
+		mgr.set_time(h, i * 37.0)
+	var t_mgr_make = (Time.get_ticks_usec() - t0) / 1000.0
+	probe.free()
+	var m_mgr = await _measure()
+	var mgr_upd = mgr.last_update_usec()
+	var made_late = mgr.meshes_created() - made0
+	mgr.queue_free()
+	await _frames(2)
 	print("  leer:   Bild %.2f ms, Zeichnen CPU %.2f ms, GPU %.2f ms" % base)
 	print("  Knoten: anlegen %.1f ms, Bild %.2f ms, Zeichnen CPU %.2f ms, GPU %.2f ms" % [t_node_make, m_node[0], m_node[1], m_node[2]])
 	print("  nativ:  anlegen %.1f ms, Bild %.2f ms (davon Rechnen + Puffer %.2f ms), Zeichnen CPU %.2f ms, GPU %.2f ms" % [
 		t_native_make, m_native[0], upd / 1000.0, m_native[1], m_native[2]])
+	print("  Manager: abspielen %.1f ms (%d Netze nachgelegt), Bild %.2f ms (davon Rechnen + Puffer %.2f ms), Zeichnen CPU %.2f ms, GPU %.2f ms" % [
+		t_mgr_make, made_late, m_mgr[0], mgr_upd / 1000.0, m_mgr[1], m_mgr[2]])
 	print("  reine Auswertung je GFX und Bild: %.2f µs" % eval_us)
-	_check("Zeitvergleich gemessen", true)
+	_check("Zeitvergleich gemessen (Manager ohne nachgelegte Netze: %s)" % [made_late == 0], made_late == 0)
 
 func _own(n: Node, owner: Node) -> void:
 	for ch in n.get_children():

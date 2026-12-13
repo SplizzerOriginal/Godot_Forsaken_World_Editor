@@ -3692,6 +3692,7 @@ func _mage_fireball(w) -> void:
 	await _fade_unbind(w)
 	await _gfx_dissolve(w)
 	await _gfx_pixel_shaders(w)
+	await _native_fx(w)
 	# Abschuss mit der Bewegung (launch beim Zaubern wie das Original, CECHostPlayer::OnMsgHstCastSkill -> PlayAttackEffect):
 	# ohne Meldung des Servers fliegt der Feuerball zum Angriffspunkt (675 ms) los; die Wirkung kommt erst mit der Meldung
 	await _until(func(): return w.attack_fx._flying.is_empty(), 3.0)
@@ -3892,6 +3893,43 @@ func _gfx_colors(w) -> void:
 # zählen ab StartTime (sonst sprang der Tintenbogen von Kehlenschnitt vor seinem Ende auf das erste Bild zurück).
 # Ausblenden einer an die Figur gebundenen GFX (QueueFadeOutGfx / UpdateFadeOutGfxLst): sie bleibt in der Welt stehen und dreht
 # nicht mehr mit der Figur (Nachhall von Kehlenschnitt, Vermerk des Spielers 06.12.)
+# C1b (Performance-Fahrplan 3): steht eine GFX in den Paketen der Leiste EXPORT (X2), spielt attack_fx.gd sie über den
+# Effekt-Manager - Aktions-Ereignis am Haken ohne neuen Knoten, Ende der Aktion blendet aus und gibt frei, Treffer-GFX einmal
+# abgespielt. Ohne Pakete (noch kein Export) übersprungen
+const NATIVE_GFX = "人物/技能/战士/冲击_曝光.gfx"
+const NATIVE_HOOK = "HH_spine"
+func _native_fx(w) -> void:
+	var fx = w.attack_fx
+	if fx.fx == null or not fx.native(NATIVE_GFX):
+		_check("Native GFX: kein Effekt-Manager bzw. %s nicht im Paket (Leiste EXPORT, Schritt GFX-Pakete) - übersprungen" % NATIVE_GFX.get_file(), true)
+		return
+	var mgr = fx.fx
+	var p = w.player
+	var sk: Skeleton3D = p.model.get_node_or_null("Skeleton3D")
+	var bone = fx._bone(sk, NATIVE_HOOK) if sk != null else -1
+	var e = {"type": 100, "files": [NATIVE_GFX], "start": 0, "hook": NATIVE_HOOK, "BindParent": "1", "TimeSpan": "-1", "FadeOut": "400"}
+	var played0 = fx.native_played
+	var nodes0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	fx._event(e, p, p.model, 5.0)
+	var nodes1 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	var handles = fx._event_nodes.get(p.get_instance_id(), []).filter(func(x): return x is int)
+	var h: int = handles[-1] if not handles.is_empty() else -1
+	await _frames(2)
+	var dist = mgr.placement(h).origin.distance_to((sk.global_transform * sk.get_bone_global_pose(bone)).origin) if bone >= 0 else INF
+	_check("Natives Aktions-Ereignis %s: Griff %d läuft %s, am Haken %s (%.3f m), neue Knoten %d" % [NATIVE_GFX.get_file(), h,
+		str(mgr.alive(h)), NATIVE_HOOK, dist, nodes1 - nodes0], fx.native_played == played0 + 1 and mgr.alive(h) and dist < 0.05
+		and nodes1 == nodes0)
+	fx.stop_events(p)
+	var fading = mgr.is_fading(h)
+	await create_timer(0.6).timeout
+	_check("... Ende der Aktion blendet aus (%s) und gibt frei (%s)" % [str(fading), str(not mgr.alive(h))], fading and not mgr.alive(h))
+	var live0 = mgr.live_count()
+	fx._hit({"hit": {"gfx": NATIVE_GFX, "pos": {}, "scale": 1.0}}, null, p, -1, Callable())
+	var live1 = mgr.live_count()
+	await create_timer(float(mgr.end_ms(NATIVE_GFX)) / 1000.0 + 0.3).timeout
+	_check("Natives Treffer-GFX: läuft (%d -> %d) und ist nach einmal Abspielen weg (%d)" % [live0, live1, mgr.live_count()],
+		live1 == live0 + 1 and mgr.live_count() == live0)
+
 func _fade_unbind(w) -> void:
 	var fx = w.attack_fx
 	var scene: PackedScene = fx._scene(w.MOVE_TARGET_GFX)
