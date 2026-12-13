@@ -8,6 +8,9 @@ extends SceneTree
 # N2 (Durchstich): der Übersetzer nimmt die GFX des Bildvergleichs (native_compare.gd GFX_LIST) an und lehnt eine Partikel-GFX
 # mit Grund ab; Zählung über alle Fertigkeits-GFX (Data/skill_gfx.json), wie viele schon ganz nativ gehen; der Abspieler
 # (FwGfxPlayer) lädt ein Kompilat und rechnet Ecken auch ohne Fenster.
+# E1 (verlustfreies Modell): für alle Fertigkeits-GFX ergibt das Modell (gfx_parser.gd read_model) Zeile für Zeile den Text
+# der Datei, und der GDScript-Leser, nach dem die Knoten-GFX gebaut werden (_parse_full_gfx_file_chunked), sieht dieselben
+# Elemente, Keypoints, CtrlMethods, Affektoren und Werte.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -19,6 +22,7 @@ const Parser = preload("res://addons/PWE-Manager/GFX/gfx_parser.gd")
 const COMPARE = preload("native_compare.gd")
 const SKILL_GFX = "res://addons/PWE-Manager/Data/skill_gfx.json"
 const NOT_NATIVE = "人物/击中/战士击中_斩击.gfx" # Partikel: noch nicht nativ
+const FIRST_SUFFIX = ["Vec", "TexSpeed", "NoScale", "OrgPt", "GridVector"] # gfx_parser.gd: schon das erste Vorkommen mit _1
 const BENCH_COUNT = 2000
 const BENCH_STEPS = 300
 
@@ -47,6 +51,7 @@ func _run() -> void:
 			t_native / 1000.0, t_script / 1000.0, float(t_script) / maxf(1.0, t_native), native, script],
 			absf(native - script) <= 1e-9 * maxf(1.0, absf(script)) and t_native < t_script)
 		_check_compiler()
+		_check_model()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -109,6 +114,139 @@ func _check_compiler() -> void:
 		p.free()
 	_check("Abspieler: geladen %s, Länge %.0f ms, %d Ecken sichtbar bei 10 %%" % [loaded, length, corners],
 		loaded and length > 0.0 and corners > 0)
+
+# E1: Modell verlustfrei und gleich mit dem GDScript-Leser
+func _check_model() -> void:
+	var list: Array = JSON.parse_string(FileAccess.get_file_as_string(SKILL_GFX))["gfx"]
+	var gp = Parser.new()
+	var files = 0
+	var lines = 0
+	var lossy = []
+	var differ = []
+	var refs = {}
+	var t0 = Time.get_ticks_msec()
+	for path in list:
+		var file = Sources.gfx_file(str(path))
+		if file == "":
+			continue
+		files += 1
+		var m = Parser.read_model(file)
+		var orig = PackedStringArray()
+		for l in Parser._decoder().read_lines(file):
+			var t = l.strip_edges()
+			if t != "":
+				orig.append(t)
+		var back = model_lines(m)
+		for i in back.size():
+			back[i] = back[i].strip_edges()
+		lines += orig.size()
+		if back != orig and lossy.size() < 3:
+			lossy.append(str(path))
+		var why = _compare_parser(m, gp._parse_full_gfx_file_chunked(file))
+		if why != "" and differ.size() < 3:
+			differ.append("%s: %s" % [path, why])
+		for kind in m.get("refs", {}):
+			refs[kind] = refs.get(kind, 0) + m["refs"][kind].size()
+	_check("Modell verlustfrei: %d Fertigkeits-GFX, %d Zeilen zurück wie in der Datei %s" % [files, lines, str(lossy)],
+		files > 0 and lossy.is_empty())
+	_check("GDScript-Leser sieht dasselbe wie das Modell (%d GFX, %.1f s) %s; Verweise %s" % [files,
+		(Time.get_ticks_msec() - t0) / 1000.0, str(differ), str(refs)], files > 0 and differ.is_empty())
+
+# Zeilen eines Modells in der Reihenfolge der Datei
+static func model_lines(m: Dictionary) -> PackedStringArray:
+	var out = PackedStringArray()
+	_lines_into(out, m.get("header", []))
+	for e in m.get("elements", []):
+		_lines_into(out, e["lines"])
+	return out
+
+static func _lines_into(out: PackedStringArray, entries: Array) -> void:
+	for x in entries:
+		if x.has("block"):
+			for item in x["items"]:
+				match str(x["block"]):
+					"keypoints":
+						_lines_into(out, item["lines"])
+						for c in item["ctrls"]:
+							_lines_into(out, c["lines"])
+					"affectors", "ctrls":
+						_lines_into(out, item["lines"])
+					"ps":
+						_lines_into(out, item["lines"])
+						for t in item["targets"]:
+							_lines_into(out, t["lines"])
+					"grid":
+						out.append(str(item))
+		else:
+			out.append(str(x["v"]) if x["k"] == "" else "%s: %s" % [x["k"], x["v"]])
+
+# Schlüssel so benannt wie gfx_parser.gd _parse_single_line (doppelte mit _2, _3 ...)
+static func _expect(entries: Array, skip: Array = []) -> Dictionary:
+	var d = {}
+	var seen = {}
+	for x in entries:
+		if x.has("block") or x["k"] in skip:
+			continue
+		var key = str(x["k"]) if x["k"] != "" else "GridVector"
+		seen[key] = seen.get(key, 0) + 1
+		if seen[key] > 1:
+			d[key + "_" + str(seen[key])] = x["v"]
+		else:
+			d[key + "_1" if key in FIRST_SUFFIX else key] = x["v"]
+	return d
+
+static func _plain(d: Dictionary) -> Dictionary:
+	var out = {}
+	for k in d:
+		if not str(k).begins_with("_"):
+			out[k] = d[k]
+	return out
+
+# "" = gleich, sonst die erste Abweichung
+static func _compare_parser(m: Dictionary, parsed: Dictionary) -> String:
+	if _plain(parsed["header"]) != _expect(m["header"]):
+		return "Kopf"
+	var els: Array = m["elements"]
+	if els.size() != parsed["elements"].size():
+		return "Elemente %d / %d" % [els.size(), parsed["elements"].size()]
+	for i in els.size():
+		var e: Dictionary = els[i]
+		var p: Dictionary = parsed["elements"][i]
+		if str(p["_system_id"]) != str(e["id"]):
+			return "Element %d: ID" % i
+		if _plain(p) != _expect(e["lines"], ["GridAnimationLines"]):
+			return "Element %d: Hauptwerte" % i
+		var kps = []
+		var affs = []
+		var loose = []
+		for x in e["lines"]:
+			if x.has("block"):
+				match str(x["block"]):
+					"keypoints": kps.append_array(x["items"])
+					"affectors": affs.append_array(x["items"])
+					"ctrls": loose.append_array(x["items"])
+		if kps.size() != p["_keypoints"].size():
+			return "Element %d: Keypoints %d / %d" % [i, kps.size(), p["_keypoints"].size()]
+		var all_ctrls = []
+		for k in kps.size():
+			var pk: Dictionary = p["_keypoints"][k]
+			if _plain(pk) != _expect(kps[k]["lines"]):
+				return "Element %d Keypoint %d: Werte" % [i, k]
+			if kps[k]["ctrls"].size() != pk["_ctrl_methods"].size():
+				return "Element %d Keypoint %d: CtrlMethods" % [i, k]
+			for c in kps[k]["ctrls"].size():
+				if pk["_ctrl_methods"][c] != _expect(kps[k]["ctrls"][c]["lines"]):
+					return "Element %d Keypoint %d CtrlMethod %d" % [i, k, c]
+			all_ctrls.append_array(kps[k]["ctrls"])
+		all_ctrls.append_array(loose)
+		if all_ctrls.size() != p["_ctrl_methods"].size():
+			return "Element %d: alle CtrlMethods %d / %d" % [i, all_ctrls.size(), p["_ctrl_methods"].size()]
+		if affs.size() != p["_affectors"].size():
+			return "Element %d: Affektoren %d / %d" % [i, affs.size(), p["_affectors"].size()]
+		for a in affs.size():
+			if p["_affectors"][a] != _expect(affs[a]["lines"]):
+				return "Element %d Affektor %d" % [i, a]
+	return ""
 
 # Dieselbe Rechnung wie FwGfxRuntime.bench_particles (rust/src/lib.rs), in derselben Reihenfolge
 static func bench_particles(count: int, steps: int) -> float:
