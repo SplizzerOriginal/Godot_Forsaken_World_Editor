@@ -12,9 +12,16 @@ extends EditorDock
 #                wird eingerechnet); Länge = längster Durchlauf der gesteuerten GFX
 # Anhalten gilt nur im Editor und wird nicht gespeichert (gfx_data_node.player_paused):
 # nach dem Neuladen der Szene und im Spiel laufen die GFX wie immer.
+#   Nativ daneben  (Performance-Fahrplan 3, N2 Durchstich) jede gesteuerte GFX zusätzlich über die native Laufzeit
+#                  (Runtime/fw_gfx.gd: .gfx-Text -> Kompilat -> FwGfxPlayer) rechts daneben, mit derselben Zeit; GFX, die
+#                  noch nicht nativ gehen (bisher nur Decals 100 / 101 / 102), nennt der Tooltip mit Grund. Die nativen
+#                  Kopien sind interne Kinder des Kopfs: nicht im Szenenbaum, nicht gespeichert.
 # ====================================================
 
 const HEADER = preload("gfx_data_node.gd")
+const FwGfx = preload("../Runtime/fw_gfx.gd")
+const Parser = preload("gfx_parser.gd")
+const NATIVE_GAP = 0.5 # m Abstand der nativen Kopie rechts neben der GFX
 const MIN_LENGTH_MS = 100.0
 const REFRESH_DELAY = 0.3 # s nach Änderungen im Szenenbaum, bevor die GFX neu gesammelt werden
 
@@ -31,6 +38,10 @@ var _play_btn: Button
 var _stop_btn: Button
 var _slider: HSlider
 var _time_label: Label
+var _native_check: CheckBox
+var _native_info: Label
+var _natives = {} # Kopf -> FwGfxPlayer
+var _native_failed = {} # Kopf -> Grund
 
 
 func _init() -> void:
@@ -73,6 +84,15 @@ func _init() -> void:
 	_time_label = Label.new()
 	_time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_time_label)
+
+	_native_check = CheckBox.new()
+	_native_check.text = "Nativ daneben"
+	_native_check.tooltip_text = "Jede GFX zusätzlich über die native Laufzeit (Rust) rechts daneben zeigen, gleiche Zeit\n(Durchstich N2: bisher nur Decals 100 / 101 / 102)"
+	_native_check.toggled.connect(func(_on): _sync_natives())
+	box.add_child(_native_check)
+	_native_info = Label.new()
+	_native_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_native_info)
 	_update_buttons()
 
 func _ready() -> void:
@@ -86,6 +106,7 @@ func _enter_tree() -> void:
 	get_tree().node_removed.connect(_on_tree_changed)
 
 func _exit_tree() -> void:
+	_clear_natives()
 	EditorInterface.get_selection().selection_changed.disconnect(_mark_dirty)
 	get_tree().node_added.disconnect(_on_tree_changed)
 	get_tree().node_removed.disconnect(_on_tree_changed)
@@ -102,6 +123,7 @@ func _process(delta: float) -> void:
 			refresh_targets()
 	if is_visible_in_tree():
 		_update_time()
+	_tick_natives()
 
 
 # ====================================================
@@ -196,6 +218,7 @@ func refresh_targets() -> void:
 	_info.tooltip_text = "\n".join(names)
 	_update_time()
 	_update_buttons()
+	_sync_natives()
 
 func _is_target(n: Node) -> bool:
 	return n.get_script() == HEADER and n.Header_Control and not n.is_passive()
@@ -231,3 +254,84 @@ func _update_buttons() -> void:
 	_play_btn.disabled = none
 	_stop_btn.disabled = none
 	_slider.editable = not none
+
+
+# ====================================================
+# NATIV DANEBEN (Performance-Fahrplan 3, N2)
+# ====================================================
+func _sync_natives() -> void:
+	var want = _native_check.button_pressed and FwGfx.available()
+	for h in _natives.keys():
+		if not want or not is_instance_valid(h) or not h in _targets:
+			if is_instance_valid(_natives[h]):
+				_natives[h].queue_free()
+			_natives.erase(h)
+	_native_failed.clear()
+	if want:
+		for h in _valid_targets():
+			if not _natives.has(h):
+				_spawn_native(h)
+	_update_native_info()
+
+func _spawn_native(h: Node) -> void:
+	var path = str(h.parsed_data.get("_file_path", ""))
+	if path == "":
+		_native_failed[h] = "keine .gfx-Datei bekannt"
+		return
+	var c = FwGfx.compile_text("\n".join(Parser._decoder().read_lines(path)))
+	if not c["ok"]:
+		_native_failed[h] = "; ".join(c["problems"])
+		return
+	var p: Node3D = FwGfx.spawn(c["data"])
+	if p == null:
+		_native_failed[h] = "Kompilat nicht ladbar"
+		return
+	p.scale = Vector3.ONE # der Kopf trägt DedaultScale schon
+	p.playing = false
+	h.add_child(p, false, Node.INTERNAL_MODE_BACK)
+	# rechts neben die GFX: Breite aller Ecken über die Laufzeit
+	var lo = INF
+	var hi = -INF
+	var length = maxf(1.0, p.length_ms())
+	for s in 16:
+		p.time_ms = length * s / 15.0
+		for e in p.element_count():
+			for v in p.element_corners(e):
+				lo = minf(lo, v.x)
+				hi = maxf(hi, v.x)
+	p.position = Vector3((hi - lo if hi > lo else 1.0) + NATIVE_GAP, 0.0, 0.0)
+	_natives[h] = p
+
+func _clear_natives() -> void:
+	for h in _natives:
+		if is_instance_valid(_natives[h]):
+			_natives[h].queue_free()
+	_natives.clear()
+
+func _tick_natives() -> void:
+	if _natives.is_empty():
+		return
+	var vp = EditorInterface.get_editor_viewport_3d(0)
+	var cam = vp.get_camera_3d() if vp != null else null
+	for h in _natives:
+		var p = _natives[h]
+		if not is_instance_valid(h) or not is_instance_valid(p):
+			continue
+		p.camera = cam
+		p.time_ms = h.gfx_time()
+		p.update_now()
+
+func _update_native_info() -> void:
+	if not _native_check.button_pressed:
+		_native_info.text = ""
+		_native_info.tooltip_text = ""
+		return
+	if not FwGfx.available():
+		_native_info.text = "Native Laufzeit nicht geladen"
+		return
+	_native_info.text = "Nativ: %d daneben, %d noch nicht nativ" % [_natives.size(), _native_failed.size()]
+	var lines = PackedStringArray()
+	var root = EditorInterface.get_edited_scene_root()
+	for h in _native_failed:
+		lines.append("%s: %s" % [str(root.get_path_to(h)) if root != null and is_instance_valid(h) else "?", _native_failed[h]])
+	_native_info.tooltip_text = "\n".join(lines.slice(0, 30))
