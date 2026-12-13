@@ -1,0 +1,18 @@
+# Native Laufzeit des PWE-Managers (Performance-Fahrplan 3, Teil N): Rust mit godot-rust/gdext.
+# Bauen nur über ../bauen.sh (Container mit glibc 2.31, damit die Bibliothek auch auf älteren Linux-Systemen lädt).
+[package]
+name = "fw_gfx"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Version fest: gdext ist noch 0.x und ändert gelegentlich seine Schnittstelle - nur bewusst anheben
+godot = { version = "=0.5.6", features = ["api-4-7"] }
+
+[profile.release]
+strip = true
+lto = "thin"
