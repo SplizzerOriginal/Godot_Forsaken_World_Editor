@@ -65,6 +65,10 @@ const DEFAULTS = {
 	},
 }
 
+# Bildraten-Prüfstand (tests/fps_bench.gd): alle Einstellungs-Objekte lesen und schreiben diese Datei statt FILE - die
+# Einstellungen des Spielers bleiben unberührt ("" = FILE)
+static var file_override = ""
+
 var section: String
 var _path: String
 var _cfg = ConfigFile.new()
@@ -74,8 +78,8 @@ var _changed = {} # mit set_value gesetzte Schlüssel (nur sie schreibt save)
 
 func _init(p_section: String, path: String = FILE) -> void:
 	section = p_section
-	_path = path
-	_cfg.load(path)
+	_path = file_override if file_override != "" and path == FILE else path
+	_cfg.load(_path)
 	_args = user_args()
 
 func value(key: String) -> Variant:
