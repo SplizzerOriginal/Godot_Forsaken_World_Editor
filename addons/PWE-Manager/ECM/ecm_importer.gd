@@ -217,7 +217,8 @@ func read_ecm(path: String) -> Dictionary:
 	# CoGfx: die ersten CoGfxNum Ereignisse (je ab "EventType:") vor den Aktionen,
 	# je {"type": EventType, "files": [FxFilePath], "params": [GfxParam], Schlüssel: Wert (erster Wert)},
 	# GfxParam (ModActParam::Load) = {"ele": ParamEleName, "ParamId": ..., "ParamDataHook": ...}
-	# actions: kombinierte Aktionen [{"name": CombineActName, "base": [BaseActName], "events": [...]}],
+	# actions: kombinierte Aktionen [{"name": CombineActName, "base": [BaseActName], "events": [...], "loops": LoopCount,
+	# "base_loops": [[LoopMinNum, LoopMaxNum] je BaseActName]}] (-1 = endlos; A3DCombinedAction / ACTION_INFO::Load),
 	# events: {"type": 100 GFX / 101 Sound / 104 Angriffspunkt, "start": StartTime ms, "files":
 	# [FxFilePath], "hook": HookName, "atk": AtkPath (relativ zu gfx\SkillAttack\), dazu die übrigen
 	# Schlüssel als Text (erster Wert): TimeSpan, HookOffset, BindParent, FadeOut, GfxScale, VolMin ...}
@@ -245,11 +246,26 @@ func read_ecm(path: String) -> Dictionary:
 			"CoGfxNum":
 				cogfx_num = value.to_int()
 			"CombineActName":
-				out["actions"].append({"name": value, "base": [], "events": []})
+				out["actions"].append({"name": value, "base": [], "events": [], "loops": 1, "base_loops": []})
 				aev = null
 			"BaseActName":
 				if not out["actions"].is_empty():
 					out["actions"][-1]["base"].append(value)
+					out["actions"][-1]["base_loops"].append([1, 1])
+			"LoopCount", "LoopMinNum", "LoopMaxNum":
+				# vor der ersten Grundaktion: Durchläufe der ganzen kombinierten Aktion (LoopCount); danach die der Grundaktion -
+				# ab .ecm-Version 36 LoopMinNum / LoopMaxNum, davor ein LoopCount für beide (ACTION_INFO::Load)
+				if aev == null and ev == null and not out["actions"].is_empty():
+					var a: Dictionary = out["actions"][-1]
+					if a["base_loops"].is_empty():
+						if key == "LoopCount":
+							a["loops"] = value.to_int()
+					elif key == "LoopCount":
+						a["base_loops"][-1] = [value.to_int(), value.to_int()]
+					else:
+						a["base_loops"][-1][0 if key == "LoopMinNum" else 1] = value.to_int()
+				elif aev != null and not aev.has(key):
+					aev[key] = value
 			"EventType":
 				ev = null
 				aev = null
@@ -306,6 +322,26 @@ static func attack_points(ecm: Dictionary) -> Dictionary:
 		if not pts.is_empty():
 			pts.sort_custom(func(x, y): return x[0] < y[0])
 			out[a["name"]] = pts
+	return out
+
+# Durchläufe der kombinierten Aktionen einer read_ecm(): {Aktion: [kleinste, größte Zahl]}, [-1, -1] = endlos. Der Client
+# spielt die Aktion unter ihrem Namen mit ihrer ersten Grundaktion, also deren LoopMinNum / LoopMaxNum mal LoopCount der
+# ganzen Aktion; eine -1 irgendwo macht sie endlos (A3DCombinedAction::Load: LoopCount -1 mit einer Grundaktion gilt für
+# diese; mit mehreren endet die ganze Aktion nie). Das Original würfelt je Abspielen zwischen beiden
+# (ACTION_INFO::CalcLoopNum) und hält danach das letzte Bild (A3DBone::Update ändert ohne laufende Aktion nichts).
+static func action_loops(ecm: Dictionary) -> Dictionary:
+	var out = {}
+	for a in ecm.get("actions", []):
+		var bl: Array = a.get("base_loops", [])
+		if bl.is_empty():
+			continue
+		var whole = int(a.get("loops", 1))
+		if whole == -1 or bl.any(func(l): return int(l[0]) == -1 or int(l[1]) == -1):
+			out[a["name"]] = [-1, -1]
+			continue
+		var c = maxi(1, whole)
+		var lo = maxi(1, int(bl[0][0]))
+		out[a["name"]] = [lo * c, maxi(lo, int(bl[0][1])) * c]
 	return out
 
 # GFX- und Klang-Ereignisse (100 / 101) der kombinierten Aktionen einer read_ecm(): {Aktion: [Ereignis, ...]}
@@ -391,6 +427,7 @@ func _import_ecm(ecm_path: String) -> Dictionary:
 	# immer setzen, auch leer: sonst liest attack_fx.gd points_of doch die .ecm (die es im Export nicht gibt, P2f6)
 	root.set_meta("attack_points", attack_points(model["ecm"]))
 	root.set_meta("action_events", action_events(model["ecm"]))
+	root.set_meta("action_loops", action_loops(model["ecm"])) # Durchläufe der Aktionen (Client world_npc.gd, Map-Modelle)
 	if not runtime:
 		import_action_assets(model["ecm"])
 	return _save_model(root, built, smd_path, scene_path)
@@ -409,6 +446,7 @@ func build_ecm(ecm_path: String) -> Dictionary:
 	if built.has("error"):
 		return built
 	built["root"].set_meta("ecm_path", ecm_path)
+	built["root"].set_meta("action_loops", action_loops(model["ecm"]))
 	return {"root": built["root"]}
 
 # Modell einer GFX (A3DGFXModel: gfx\Models\<ModelPath>) -> Szene <SMD>_model.scn
