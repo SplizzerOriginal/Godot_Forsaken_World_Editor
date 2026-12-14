@@ -10,8 +10,11 @@ extends RefCounted
 #   Zeichnen = frame_post_draw - frame_pre_draw (Zeichenaufrufe vorbereiten und abschicken, Warten auf die Grafikkarte)
 #   Rest     = Bildzeit - Physik - Takt - Zeichnen (Eingaben, Fenster, Audio)
 # Godots Performance TIME_PROCESS ist nur das Maximum der letzten Sekunde, darum selbst gemessen. Mit dem Render-Thread
-# (thread_model Separate) misst Zeichnen nur das Übergeben.
-#   var f = FrameSplit.new(); f.start(get_tree()) ... f.take() -> {"frames", "frame", "physics", "process", "draw", "rest"}
+# (--render-thread separate, Performance-Fahrplan 4 A4; gemessen unter Godot 4.7) ist Zeichnen nur das Übergeben an den
+# Render-Thread, das Warten auf ihn (RenderingServer.sync vor frame_pre_draw) zählt zum Takt. Käme frame_post_draw aus dem
+# Render-Thread, bleibt er unberührt; dann Zeichnen = Bild - Physik - Takt, Rest 0, "separate" true.
+#   var f = FrameSplit.new(); f.start(get_tree()) ... f.take() -> {"frames", "frame", "physics", "process", "draw", "rest",
+#   "separate"}
 #   (ms je Bild seit dem letzten take) ... f.stop()
 # ====================================================
 
@@ -20,7 +23,8 @@ var _phys_at = 0 # erstes physics_frame des laufenden Bildes, 0 = noch keins
 var _proc_at = 0
 var _pre_at = 0
 var _last_proc = 0 # process_frame des letzten Bildes (Bildzeit)
-var _sum = {"frames": 0, "frame": 0, "physics": 0, "process": 0, "draw": 0}
+var _sum = {"frames": 0, "frame": 0, "physics": 0, "process": 0, "draw": 0, "posts": 0}
+var _main_thread = OS.get_main_thread_id()
 
 
 func start(tree: SceneTree) -> void:
@@ -52,8 +56,11 @@ func take() -> Dictionary:
 	var out = {"frames": _sum["frames"]}
 	for k in ["frame", "physics", "process", "draw"]:
 		out[k] = _sum[k] / 1000.0 / n
+	out["separate"] = _sum["frames"] > 0 and _sum["posts"] == 0 # frame_post_draw nie auf dem Hauptthread
+	if out["separate"]:
+		out["draw"] = maxf(0.0, out["frame"] - out["physics"] - out["process"])
 	out["rest"] = maxf(0.0, out["frame"] - out["physics"] - out["process"] - out["draw"])
-	_sum = {"frames": 0, "frame": 0, "physics": 0, "process": 0, "draw": 0}
+	_sum = {"frames": 0, "frame": 0, "physics": 0, "process": 0, "draw": 0, "posts": 0}
 	return out
 
 func _on_physics() -> void:
@@ -78,6 +85,9 @@ func _on_pre_draw() -> void:
 		_sum["process"] += _pre_at - _proc_at
 
 func _on_post_draw() -> void:
+	if OS.get_thread_caller_id() != _main_thread: # Render-Thread: nichts anfassen
+		return
+	_sum["posts"] += 1
 	if _pre_at > 0:
 		_sum["draw"] += Time.get_ticks_usec() - _pre_at
 		_pre_at = 0
