@@ -16,6 +16,7 @@ const MirrorView = preload("mirror_view.gd")
 const Pate = preload("pate.gd") # Kopf-Texte wie das Original (Schrift, feste Bildschirmgröße)
 const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9): unsichtbar für andere
 const LocalPlayer = preload("local_player.gd") # with_suffix (Aktionen der Verwandlung)
+const AnimView = preload("anim_view.gd") # Animation nur im Bild, dort jedes Bild (wie das Original, CECElsePlayer)
 const FOLLOW = 12.0 # je größer, desto schneller holt die Figur die gemeldete Position ein
 const SNAP = 15.0 # weiter weg: springen statt gleiten
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl
@@ -32,6 +33,7 @@ var level = 1
 var cls = 0
 var model: Node3D
 var anim: AnimationPlayer
+var _view: Node = null # Schalter der Animation (anim_view.gd)
 var label: Label3D
 var target_pos = Vector3.ZERO
 var target_dir = 0.0
@@ -64,6 +66,7 @@ func setup(p_id: int, p_name: String, p_model: Node3D, p_height: float, pos: Vec
 		model = p_model
 		add_child(model)
 		anim = model.get_node_or_null("AnimationPlayer")
+		_view = AnimView.attach(self, model, anim, _view)
 		for h in model.find_children("*", "Node3D", true, false): # Modell-Effekte im Freilauf (gfx_data_node.gd)
 			if "free_run" in h:
 				h.free_run = true
@@ -113,10 +116,12 @@ func replace_model(p_model: Node3D) -> void:
 	model = p_model
 	if model == null:
 		anim = null
+		_view = AnimView.attach(self, null, null, _view)
 		return
 	add_child(model)
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
+	_view = AnimView.attach(self, model, anim, _view)
 	# Effekte des Modells (CoGfx, Ausrüstung) laufen endlos: Freilauf ohne Takt je Bild (gfx_data_node.gd)
 	for h in model.find_children("*", "Node3D", true, false):
 		if "free_run" in h:
@@ -154,6 +159,7 @@ func set_shape(id: int, scene: PackedScene, prepare: Callable = Callable()) -> v
 			prepare.call(model) # Aktionen der Gestalt bauen (world_screen.gd)
 	model.rotation.y = dir
 	anim = model.get_node_or_null("AnimationPlayer")
+	_view = AnimView.attach(self, model, anim, _view)
 	load(PLAYER_MODEL).place_weapons(model, weapons_drawn())
 	if sneak.cur > 0.0:
 		_show_sneak()

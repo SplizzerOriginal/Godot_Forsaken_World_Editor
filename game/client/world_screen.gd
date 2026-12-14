@@ -115,7 +115,8 @@ const LensFlare = preload("lens_flare.gd") # Linsenreflex der Sonne (Video-Fahrp
 const SneakFade = preload("sneak_fade.gd") # Tarnung (Video-Fahrplan V9)
 const MirrorView = preload("mirror_view.gd")
 const Pate = preload("pate.gd") # Kopf-Texte (Schrift, feste Bildschirmgröße)
-const AnimLod = preload("anim_lod.gd") # Animationen der NPCs / Figuren / Map-Modelle nach Abstand
+const FIGURE_SHADOW_RANGE = 30.0 # m zur Kamera: nur so nahe NPCs / Figuren werfen Schatten (CECObject::IsNearbyCamera)
+const FIGURE_SHADOW_EVERY = 0.2 # s zwischen zwei Prüfungen
 const TILES_NODE = "Kacheln" # Kachel-Knoten der Map (angelica_tiles.gd, P5-C / D); ältere Importe ohne
 const TELEPORT_TILE_RADIUS = 48.0 # m: nach einem Teleport hält die Figur, bis die Kacheln so weit um das Ziel da sind
 const TILE_STAGE_US = 4000 # µs je Bild für das Einhängen nachgeladener Kacheln (angelica_tiles.gd Stage_Budget_Us)
@@ -270,8 +271,9 @@ var target_id = 0
 var target_kind = ""
 var remotes = {} # Figuren-ID -> remote_player.gd
 var npcs = {} # NPC-ID -> world_npc.gd
-var corpses: Array = [] # gestorbene NPCs (schon aus npcs) bis sie verschwinden: anim_lod führt ihre Aktion weiter (Video-Fahrplan V4)
-var anim_lod = AnimLod.new() # schiebt die Animationen von NPCs, fremden Figuren und Map-Modellen weiter (nah oft, fern selten)
+var corpses: Array = [] # gestorbene NPCs (schon aus npcs) bis sie verschwinden (Video-Fahrplan V4; Prüfstand, Welt-Test)
+var _ecm_loops = {} # .ecm -> Durchläufe der Aktionen (world_npc.gd loops_of, für Modelle ohne Meta action_loops)
+var _shadow_check = 0.0 # s bis zur nächsten Prüfung der Figuren-Schatten
 var npc_data: NpcData
 var quest_data: QuestData
 var item_data: ItemData
@@ -825,8 +827,6 @@ func _load() -> String:
 		_lt("Kacheln (%d von %d)" % [tiles.loaded.size(), tiles.Tiles.size()])
 		print("Welt: Kacheln %s" % ", ".join(tiles.loaded.keys().map(func(k): return "%s Laden %d ms, Einhängen %.0f ms %s" % [
 			k, int(tiles.load_ms.get(k, 0)), float(tiles.attach_ms.get(k, 0.0)), str(tiles.attach_parts.get(k, []))])))
-	if tiles == null:
-		anim_lod.add_models(map_root.get_node_or_null("Objects/Models"))
 	_setup_fog()
 	_collect_water()
 	_lt("Nebel")
@@ -843,6 +843,7 @@ func _load() -> String:
 	var npc_err = npc_data.open(str(login.settings.value("data_root")), login.language, map_root)
 	if npc_err != "":
 		warnings.append("NPCs ohne Namen: " + npc_err)
+	WorldNpc.loops_of = _loops_of_ecm
 	item_data = ItemData.new()
 	item_data.elements = npc_data.elements
 	item_data.files = load(FILES).new(str(login.settings.value("data_root")))
@@ -1569,7 +1570,6 @@ func _add_npc(e) -> void:
 func _process(delta: float) -> void:
 	if not corpses.is_empty():
 		corpses = corpses.filter(func(c): return is_instance_valid(c))
-	anim_lod.update(delta, player.camera if player != null else null, npcs.values() + remotes.values() + corpses)
 	_update_ring()
 	_update_head_info()
 	_update_cursor()
@@ -1577,6 +1577,7 @@ func _process(delta: float) -> void:
 	if player != null:
 		player.move_locked = _move_locked()
 	_update_waves()
+	_update_figure_shadows(delta)
 	_update_day_night(delta)
 	if ready_in_world:
 		_warm_late()
@@ -1742,9 +1743,49 @@ func _native_scene(scene: PackedScene) -> PackedScene:
 		_native_scenes[scene] = attack_fx.nativize_scene(scene)
 	return _native_scenes[scene]
 
+# Schatten der NPCs und fremden Figuren nur nah an der Kamera wie im Original (CECObject::IsNearbyCamera: unter 30 m meldet
+# CECNPC / CECPlayer den Schattenwerfer an; Performance-Fahrplan 4, W7): Bit ModelLight.SHADOW_LAYER der Netze, nur beim
+# Wechsel umgeschaltet. Der Stand steht als Meta am Modell - ein neues Modell (Verwandlung, nachgebautes) beginnt mit
+# Schatten und wird beim nächsten Durchlauf angepasst.
+func _update_figure_shadows(delta: float) -> void:
+	_shadow_check -= delta
+	if _shadow_check > 0.0 or player == null or player.camera == null:
+		return
+	_shadow_check = FIGURE_SHADOW_EVERY
+	var cam = player.camera.global_position
+	var r2 = FIGURE_SHADOW_RANGE * FIGURE_SHADOW_RANGE
+	for group in [npcs, remotes]:
+		for f in group.values():
+			var m = f.get("model") as Node3D
+			if m == null or not is_instance_valid(m):
+				continue
+			var want = f.global_position.distance_squared_to(cam) < r2
+			if bool(m.get_meta(&"wirft_schatten", true)) != want:
+				m.set_meta(&"wirft_schatten", want)
+				figure_shadow(m, want)
+
+# Schattenwerfen eines Figuren-Modells an / aus (an: wie beim Aufbau, ModelLight.cast_shadow)
+static func figure_shadow(node: Node, on: bool) -> void:
+	if on:
+		ModelLight.cast_shadow(node)
+		return
+	if ModelLight._is_gfx(node):
+		return # Effekte werfen ohnehin keine
+	if node is GeometryInstance3D:
+		node.layers &= ~ModelLight.SHADOW_LAYER
+	for c in node.get_children(true):
+		figure_shadow(c, false)
+
+# Durchläufe der Aktionen einer .ecm (ecm_importer.gd action_loops) für NPC-Modelle älterer Importe ohne Meta action_loops,
+# je .ecm einmal gelesen; ohne lesbare .ecm (Export ohne Spieldaten) leer = wie früher
+func _loops_of_ecm(ecm: String) -> Dictionary:
+	if not _ecm_loops.has(ecm):
+		var imp = npc_data.importer() if npc_data != null and ecm != "" else null
+		_ecm_loops[ecm] = imp.action_loops(imp.read_ecm(ecm)) if imp != null else {}
+	return _ecm_loops[ecm]
+
 # Nachgeladene Kachel (P5-D): ihre Karten-Effekte aus einem älteren Import wie beim Laden der Map merken
 func _on_tile_loaded(tile: Node3D) -> void:
-	anim_lod.add_models(tile.get_node_or_null("Objects/Models"))
 	if attack_fx != null:
 		_nativize_tile(tile)
 		_scan_map_gfx(tile)
