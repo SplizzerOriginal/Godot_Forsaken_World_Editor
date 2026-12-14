@@ -89,6 +89,11 @@ an editor plugin that reads the original game data, plus a playable client/serve
   Kalaires. It runs with its own test server, without V-Sync, and looks in four directions. Per view it reports the same
   split and draw calls, plus how many nodes entering the world added and two tables of script files (most ticking, most
   nodes). It works on a copy of the player's settings and never writes to their own file.
+- The bench can also price each part of the world. `--gruppen` turns terrain, buildings, objects, node effects, NPCs,
+  shadows, water and the interface off one at a time and reports what each one costs. `--sicht_stufen` /
+  `--schatten_stufen` measure a table of sight and shadow levels, and `--map=s9` picks an open area instead of the city.
+  In Port Kalaires the NPCs turned out to be the biggest cost (209 figures, about 3.4 ms per frame). Godot's separate
+  render thread doubles the frame rate under Vulkan, but crashes under OpenGL.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
