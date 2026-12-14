@@ -12,19 +12,29 @@ extends RefCounted
 # Die Argumente kommen aus /proc/self/cmdline: Godot nimmt seine eigenen Optionen (--path, --rendering-method, --headless ...)
 # nicht in OS.get_cmdline_args auf (ohne /proc: get_cmdline_args und --path des Projekts).
 #   relaunch(Renderer)              Einstellungsfenster "Jetzt neu starten"
-#   remember(Renderer)              Wahl für die nächsten Starts festhalten (Performance-Fahrplan 3, L2): "opengl" schreibt
+#   remember(Renderer, Thread)      Wahl für die nächsten Starts festhalten (Performance-Fahrplan 3, L2): "opengl" schreibt
 #                                   user://renderer_override.cfg (project.godot application/config/project_settings_override),
 #                                   Godot startet dann gleich mit OpenGL, ohne Vulkan-Versuch und ohne Neustart; "vulkan"
-#                                   löscht die Datei. main.gd bei jedem Start (Einstellung renderer), das Einstellungsfenster
-#                                   beim Speichern, vulkan_guard.gd beim Ausweichen.
+#                                   löscht die Datei - oder schreibt mit Thread = true nur den Render-Thread hinein (THREAD_KEY,
+#                                   Performance-Fahrplan 4 H1). main.gd bei jedem Start (Einstellung renderer, thread_wanted),
+#                                   das Einstellungsfenster beim Speichern, vulkan_guard.gd beim Ausweichen.
+# Render-Thread (H1): Godots thread_model "Separate" verdoppelt unter Vulkan die Bildrate (A4). Er gilt nur im exportierten
+# Spiel (Merkmal "template" am Schlüssel) und erst ab dem Start NACH einem, der Vulkan wirklich lief (thread_wanted): Godots
+# eigene Ausweiche auf OpenGL beim ersten Start bleibt so ohne ihn - unter OpenGL stürzt Godot 4.7 mit ihm ab, sobald das
+# Spiel einen Prozess startet (A4). Darum auch beim Neustart mit OpenGL ausdrücklich --render-thread safe. Abschalten:
+# Einstellung render_thread = false (wirkt ab dem nächsten Start) oder einmalig godot --render-thread safe.
 #   apply_vsync(an)                 V-Sync (Einstellung vsync): main.gd beim Start, das Kästchen im Einstellungsfenster sofort
 # ====================================================
 
 const MODES = {"vulkan": ["forward_plus", "vulkan"], "opengl": ["gl_compatibility", "opengl3"]}
 const SWITCHED = "--renderer-switched"
-# Argumente, die nicht in den neuen Start gehören (mit ihrem Wert): Renderer und die Verbindung zum Editor (Lauf aus dem Editor)
-const DROP_WITH_VALUE = ["--rendering-method", "--rendering-driver", "--remote-debug", "--editor-pid", "--breakpoints"]
+# Argumente, die nicht in den neuen Start gehören (mit ihrem Wert): Renderer, Render-Thread und die Verbindung zum Editor (Lauf
+# aus dem Editor)
+const DROP_WITH_VALUE = ["--rendering-method", "--rendering-driver", "--render-thread", "--remote-debug", "--editor-pid",
+	"--breakpoints"]
 const OVERRIDE = "user://renderer_override.cfg" # muss zu application/config/project_settings_override in project.godot passen
+const THREAD_KEY = "driver/threads/thread_model.template" # Abschnitt "rendering"; 2 = Separate, nur im exportierten Spiel
+const THREAD_SEPARATE = 2
 
 
 # V-Sync an: höchstens so viele Bilder je Sekunde wie der Bildschirm zeigt (60-Hz-Bildschirm: 60 FPS, ein Bild knapp über
@@ -37,17 +47,45 @@ static func apply_vsync(on: bool) -> void:
 static func vsync_on() -> bool:
 	return DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
 
-# Renderer für die nächsten Starts festhalten (siehe oben); schreibt nur bei einer Änderung
-static func remember(target: String) -> void:
+# Renderer (und unter Vulkan den Render-Thread) für die nächsten Starts festhalten (siehe oben); schreibt nur bei einer Änderung
+static func remember(target: String, render_thread: bool = false) -> void:
+	var want = override_values(target, render_thread)
+	if want.is_empty():
+		if FileAccess.file_exists(OVERRIDE):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(OVERRIDE))
+		return
+	var cfg = ConfigFile.new()
+	if cfg.load(OVERRIDE) == OK and _values(cfg) == want:
+		return
+	cfg = ConfigFile.new()
+	for k in want:
+		cfg.set_value("rendering", k, want[k])
+	cfg.save(OVERRIDE)
+
+# Inhalt von OVERRIDE (Abschnitt "rendering") für Renderer und Render-Thread; {} = keine Datei
+static func override_values(target: String, render_thread: bool) -> Dictionary:
 	if target == "opengl":
-		var cfg = ConfigFile.new()
-		if cfg.load(OVERRIDE) == OK and cfg.get_value("rendering", "renderer/rendering_method", "") == MODES["opengl"][0]:
-			return
-		cfg = ConfigFile.new()
-		cfg.set_value("rendering", "renderer/rendering_method", MODES["opengl"][0])
-		cfg.save(OVERRIDE)
-	elif FileAccess.file_exists(OVERRIDE):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(OVERRIDE))
+		return {"renderer/rendering_method": MODES["opengl"][0]} # OpenGL immer ohne Render-Thread
+	if render_thread:
+		return {THREAD_KEY: THREAD_SEPARATE}
+	return {}
+
+static func _values(cfg: ConfigFile) -> Dictionary:
+	var out = {}
+	if cfg.has_section("rendering"):
+		for k in cfg.get_section_keys("rendering"):
+			out[k] = cfg.get_value("rendering", k)
+	return out
+
+# Render-Thread für die nächsten Starts? Nur im exportierten Spiel, wenn Vulkan gewünscht ist und gerade wirklich läuft (nicht
+# Godots Ausweiche auf OpenGL), mit Fenster und Einstellung render_thread
+static func thread_wanted(wanted: String, setting: bool) -> bool:
+	return setting and OS.has_feature("template") and wanted == "vulkan" and current() == "vulkan" \
+		and DisplayServer.get_name() != "headless"
+
+# Läuft das Zeichnen gerade in einem eigenen Thread? (Hauptthread ist dann nicht der Render-Thread)
+static func render_thread_on() -> bool:
+	return not RenderingServer.is_on_render_thread()
 
 static func remembered() -> String:
 	var cfg = ConfigFile.new()
@@ -79,7 +117,10 @@ static func restart_args(target: String, engine: PackedStringArray, user: Packed
 			continue
 		out.append(a)
 	var m: Array = MODES.get(target, MODES["vulkan"])
-	out.append_array(["--rendering-method", m[0], "--rendering-driver", m[1], "--"])
+	out.append_array(["--rendering-method", m[0], "--rendering-driver", m[1]])
+	if target == "opengl":
+		out.append_array(["--render-thread", "safe"]) # OpenGL nie mit Render-Thread (siehe oben)
+	out.append("--")
 	for a in user:
 		if a != SWITCHED:
 			out.append(a)

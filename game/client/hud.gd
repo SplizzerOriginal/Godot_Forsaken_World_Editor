@@ -2029,7 +2029,7 @@ func save_settings(close: bool) -> void:
 		s.set_value(k, v[k])
 	s.save()
 	if str(v["renderer"]) != before:
-		Renderer.remember(str(v["renderer"])) # nächster Start gleich mit dieser Schnittstelle (renderer.gd)
+		Renderer.remember(str(v["renderer"]), Renderer.thread_wanted(str(v["renderer"]), bool(s.value("render_thread")))) # nächster Start gleich mit dieser Schnittstelle (renderer.gd)
 	_apply_audio(v)
 	ResourceMonitor.show_monitor(bool(v["resmon"]))
 	Renderer.apply_vsync(bool(v["vsync"]))

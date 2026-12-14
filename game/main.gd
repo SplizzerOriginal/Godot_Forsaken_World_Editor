@@ -56,9 +56,12 @@ func _ready() -> void:
 			Engine.max_fps = 60
 			_add(Bot.new(), "Bot")
 		_:
-			var wanted_renderer = str(Settings.new("client").value("renderer"))
+			var cs = Settings.new("client")
+			var wanted_renderer = str(cs.value("renderer"))
 			if DisplayServer.get_name() != "headless":
-				Renderer.remember(wanted_renderer) # nächster Start gleich mit dem richtigen Renderer (Performance-Fahrplan 3, L2)
+				# nächster Start gleich mit dem richtigen Renderer (Performance-Fahrplan 3, L2), unter Vulkan im exportierten Spiel
+				# mit Render-Thread, sobald Vulkan hier wirklich läuft (Performance-Fahrplan 4 H1)
+				Renderer.remember(wanted_renderer, Renderer.thread_wanted(wanted_renderer, bool(cs.value("render_thread"))))
 			if Renderer.switch_at_start(wanted_renderer):
 				get_tree().quit() # der neue Start mit dem gewählten Renderer übernimmt
 				return

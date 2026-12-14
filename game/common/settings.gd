@@ -23,6 +23,9 @@ const DEFAULTS = {
 		"ui_skin": 2, # Spiel-Oberfläche: 2 = <2>gameui (neuer), 1 = 1gameui ("Fenster wechseln" im Systemmenü)
 		# Einstellungen des Spiels (Systemmenü -> Einstellung, Win_SettingSystem; Bug-Fahrplan B28)
 		"renderer": "vulkan", # vulkan (Forward+) / opengl (Kompatibilität), gilt ab dem nächsten Start (client/renderer.gd)
+		# Render-Thread unter Vulkan im exportierten Spiel (client/renderer.gd, Performance-Fahrplan 4 H1): Zeichnen auf einem
+		# eigenen Kern, gilt ab dem übernächsten Start nach dieser Einstellung (erst muss Vulkan einmal laufen); OpenGL nie
+		"render_thread": true,
 		"resmon": false, # Ressourcenmonitor oben links: VRAM / RAM / CPU / GPU (client/resource_monitor.gd)
 		"vsync": true, # V-Sync: höchstens so viele Bilder je Sekunde wie der Bildschirm zeigt; aus = so viele wie möglich
 		"resmon_detail": false, # Ressourcenmonitor ausführlich (F11): Bildzeiten, Szene, Speicher, Effekte (P7 K)
