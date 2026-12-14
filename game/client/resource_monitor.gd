@@ -7,14 +7,19 @@ extends CanvasLayer
 #   CPU   Rechenzeit des Prozesses über alle Kerne (Linux: /proc/self/stat, 100 Takte je s), sonst -
 #   GPU   Auslastung der Grafikkarte (AMD unter Linux: gpu_busy_percent der DRM-Karte), sonst GPU-Zeit je Bild / Bildzeit
 #   FPS   Bilder je Sekunde
-# Ausführlich (DETAIL_KEY = F11 schaltet, Einstellung resmon_detail; Performance-Fahrplan P7 K) - drei Zeilen mehr:
+# Ausführlich (DETAIL_KEY = F11 schaltet, Einstellung resmon_detail; Performance-Fahrplan P7 K) - fünf Zeilen mehr:
 #   Bild     Mittel der letzten UPDATE_SEC und längstes Bild der letzten WINDOW_SEC (selbst gemessen zwischen zwei Bildern);
-#            Skripte / Physik: Godots längste Zeit der letzten Sekunde (Performance TIME_PROCESS / TIME_PHYSICS_PROCESS);
-#            Zeichnen CPU / GPU des Bildes (viewport_get_measured_render_time_*)
-#   Szene    Draw-Calls, Objekte, Dreiecke im Bild, Knoten im Baum
+#            Hauptthread im Mittel: Takt (Skripte) / Physik / Zeichnen / Rest (frame_split.gd, Performance-Fahrplan 4 A1),
+#            dazu Zeichnen CPU / GPU des Bildes (viewport_get_measured_render_time_*)
+#   Szene    Draw-Calls, Objekte, Dreiecke im Bild
 #   Speicher Texturen / Puffer auf der Grafikkarte, Godots statischer Speicher; Effekte: GFX-Köpfe im Baum und wie viele davon
 #            je Bild takten (gfx_data_node.gd, die übrigen schlafen im Freilauf); Kopien an Partikeln: Treiber auf der GPU /
 #            CPU je Bild (gfx_dummy_particles.gd); Animationen: geführte Mixer und Schritte je Bild (anim_lod.gd)
+#   Knoten   gesamt (im Baum), mit Skript, davon mit _process / _physics_process an, ein- / ausgehängt je Sekunde
+#            (node_census.gd, Performance-Fahrplan 4 A1: was die alte Technik - Knoten mit GDScript - kostet)
+#   Skripte  die Skript-Dateien mit den meisten taktenden Knoten: Name Anzahl (takten)
+# Die Zähler laufen nur, solange die ausführliche Anzeige an ist (Kosten: ein Skript-Aufruf je ein- / ausgehängtem Knoten,
+# 400 Prüfungen je Bild).
 # Die ausführlichen Zeilen stehen in einem eigenen Kasten unter dem Figurenfeld (DETAIL_POS), damit Name und Balken der
 # eigenen Figur frei bleiben. Ausführlich zeigt den Monitor auch, wenn resmon aus ist. main.gd legt ihn für den Client an; das Einstellungsfenster schaltet
 # die kurze Zeile mit show_monitor (Vorschau, Übernehmen, Verwerfen). Die Dateien unter /proc und /sys melden die Größe 0 -
@@ -25,6 +30,9 @@ const Settings = preload("res://game/common/settings.gd")
 const AnimLod = preload("anim_lod.gd")
 const GFX_HEADER = "res://addons/PWE-Manager/GFX/gfx_data_node.gd"
 const GFX_DUMMIES = "res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd"
+const NodeCensus = preload("node_census.gd")
+const FrameSplit = preload("frame_split.gd")
+const TOP_SCRIPTS = 4 # Skript-Dateien in der letzten Zeile
 const UPDATE_SEC = 0.5
 const WINDOW_SEC = 1.0 # längstes Bild über diese Zeit
 const CLK_TCK = 100.0 # Takte je Sekunde in /proc/self/stat (Linux-Standard)
@@ -51,6 +59,9 @@ var _header = null # gfx_data_node.gd (Zähler), null ohne PWE-Manager
 var _dummies = null # gfx_dummy_particles.gd
 var _counts = {} # Zählerstände beim letzten Aktualisieren
 var _count_frames = 0 # Bilder seit dem letzten Aktualisieren
+var _census = NodeCensus.new() # Knoten / Skripte (nur ausführlich)
+var _split = FrameSplit.new() # Hauptthread je Bild (nur ausführlich)
+var _census_at = [0, 0, 0] # [Zeit µs, eingehängt, ausgehängt] beim letzten Aktualisieren
 
 
 # An / aus (Einstellung resmon); ohne Monitor (Server, Tests ohne Client) nichts
@@ -126,6 +137,8 @@ func _ready() -> void:
 	_apply()
 
 func _exit_tree() -> void:
+	_census.stop()
+	_split.stop()
 	if instance == self:
 		instance = null
 
@@ -151,6 +164,12 @@ func _apply() -> void:
 	_dpanel.visible = _detail
 	if not _detail:
 		_dlabel.text = ""
+		_census.stop()
+		_split.stop()
+	elif is_inside_tree() and not _census.running():
+		_census.start(get_tree())
+		_split.start(get_tree())
+		_census_at = [Time.get_ticks_usec(), _census.added, _census.removed]
 	if not on:
 		return
 	if not was or _label.text == "":
@@ -174,6 +193,8 @@ func _process(delta: float) -> void:
 	while not _frames.is_empty() and now - int(_frames[0][0]) > int(WINDOW_SEC * 1000000.0):
 		_frames.pop_front()
 	_count_frames += 1
+	if _detail:
+		_census.step()
 	_t += delta
 	if _t < UPDATE_SEC:
 		return
@@ -197,15 +218,15 @@ func _detail_text(now: int) -> String:
 		if now - int(f[0]) <= int(UPDATE_SEC * 1000000.0):
 			sum += float(f[1])
 			n += 1
-	var l1 = "Bild Ø %s ms, längstes %s ms%sSkripte max %s ms%sPhysik max %s ms%sZeichnen CPU %s / GPU %s ms" % [
-		_num(sum / maxf(1.0, n), 1), _num(longest, 1), SEP, _num(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, 1), SEP,
-		_num(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, 1), SEP,
+	var sp = _split.take()
+	var l1 = "Bild Ø %s ms, längstes %s ms%sTakt %s%sPhysik %s%sZeichnen %s%sRest %s ms%sZeichnen CPU %s / GPU %s ms" % [
+		_num(sum / maxf(1.0, n), 1), _num(longest, 1), SEP, _num(sp["process"], 1), SEP, _num(sp["physics"], 1), SEP,
+		_num(sp["draw"], 1), SEP, _num(sp["rest"], 1), SEP,
 		_num(RenderingServer.viewport_get_measured_render_time_cpu(vp), 1), _num(RenderingServer.viewport_get_measured_render_time_gpu(vp), 1)]
-	var l2 = "Draw-Calls %s%sObjekte %s%sDreiecke %s M%sKnoten %s" % [
+	var l2 = "Draw-Calls %s%sObjekte %s%sDreiecke %s M" % [
 		_int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), SEP,
 		_int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)), SEP,
-		_num(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000000.0, 2), SEP,
-		_int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))]
+		_num(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000000.0, 2)]
 	var frames = maxf(1.0, _count_frames)
 	var c = _counters()
 	var l3 = "Texturen %s%sPuffer %s%sGodot statisch %s" % [
@@ -217,7 +238,25 @@ func _detail_text(now: int) -> String:
 	if c.has("gpu"):
 		l3 += "%sKopien GPU %s / CPU %s" % [SEP, _num((c["gpu"] - _counts.get("gpu", 0)) / frames, 0), _num((c["cpu"] - _counts.get("cpu", 0)) / frames, 0)]
 	l3 += "%sAnimationen %s (%s je Bild)" % [SEP, _int(AnimLod.last_managed), _num((c["anim"] - _counts.get("anim", 0)) / frames, 0)]
-	return l1 + "\n" + l2 + "\n" + l3
+	return l1 + "\n" + l2 + "\n" + l3 + "\n" + _census_text(now)
+
+# Zwei Zeilen der Knoten- und Skript-Zähler (node_census.gd)
+static func census_lines(cen, sec: float, d_added: int, d_removed: int) -> String:
+	var l4 = "Knoten %s (im Baum %s)%smit Skript %s%stakten %s%sPhysik %s%seingehängt %s/s%sausgehängt %s/s" % [
+		_int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), _int(cen.in_tree), SEP, _int(cen.scripted()), SEP,
+		_int(cen.processing) if cen.passes > 0 else "…", SEP, _int(cen.physics) if cen.passes > 0 else "…", SEP,
+		_int(d_added / maxf(0.001, sec)), SEP, _int(d_removed / maxf(0.001, sec))]
+	var parts: Array = []
+	for r in cen.top(TOP_SCRIPTS):
+		parts.append("%s %s (%s)" % [r[0], _int(r[1]), _int(r[2])])
+	var l5 = "Skripte: " + (SEP.join(parts) if not parts.is_empty() else "… (zählt)")
+	return l4 + "\n" + l5
+
+func _census_text(now: int) -> String:
+	var sec = (now - int(_census_at[0])) / 1000000.0
+	var out = census_lines(_census, sec, _census.added - int(_census_at[1]), _census.removed - int(_census_at[2]))
+	_census_at = [now, _census.added, _census.removed]
+	return out
 
 # Zählerstände der Effekte, Kopien und Animationen (laufen hoch; je Bild = Zuwachs / Bilder seit dem letzten Mal)
 func _counters() -> Dictionary:
