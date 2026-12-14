@@ -21,7 +21,8 @@ extends SceneTree
 #   --out=<Datei>           Ausgabe (Vorgabe user://bildrate_pruefstand.txt), jede Zeile auch als "BILDRATE: ..." im Log
 #   --fx_nativ=aus          native Effekte aus (attack_fx.gd)
 #   --gruppen[=gelaende,...] Kostenaufteilung (A2): je Blick jede Gruppe (GROUPS) einmal aus (unsichtbar und angehalten,
-#                           Schatten: Sonne ohne Schatten), --gruppen_frames=300 Bilder; Ausgabe Unterschied zu "alles an"
+#                           Schatten: Sonne ohne Schatten), --gruppen_frames=300 Bilder; Ausgabe Unterschied zu "alles an".
+#                           Teile der NPCs (W7) nur ausdrücklich: npc_namen, npc_schatten, npc_anim, npc_takt, npc_modelle
 #   --sicht_stufen=3,6,10 --schatten_stufen=0,1,2,3,4   Stufen-Tabelle (A3) statt der Einzel-Blicke: je Paar alle Blicke,
 #                           --tabelle_frames=200, --tabelle_settle=5 s nach dem Nachladen der Kacheln
 # Ausgabe je Blick: Bild (FPS, längstes), Hauptthread (frame_split.gd: Physik / Takt / Zeichnen / Rest), Zeichnen CPU / GPU
@@ -45,7 +46,12 @@ const TOP_SCRIPTS = 15
 const GFX_HEAD = "gfx_data_node.gd" # Kopf einer Knoten-GFX
 # Kostenaufteilung (A2, --gruppen): Schlüssel -> Name in der Ausgabe
 const GROUPS = {"gelaende": "Gelände", "gebaeude": "Gebäude", "objekte": "Objekte", "knoten_gfx": "Knoten-GFX",
-	"npcs": "NPCs/Figuren", "schatten": "Schatten", "wasser": "Wasser", "oberflaeche": "Oberfläche"}
+	"npcs": "NPCs/Figuren", "schatten": "Schatten", "wasser": "Wasser", "oberflaeche": "Oberfläche",
+	# Teile der NPCs / Figuren (W7, nur auf Wunsch: --gruppen=npc_namen,...): Namen und Quest-Symbole, Schatten der Modelle,
+	# Animation (AnimationPlayer angehalten), Skript-Takt (_process der Figur aus), Modelle unsichtbar (Animation läuft)
+	"npc_namen": "NPC-Namen", "npc_schatten": "NPC-Schatten", "npc_anim": "NPC-Animation", "npc_takt": "NPC-Takt",
+	"npc_modelle": "NPC-Modelle"}
+const NPC_PARTS = ["npc_namen", "npc_schatten", "npc_anim", "npc_takt", "npc_modelle"]
 # Stellen (--map): Welt-ID und Ort
 const PLACES = {"s1": [1, Vector3(-234.6, 228.1, -28.9)], "s9": [9, Vector3(-144.556, 101.998, 34.636)]}
 const LIMIT = 900.0 # s für alles
@@ -303,7 +309,7 @@ func _group_list() -> Array:
 		return []
 	var v = str(args["gruppen"])
 	if v == "true" or v == "alle":
-		return GROUPS.keys()
+		return GROUPS.keys().filter(func(g): return not g in NPC_PARTS)
 	return Array(v.split(",")).filter(func(g): return GROUPS.has(g))
 
 # Gruppe aus: unsichtbar und angehalten (Skripte und Animationen) -> gemerkte Werte für _group_on; Schatten: Sonne ohne Schatten
@@ -315,6 +321,8 @@ func _group_off(w, g: String) -> Array:
 			saved.append(["schatten", sun, sun.shadow_enabled])
 			sun.shadow_enabled = false
 		return saved
+	if g in NPC_PARTS:
+		return _npc_part_off(w, g)
 	for n in _group_nodes(w, g):
 		if n == null or not is_instance_valid(n):
 			continue
@@ -338,6 +346,41 @@ func _group_on(saved: Array) -> void:
 				e[1].visible = e[2]
 			"takt":
 				e[1].process_mode = e[2]
+			"wurf":
+				e[1].cast_shadow = e[2]
+			"proc":
+				e[1].set_process(e[2])
+
+# Teil der NPCs / Figuren aus (W7) -> gemerkte Werte für _group_on
+func _npc_part_off(w, g: String) -> Array:
+	var saved: Array = []
+	var figs: Array = w.npcs.values() + w.remotes.values() + w.corpses.filter(func(c): return c is Node and is_instance_valid(c))
+	for f in figs:
+		var model = f.get("model") as Node3D
+		match g:
+			"npc_namen":
+				for n in [f.get("label"), f.get("quest_icon")]:
+					if n is Node3D and n.visible:
+						saved.append(["sicht", n, true])
+						n.visible = false
+			"npc_schatten":
+				if model != null:
+					for gi in model.find_children("*", "GeometryInstance3D", true, false):
+						saved.append(["wurf", gi, gi.cast_shadow])
+						gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			"npc_anim":
+				var a = f.get("anim") as Node
+				if a != null:
+					saved.append(["takt", a, a.process_mode])
+					a.process_mode = Node.PROCESS_MODE_DISABLED
+			"npc_takt":
+				saved.append(["proc", f, f.is_processing()])
+				f.set_process(false)
+			"npc_modelle":
+				if model != null:
+					saved.append(["sicht", model, model.visible])
+					model.visible = false
+	return saved
 
 func _group_nodes(w, g: String) -> Array:
 	var out: Array = []
