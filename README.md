@@ -101,6 +101,24 @@ an editor plugin that reads the original game data, plus a playable client/serve
   without it, because with it Godot 4.7 crashes as soon as the game starts another process. To turn it off, set
   `render_thread=false` in `settings.cfg`, or start once with `--render-thread safe`. The F11 monitor marks the drawing
   time with "(Render-Thread)".
+- NPC and monster animations now follow the original engine, checked against its client source. There is no distance
+  LOD any more, so far-away figures no longer stutter. Like the original, a figure animates every frame while it is on
+  screen and pauses while it is off screen; a native on-screen check per figure switches its animation player, so no
+  script runs per frame for it. Map models keep running all the time, each starting up to one second apart.
+- Figures without a standing animation (`站立`) no longer loop their idle animation forever. The "Adler-Berserker", whose
+  model has the typo `战立`, now stands still like in the original. In total 404 of the 2,314 NPC models had no standing
+  animation. Idle moves now come every 15 s for monsters and every 25 s for NPCs, as in the original, instead of every
+  8–20 s.
+- Every action now plays as often as its `.ecm` says: endless ones loop, the others play their count and then hold the
+  last frame. Before, the import made every action loop. Hit reactions pick `受伤1`–`3` at random, and only monsters pick
+  between their two normal attacks. New test `game/tests/anim_test.gd` (15 checks). Models get the loop counts on the
+  next import or export; until then the client reads them from the `.ecm` when the game data is there.
+- Like the original, NPCs and other players only cast shadows within 30 m of the camera. NPCs that just stand switch
+  off their per-frame script and wake up for their next idle move or when something happens to them.
+- Cost in Port Kalaires (sight 6, shadow 2, without the render thread): animating every visible figure every frame costs
+  about 1.5 ms per frame more than the old distance LOD (Vulkan 6.2 → 7.8 ms, OpenGL on 4 threads 9.3 → 10.8 ms). The
+  bench can now price the parts of the NPCs (`--gruppen=npc_namen,npc_schatten,npc_anim,npc_takt,npc_modelle`): drawing
+  the models and Godot's animation player (15–20 µs per visible model) are the big parts.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
