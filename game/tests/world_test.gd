@@ -107,6 +107,8 @@ const Audio = preload("../client/audio.gd")
 const Music = preload("../client/music.gd")
 const Renderer = preload("../client/renderer.gd")
 const ResourceMonitor = preload("../client/resource_monitor.gd")
+const NodeCensus = preload("../client/node_census.gd")
+const FrameSplit = preload("../client/frame_split.gd")
 const DayNight = preload("../client/day_night.gd")
 const CustomItems = preload("../common/custom_items.gd")
 var server_dir = "" # Ordner des laufenden Test-Servers (run_all.gd --server_dir): Tageszeit von Hand
@@ -1729,8 +1731,9 @@ func _fog_and_sight(w) -> void:
 	await _until(func(): return ResourceMonitor.text().contains("VRAM"), 3.0)
 	var mon_on = ResourceMonitor.shown()
 	var mon_text = ResourceMonitor.text()
-	# ausführlich mit F11 (P7 K): drei Zeilen mehr (Bildzeiten, Szene, Speicher / Effekte / Animationen), gespeichert als
-	# resmon_detail; noch einmal F11 -> wieder kurz
+	# ausführlich mit F11 (P7 K): fünf Zeilen mehr (Bildzeiten mit Hauptthread-Aufteilung, Szene, Speicher / Effekte /
+	# Animationen, Knoten- und Skript-Zähler aus Performance-Fahrplan 4 A1), gespeichert als resmon_detail; noch einmal F11 ->
+	# wieder kurz
 	var f11 = InputEventKey.new()
 	f11.keycode = KEY_F11
 	f11.pressed = true
@@ -1743,8 +1746,45 @@ func _fog_and_sight(w) -> void:
 	await _until(func(): return not ResourceMonitor.text().contains("Draw-Calls"), 3.0)
 	var det_off = not ResourceMonitor.detail() and not ResourceMonitor.text().contains("Draw-Calls") and Settings.new("client").value("resmon_detail") == false
 	_check("Ressourcenmonitor ausführlich (F11, gespeichert %s): %d Zeilen '%s'; F11 wieder kurz %s" % [str(det_saved), det_text.split("\n").size(),
-		det_text.replace("\n", " | "), str(det_off)], det_saved == true and det_text.split("\n").size() == 4 and det_text.contains("längstes")
-		and det_text.contains("Draw-Calls") and det_text.contains("Texturen") and det_text.contains("Animationen") and det_off)
+		det_text.replace("\n", " | "), str(det_off)], det_saved == true and det_text.split("\n").size() == 6 and det_text.contains("längstes")
+		and det_text.contains("Takt") and det_text.contains("Draw-Calls") and det_text.contains("Texturen")
+		and det_text.contains("Animationen") and det_text.contains("mit Skript") and det_text.contains("Skripte:") and det_off)
+	# Knoten- und Skript-Zähler (Performance-Fahrplan 4 A1): drei Knoten mit einem Skript ohne Datei, zwei davon takten;
+	# Hauptthread-Aufteilung misst Bilder
+	var cen = NodeCensus.new()
+	cen.start(self)
+	var split = FrameSplit.new()
+	split.start(self)
+	var gs = GDScript.new()
+	gs.source_code = "extends Node\nfunc _process(_d):\n\tpass\n"
+	gs.reload()
+	cen.full_pass()
+	var base_s = cen.scripted()
+	var base_in = cen.in_tree
+	var base_row: Array = cen.by_script.get("(ohne Datei: Zaehlprobe)", [0, 0, 0]).duplicate()
+	var made: Array = []
+	for i in 3:
+		var nn = Node.new()
+		nn.name = "Zaehlprobe"
+		nn.set_script(gs)
+		get_root().add_child(nn)
+		made.append(nn)
+	made[2].set_process(false)
+	cen.full_pass()
+	var row: Array = cen.by_script.get("(ohne Datei: Zaehlprobe)", [0, 0, 0])
+	var cen_in = [cen.scripted() - base_s, cen.in_tree - base_in, [row[0] - base_row[0], row[1] - base_row[1], row[2] - base_row[2]]]
+	for nn in made:
+		nn.queue_free()
+	await _frames(10)
+	var sp = split.take()
+	cen.full_pass()
+	var cen_out = [cen.scripted() - base_s, cen.removed]
+	cen.stop()
+	split.stop()
+	_check("Knoten-Zähler: +%d mit Skript, +%d im Baum, Zeile %s; danach %d, ausgehängt %d; Hauptthread %d Bilder, Bild %.1f ms (Takt %.1f, Zeichnen %.1f)" % [
+		cen_in[0], cen_in[1], str(cen_in[2]), cen_out[0], cen_out[1], sp["frames"], sp["frame"], sp["process"], sp["draw"]],
+		cen_in[0] == 3 and cen_in[1] == 3 and cen_in[2] == [3, 2, 0] and cen_out[0] == 0 and cen_out[1] >= 3 and sp["frames"] >= 8
+		and sp["frame"] > 0.0 and sp["process"] > 0.0 and not cen.running())
 	# V-Sync: Kästchen frei, aus wirkt sofort (mit Fenster), Verwerfen schaltet wieder ein
 	var windowed = DisplayServer.get_name() != "headless"
 	var vs = d.item("Chk_VerticalSync")
