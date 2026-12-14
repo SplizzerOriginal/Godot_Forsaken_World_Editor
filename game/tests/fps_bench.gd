@@ -425,14 +425,9 @@ func _script_table(census, by_count: bool, title: String) -> void:
 	if rest[0] > 0:
 		_out("  %-34s %7s %7s %7s" % ["(%d weitere Dateien)" % rest[0], _int(rest[1]), _int(rest[2]), _int(rest[3])])
 
-# --render-thread der Kommandozeile (A4; Godot nimmt seine Optionen nicht in get_cmdline_args auf -> /proc/self/cmdline über
-# renderer.gd), sonst die Projekteinstellung
+# Render-Thread (A4 / H1): "separate", wenn der Hauptthread nicht zeichnet (Kommandozeile --render-thread oder Einstellung)
 static func _render_thread() -> String:
-	var a: PackedStringArray = Renderer.process_args()[0]
-	var i = a.find("--render-thread")
-	if i >= 0 and i + 1 < a.size():
-		return a[i + 1]
-	return ["unsafe", "safe", "separate"][clampi(int(ProjectSettings.get_setting("rendering/driver/threads/thread_model", 1)), 0, 2)]
+	return "separate" if Renderer.render_thread_on() else "safe"
 
 # Kerne, auf denen der Prozess laufen darf (taskset; Linux /proc/self/status Cpus_allowed_list), sonst "alle"
 static func _cpus_allowed() -> String:

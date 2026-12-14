@@ -8,7 +8,10 @@ extends SceneTree
 # wann er wacht (ohne Fenster / OpenGL / Renderer auf der Kommandozeile nicht, eigener Neustart schon); der Knoten im Probelauf
 # (dry_run): FAIL_LIMIT - 1 gescheiterte Bildketten -> nichts, eine mehr -> Ausweichen mit Grund, Logger abgemeldet; nach
 # WATCH_MS ohne Fehler -> hört auf. Renderer.remember: Datei user://renderer_override.cfg für OpenGL geschrieben, für Vulkan
-# gelöscht, und project.godot zeigt mit application/config/project_settings_override auf genau diese Datei.
+# gelöscht, und project.godot zeigt mit application/config/project_settings_override auf genau diese Datei. Render-Thread
+# (Performance-Fahrplan 4 H1): Vulkan mit Thread schreibt nur den Schlüssel mit Merkmal "template", OpenGL nie; Neustart mit
+# OpenGL bekommt --render-thread safe; hier (kein exportiertes Spiel) will thread_wanted ihn nicht, das Zeichnen bleibt im
+# Hauptthread.
 # Effekt-Vorrat (client/fx_store.gd memory_ok): Laptop (4 GB, 2,7 GB frei) aus, großer Rechner an, unbekannt an.
 # Das echte Ausweichen (Einstellung, Neustart mit OpenGL) prüft ein Lauf mit Fenster und --test_swapchain_fail.
 # Ende: "GRAFIK-TEST OK" (Exit 0) oder "GRAFIK-TEST FEHLER" (Exit 1).
@@ -117,6 +120,30 @@ func _remember() -> void:
 	var setting = str(ProjectSettings.get_setting("application/config/project_settings_override", ""))
 	_check("Renderer merken: OpenGL -> Datei %s (%s), Vulkan -> gelöscht %s (%s); project.godot liest '%s'" % [str(written), gl,
 		str(gone), vk, setting], written and gl == "opengl" and gone and vk == "vulkan" and setting == Renderer.OVERRIDE)
+	# Render-Thread (H1)
+	backup = FileAccess.get_file_as_bytes(Renderer.OVERRIDE) if FileAccess.file_exists(Renderer.OVERRIDE) else null
+	Renderer.remember("vulkan", true)
+	cfg = ConfigFile.new()
+	var th_ok = cfg.load(Renderer.OVERRIDE) == OK and cfg.get_section_keys("rendering") == PackedStringArray([Renderer.THREAD_KEY]) \
+		and int(cfg.get_value("rendering", Renderer.THREAD_KEY)) == 2 and Renderer.remembered() == "vulkan"
+	Renderer.remember("opengl", true)
+	cfg = ConfigFile.new()
+	var gl_safe = cfg.load(Renderer.OVERRIDE) == OK and not cfg.has_section_key("rendering", Renderer.THREAD_KEY) \
+		and Renderer.remembered() == "opengl"
+	Renderer.remember("vulkan", false)
+	var th_gone = not FileAccess.file_exists(Renderer.OVERRIDE)
+	if backup != null:
+		var f2 = FileAccess.open(Renderer.OVERRIDE, FileAccess.WRITE)
+		f2.store_buffer(backup)
+	var args = Renderer.restart_args("opengl", PackedStringArray(["--render-thread", "separate", "--path", "/p"]), PackedStringArray())
+	var vk_args = Renderer.restart_args("vulkan", PackedStringArray(["--render-thread", "separate"]), PackedStringArray())
+	var wanted_here = Renderer.thread_wanted("vulkan", true)
+	_check("Render-Thread merken: Vulkan + Thread -> nur %s = 2 %s, OpenGL + Thread -> ohne %s, Vulkan ohne -> gelöscht %s; Neustart OpenGL '%s', Vulkan '%s'; hier gewollt %s, an %s" % [
+		Renderer.THREAD_KEY, str(th_ok), str(gl_safe), str(th_gone), " ".join(args), " ".join(vk_args), str(wanted_here),
+		str(Renderer.render_thread_on())], th_ok and gl_safe and th_gone
+		and args == PackedStringArray(["--path", "/p", "--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3",
+			"--render-thread", "safe", "--", Renderer.SWITCHED])
+		and not "--render-thread" in vk_args and not wanted_here and not Renderer.render_thread_on())
 
 func _memory() -> void:
 	var laptop = FxStore.memory_ok({"physical": 3909832 * 1024, "available": 2743164 * 1024})

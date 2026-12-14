@@ -1895,10 +1895,11 @@ func _settings_and_music(w) -> void:
 		Renderer.current(), str(quiet), other_r, str(after.value("renderer")), str(asked), str(restarts), Renderer.current(), str(not again)],
 		quiet and after.value("renderer") == other_r and asked and restarts.is_empty() and not again
 		and Settings.new("client").value("renderer") == Renderer.current())
+	# OpenGL nie mit Render-Thread (Performance-Fahrplan 4 H1): ein mitgegebenes --render-thread fällt weg, dafür "safe"
 	var args = Renderer.restart_args("opengl", PackedStringArray(["--path", "/p", "--remote-debug", "tcp://127.0.0.1:6007", "--rendering-driver",
-		"vulkan", "--editor-pid", "42", "res://game/main.tscn"]), PackedStringArray(["--port=29000", Renderer.SWITCHED]))
+		"vulkan", "--editor-pid", "42", "--render-thread", "separate", "res://game/main.tscn"]), PackedStringArray(["--port=29000", Renderer.SWITCHED]))
 	var want_args = PackedStringArray(["--path", "/p", "res://game/main.tscn", "--rendering-method", "gl_compatibility", "--rendering-driver",
-		"opengl3", "--", "--port=29000", Renderer.SWITCHED])
+		"opengl3", "--render-thread", "safe", "--", "--port=29000", Renderer.SWITCHED])
 	var cases = [Renderer.should_switch("opengl", "vulkan", "x11", PackedStringArray(), PackedStringArray()),
 		Renderer.should_switch("vulkan", "vulkan", "x11", PackedStringArray(), PackedStringArray()),
 		Renderer.should_switch("opengl", "vulkan", "headless", PackedStringArray(), PackedStringArray()),
