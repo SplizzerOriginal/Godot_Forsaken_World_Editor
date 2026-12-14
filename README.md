@@ -81,6 +81,14 @@ an editor plugin that reads the original game data, plus a playable client/serve
   dividing in the shader).
 - The four fixed shader variants of native effects are drawn once behind the loading screen, so the first spell
   compiles no new pipeline (Vulkan) and no longer stalls for about 80 ms (OpenGL).
+- The detailed resource monitor (**F11**) shows two more lines. The first is a node census: nodes in the tree, nodes with
+  a script, how many of those run every frame, and nodes added or removed per second. The second lists the script files
+  with the most ticking nodes. The frame-time line now splits the main thread into physics, process (scripts), drawing
+  and rest, each averaged per frame.
+- New frame-rate bench `game/tests/fps_bench.gd`: the real client at one spot, by default the busiest view of Port
+  Kalaires. It runs with its own test server, without V-Sync, and looks in four directions. Per view it reports the same
+  split and draw calls, plus how many nodes entering the world added and two tables of script files (most ticking, most
+  nodes). It works on a copy of the player's settings and never writes to their own file.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
