@@ -1,12 +1,15 @@
 extends SceneTree
 
 # ====================================================
-# Bildraten-Prüfstand (Performance-Fahrplan 4 A1): der echte Client an einer Stelle, ohne V-Sync, mehrere Blickrichtungen;
-# misst, wer im Bild Zeit kostet, und zählt die Knoten und Skripte (alte Technik).
+# Bildraten-Prüfstand (Performance-Fahrplan 4 A1 - A4): der echte Client an einer Stelle, ohne V-Sync, mehrere
+# Blickrichtungen; misst, wer im Bild Zeit kostet, und zählt die Knoten und Skripte (alte Technik).
 #   godot --rendering-method forward_plus --rendering-driver vulkan --path <Projekt> -s res://game/tests/fps_bench.gd -- [Optionen]
-#   (oder --rendering-method gl_compatibility; den Renderer immer auf der Kommandozeile nennen, sonst startet der Client neu)
+#   (oder --rendering-method gl_compatibility --rendering-driver opengl3; den Renderer immer auf der Kommandozeile nennen,
+#   sonst startet der Client neu). Render-Thread (A4): Godot-Option --render-thread separate vor "-s". Wenige Kerne wie der
+#   Test-Laptop (i3-4030U: 2 Kerne, 4 Threads): taskset -c 0,1,16,17 godot ... (die Zeile "System" nennt die erlaubten Kerne).
 # Optionen (alle wahlfrei):
-#   --welt=1 --ort=x,y,z    Map und Stelle (Vorgabe: Port Kalaires s1, die dichte Stelle aus dem Log des Spielers)
+#   --map=s1 | s9           Stelle: s1 Port Kalaires (dicht, Vorgabe; aus dem Log des Spielers), s9 Start bei Ritterlager (offen)
+#   --welt=1 --ort=x,y,z    eigene Map und Stelle statt --map
 #   --zeit=05:20            Tageszeit des Testservers
 #   --figur=magier | neu    magier: Stufe 80, 23 Fertigkeiten, Ausrüstung, Statuseffekt (wie mage1234); neu: frische Figur
 #   --sight=6 --shadow=4    Einstellungen des Clients (jede Einstellung aus settings.gd geht so, gilt nur für diesen Lauf)
@@ -17,6 +20,10 @@ extends SceneTree
 #                           einen laufenden mit debug_commands
 #   --out=<Datei>           Ausgabe (Vorgabe user://bildrate_pruefstand.txt), jede Zeile auch als "BILDRATE: ..." im Log
 #   --fx_nativ=aus          native Effekte aus (attack_fx.gd)
+#   --gruppen[=gelaende,...] Kostenaufteilung (A2): je Blick jede Gruppe (GROUPS) einmal aus (unsichtbar und angehalten,
+#                           Schatten: Sonne ohne Schatten), --gruppen_frames=300 Bilder; Ausgabe Unterschied zu "alles an"
+#   --sicht_stufen=3,6,10 --schatten_stufen=0,1,2,3,4   Stufen-Tabelle (A3) statt der Einzel-Blicke: je Paar alle Blicke,
+#                           --tabelle_frames=200, --tabelle_settle=5 s nach dem Nachladen der Kacheln
 # Ausgabe je Blick: Bild (FPS, längstes), Hauptthread (frame_split.gd: Physik / Takt / Zeichnen / Rest), Zeichnen CPU / GPU
 # des Viewports, Aufrufe, Objekte, Dreiecke, Effekt-Manager; Knoten (node_census.gd): gesamt / im Baum, mit Skript, takten,
 # ein- / ausgehängt je Sekunde. Am Ende: beim Betreten eingehängte Knoten, Tabelle der Skript-Dateien (Anzahl, takten,
@@ -29,12 +36,18 @@ const LoginScreen = preload("../client/login_screen.gd")
 const TestServer = preload("test_server.gd")
 const NodeCensus = preload("../client/node_census.gd")
 const FrameSplit = preload("../client/frame_split.gd")
+const Renderer = preload("../client/renderer.gd")
 const BENCH_SETTINGS = "user://bildrate_pruefstand/settings.cfg"
 const SERVER_DIR = "user://test_server/bildrate"
 const PASSWORD = "bildrate-123"
 const LOOK = {"face": 0, "mask": 0, "hair": 1, "skin": 0, "hair_color": 0x902E1E}
-const PORT_KALAIRES = Vector3(-234.6, 228.1, -28.9)
 const TOP_SCRIPTS = 15
+const GFX_HEAD = "gfx_data_node.gd" # Kopf einer Knoten-GFX
+# Kostenaufteilung (A2, --gruppen): Schlüssel -> Name in der Ausgabe
+const GROUPS = {"gelaende": "Gelände", "gebaeude": "Gebäude", "objekte": "Objekte", "knoten_gfx": "Knoten-GFX",
+	"npcs": "NPCs/Figuren", "schatten": "Schatten", "wasser": "Wasser", "oberflaeche": "Oberfläche"}
+# Stellen (--map): Welt-ID und Ort
+const PLACES = {"s1": [1, Vector3(-234.6, 228.1, -28.9)], "s9": [9, Vector3(-144.556, 101.998, 34.636)]}
 const LIMIT = 900.0 # s für alles
 const PORT = 29170
 # Figur "magier" (mage1234 des Spielers): Fertigkeiten [ID, Stufe], Ausrüstung, Statuseffekt
@@ -161,7 +174,8 @@ func _run(game: Node) -> void:
 	var w_old = ls.world
 	var old_id = w_old.get_instance_id()
 	var t = Time.get_ticks_msec()
-	r = await ls.session.debug_world(int(args.get("welt", "1")), _vec("ort", PORT_KALAIRES))
+	var place: Array = PLACES.get(str(args.get("map", "s1")), PLACES["s1"])
+	r = await ls.session.debug_world(int(args.get("welt", str(place[0]))), _vec("ort", place[1]))
 	if r["code"] != Proto.Code.OK or not (r["data"].get("enter") is Dictionary):
 		_end("debug_world: %s" % str(r))
 		return
@@ -179,10 +193,11 @@ func _run(game: Node) -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
 	var fx = w.attack_fx.fx if w.attack_fx != null else null
-	_out("System: %s, %s, Renderer %s, %d Kerne" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_api_version(),
-		RenderingServer.get_current_rendering_method(), OS.get_processor_count()])
+	_out("System: %s, %s, Renderer %s, Render-Thread %s, %d Kerne, erlaubt %s" % [RenderingServer.get_video_adapter_name(),
+		RenderingServer.get_video_adapter_api_version(), RenderingServer.get_current_rendering_method(), _render_thread(),
+		OS.get_processor_count(), _cpus_allowed()])
 	_out("Welt %s betreten in %d ms (%s Knoten eingehängt), Sicht %d, Schatten %d, native GFX %s, Ressourcenmonitor %s" % [
-		str(args.get("welt", "1")), enter_ms, _int(enter_added), w.sight_level, w.shadow_level, "an" if fx != null else "aus",
+		str(args.get("map", "s1")), enter_ms, _int(enter_added), w.sight_level, w.shadow_level, "an" if fx != null else "aus",
 		"an" if bool(cs.value("resmon")) else "aus"])
 	var settle = float(args.get("settle", "15"))
 	var a_settle = census.added
@@ -193,43 +208,32 @@ func _run(game: Node) -> void:
 	RenderingServer.viewport_set_measure_render_time(vp, true)
 	var split = FrameSplit.new()
 	split.start(self)
-	var frames = int(args.get("frames", "400"))
 	var views = int(args.get("blicke", "4"))
 	var base_yaw = w.player.cam_yaw.rotation.y
-	for k in views:
-		w.player.cam_yaw.rotation.y = base_yaw + k * TAU / views
-		await _frames(60)
-		split.take()
-		var a0 = census.added
-		var r0 = census.removed
-		var t0 = Time.get_ticks_usec()
-		var upd = 0
-		var draws = 0
-		var objs = 0
-		var prims = 0
-		var worst = 0.0
-		var last = t0
-		for i in frames:
-			await process_frame
-			var now = Time.get_ticks_usec()
-			worst = maxf(worst, (now - last) / 1000.0)
-			last = now
-			draws += int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-			objs += int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
-			prims += int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
-			if fx != null:
-				upd += int(fx.last_update_usec())
-		var sec = (Time.get_ticks_usec() - t0) / 1000000.0
-		var wall = sec * 1000.0 / frames
-		var sp = split.take()
-		census.full_pass()
-		_out("Blick %d: Bild %.2f ms (%.0f FPS, längstes %.1f) | Hauptthread Physik %.2f / Takt %.2f / Zeichnen %.2f / Rest %.2f ms | Zeichnen CPU %.2f / GPU %.2f ms | Aufrufe %d, Objekte %d, Dreiecke %.2f M | Manager %.3f ms (%d laufend)" % [
-			k, wall, 1000.0 / wall, worst, sp["physics"], sp["process"], sp["draw"], sp["rest"],
-			RenderingServer.viewport_get_measured_render_time_cpu(vp), RenderingServer.viewport_get_measured_render_time_gpu(vp),
-			draws / frames, objs / frames, prims / frames / 1000000.0, upd / 1000.0 / frames, fx.live_count() if fx != null else 0])
-		_out("        Knoten %s (im Baum %s), mit Skript %s, takten %s, Physik %s, eingehängt %s/s, ausgehängt %s/s" % [
-			_int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), _int(census.in_tree), _int(census.scripted()),
-			_int(census.processing), _int(census.physics), _int((census.added - a0) / sec), _int((census.removed - r0) / sec)])
+	if args.has("sicht_stufen") or args.has("schatten_stufen"):
+		await _level_table(w, vp, fx, split, views, base_yaw)
+	else:
+		var frames = int(args.get("frames", "400"))
+		var gframes = int(args.get("gruppen_frames", "300"))
+		var groups = _group_list()
+		for k in views:
+			w.player.cam_yaw.rotation.y = base_yaw + k * TAU / views
+			await _frames(60)
+			var a0 = census.added
+			var r0 = census.removed
+			var m = await _measure(vp, fx, split, frames)
+			census.full_pass()
+			_out("Blick %d: %s" % [k, _m_text(m)])
+			_out("        Knoten %s (im Baum %s), mit Skript %s, takten %s, Physik %s, eingehängt %s/s, ausgehängt %s/s" % [
+				_int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), _int(census.in_tree), _int(census.scripted()),
+				_int(census.processing), _int(census.physics), _int((census.added - a0) / m["sec"]), _int((census.removed - r0) / m["sec"])])
+			for g in groups:
+				var saved = _group_off(w, g)
+				await _frames(30)
+				var mg = await _measure(vp, fx, split, gframes)
+				_group_on(saved)
+				await _frames(30)
+				_out("        ohne %-13s %s" % [GROUPS[g], _delta_text(m, mg, saved.filter(func(e): return e[0] == "takt").size())])
 	split.stop()
 	census.full_pass()
 	_script_table(census, false, "den meisten Takten (Kosten je Bild)")
@@ -244,6 +248,164 @@ func _run(game: Node) -> void:
 		_int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)), _int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))])
 	_out("BILDRATE OK")
 	_quit(0)
+
+# Eine Messung über frames Bilder -> {sec, wall, fps, worst, physics, process, draw, rest, separate, cpu, gpu, draws, objs,
+# prims, mgr, live}
+func _measure(vp: RID, fx, split, frames: int) -> Dictionary:
+	split.take()
+	var t0 = Time.get_ticks_usec()
+	var upd = 0
+	var draws = 0
+	var objs = 0
+	var prims = 0
+	var worst = 0.0
+	var last = t0
+	for i in frames:
+		await process_frame
+		var now = Time.get_ticks_usec()
+		worst = maxf(worst, (now - last) / 1000.0)
+		last = now
+		draws += int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		objs += int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
+		prims += int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		if fx != null:
+			upd += int(fx.last_update_usec())
+	var sec = (Time.get_ticks_usec() - t0) / 1000000.0
+	var m = split.take()
+	m["sec"] = sec
+	m["wall"] = sec * 1000.0 / frames
+	m["fps"] = 1000.0 / m["wall"]
+	m["worst"] = worst
+	m["cpu"] = RenderingServer.viewport_get_measured_render_time_cpu(vp)
+	m["gpu"] = RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	m["draws"] = draws / frames
+	m["objs"] = objs / frames
+	m["prims"] = prims / float(frames)
+	m["mgr"] = upd / 1000.0 / frames
+	m["live"] = fx.live_count() if fx != null else 0
+	return m
+
+func _m_text(m: Dictionary) -> String:
+	return "Bild %.2f ms (%.0f FPS, längstes %.1f) | Hauptthread Physik %.2f / Takt %.2f / Zeichnen %.2f / Rest %.2f ms%s | Zeichnen CPU %.2f / GPU %.2f ms | Aufrufe %d, Objekte %d, Dreiecke %.2f M | Manager %.3f ms (%d laufend)" % [
+		m["wall"], m["fps"], m["worst"], m["physics"], m["process"], m["draw"], m["rest"], " (Render-Thread)" if m["separate"] else "",
+		m["cpu"], m["gpu"], m["draws"], m["objs"], m["prims"] / 1000000.0, m["mgr"], m["live"]]
+
+# Unterschied einer Messung ohne Gruppe zur Messung mit allem (negativ = so viel kostet die Gruppe)
+func _delta_text(m: Dictionary, g: Dictionary, nodes: int) -> String:
+	return "Bild %+.2f ms (%.0f FPS) | Physik %+.2f / Takt %+.2f / Zeichnen %+.2f ms | Zeichnen CPU %+.2f / GPU %+.2f ms | Aufrufe %+d, Objekte %+d%s" % [
+		g["wall"] - m["wall"], g["fps"], g["physics"] - m["physics"], g["process"] - m["process"], g["draw"] - m["draw"],
+		g["cpu"] - m["cpu"], g["gpu"] - m["gpu"], g["draws"] - m["draws"], g["objs"] - m["objs"],
+		(" | %s Knoten aus" % _int(nodes)) if nodes > 0 else ""]
+
+# Kostenaufteilung (A2): --gruppen (alle) oder --gruppen=gelaende,schatten
+func _group_list() -> Array:
+	if not args.has("gruppen"):
+		return []
+	var v = str(args["gruppen"])
+	if v == "true" or v == "alle":
+		return GROUPS.keys()
+	return Array(v.split(",")).filter(func(g): return GROUPS.has(g))
+
+# Gruppe aus: unsichtbar und angehalten (Skripte und Animationen) -> gemerkte Werte für _group_on; Schatten: Sonne ohne Schatten
+func _group_off(w, g: String) -> Array:
+	var saved: Array = []
+	if g == "schatten":
+		var sun = w.map_root.get_node_or_null("Sun") if w.map_root != null else null
+		if sun is DirectionalLight3D:
+			saved.append(["schatten", sun, sun.shadow_enabled])
+			sun.shadow_enabled = false
+		return saved
+	for n in _group_nodes(w, g):
+		if n == null or not is_instance_valid(n):
+			continue
+		var targets: Array = [n] if "visible" in n else n.get_children().filter(func(c): return "visible" in c)
+		for t in targets:
+			saved.append(["sicht", t, t.visible])
+			t.visible = false
+		saved.append(["takt", n, n.process_mode])
+		n.process_mode = Node.PROCESS_MODE_DISABLED
+	return saved
+
+func _group_on(saved: Array) -> void:
+	for i in range(saved.size() - 1, -1, -1):
+		var e: Array = saved[i]
+		if not is_instance_valid(e[1]):
+			continue
+		match e[0]:
+			"schatten":
+				e[1].shadow_enabled = e[2]
+			"sicht":
+				e[1].visible = e[2]
+			"takt":
+				e[1].process_mode = e[2]
+
+func _group_nodes(w, g: String) -> Array:
+	var out: Array = []
+	match g:
+		"gelaende", "gebaeude", "objekte":
+			var part = {"gelaende": "Terrain", "gebaeude": "Buildings", "objekte": "Objects"}[g]
+			var holders: Array = w.tiles.loaded.values() if w.tiles != null else [w.map_root]
+			for t in holders:
+				var p = t.get_node_or_null(part)
+				if p != null:
+					out.append(p)
+		"knoten_gfx":
+			var stack: Array = [w]
+			while not stack.is_empty():
+				var n: Node = stack.pop_back()
+				var sc = n.get_script()
+				if sc != null and str(sc.resource_path).ends_with(GFX_HEAD):
+					out.append(n)
+					continue # Unter-GFX gehen mit
+				stack.append_array(n.get_children())
+		"npcs":
+			out.append_array(w.npcs.values())
+			out.append_array(w.remotes.values())
+			out.append_array(w.corpses.filter(func(c): return c is Node))
+		"wasser":
+			var wn = w.map_root.get_node_or_null("Water") if w.map_root != null else null
+			if wn != null:
+				out.append(wn)
+			if w.waves != null:
+				out.append(w.waves)
+		"oberflaeche":
+			out.append(w.hud)
+	return out
+
+# Stufen-Tabelle (A3): je Sichtstufe (--sicht_stufen=3,6,10; Kacheln nachladen lassen) und Schattenstufe (--schatten_stufen=0,2,4)
+# alle Blicke messen (--tabelle_frames, Vorgabe 200); eine Zeile je Paar: Mittel und schlechtester Blick
+func _level_table(w, vp: RID, fx, split, views: int, base_yaw: float) -> void:
+	var sights = Array(str(args.get("sicht_stufen", str(w.sight_level))).split(",")).map(func(v): return int(v))
+	var shadows = Array(str(args.get("schatten_stufen", str(w.shadow_level))).split(",")).map(func(v): return int(v))
+	var frames = int(args.get("tabelle_frames", "200"))
+	_out("Stufen-Tabelle: Sicht / Schatten -> Mittel über %d Blicke | schlechtester Blick (Bild, Takt, Zeichnen, Zeichnen-CPU, GPU, Aufrufe)" % views)
+	for si in sights:
+		w.apply_sight(si)
+		await create_timer(3.0).timeout
+		await _until(func(): return w.tiles == null or w.tiles._jobs.is_empty(), 60.0)
+		await create_timer(float(args.get("tabelle_settle", "5"))).timeout
+		for sh in shadows:
+			w.apply_shadow(sh)
+			await _frames(30)
+			var ms: Array = []
+			for k in views:
+				w.player.cam_yaw.rotation.y = base_yaw + k * TAU / views
+				await _frames(30)
+				ms.append(await _measure(vp, fx, split, frames))
+			w.player.cam_yaw.rotation.y = base_yaw
+			var avg = {}
+			for key in ["wall", "process", "draw", "cpu", "gpu", "draws"]:
+				var sum = 0.0
+				for m in ms:
+					sum += float(m[key])
+				avg[key] = sum / ms.size()
+			var worst: Dictionary = ms[0]
+			for m in ms:
+				if m["wall"] > worst["wall"]:
+					worst = m
+			_out("  Sicht %2d  Schatten %d | Mittel %6.2f ms (%4.0f FPS) Takt %5.2f Zeichnen %5.2f CPU %5.2f GPU %5.2f Aufrufe %5d | schlechtester %6.2f ms (%4.0f FPS) Takt %5.2f Zeichnen %5.2f CPU %5.2f GPU %5.2f Aufrufe %5d" % [
+				si, sh, avg["wall"], 1000.0 / avg["wall"], avg["process"], avg["draw"], avg["cpu"], avg["gpu"], int(avg["draws"]),
+				worst["wall"], worst["fps"], worst["process"], worst["draw"], worst["cpu"], worst["gpu"], int(worst["draws"])])
 
 # Tabelle der Skript-Dateien: Knoten / takten / Physik, die TOP_SCRIPTS ersten und der Rest; bei Skripten ohne eigene Datei
 # ein Knoten als Beispiel
@@ -262,6 +424,26 @@ func _script_table(census, by_count: bool, title: String) -> void:
 				rest[j + 1] += int(row[j + 1])
 	if rest[0] > 0:
 		_out("  %-34s %7s %7s %7s" % ["(%d weitere Dateien)" % rest[0], _int(rest[1]), _int(rest[2]), _int(rest[3])])
+
+# --render-thread der Kommandozeile (A4; Godot nimmt seine Optionen nicht in get_cmdline_args auf -> /proc/self/cmdline über
+# renderer.gd), sonst die Projekteinstellung
+static func _render_thread() -> String:
+	var a: PackedStringArray = Renderer.process_args()[0]
+	var i = a.find("--render-thread")
+	if i >= 0 and i + 1 < a.size():
+		return a[i + 1]
+	return ["unsafe", "safe", "separate"][clampi(int(ProjectSettings.get_setting("rendering/driver/threads/thread_model", 1)), 0, 2)]
+
+# Kerne, auf denen der Prozess laufen darf (taskset; Linux /proc/self/status Cpus_allowed_list), sonst "alle"
+static func _cpus_allowed() -> String:
+	var f = FileAccess.open("/proc/self/status", FileAccess.READ)
+	if f == null:
+		return "alle"
+	while not f.eof_reached():
+		var l = f.get_line()
+		if l.begins_with("Cpus_allowed_list:"):
+			return l.trim_prefix("Cpus_allowed_list:").strip_edges()
+	return "alle"
 
 static func _rss_mb() -> float:
 	var f = FileAccess.open("/proc/self/status", FileAccess.READ)
