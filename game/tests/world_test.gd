@@ -1204,7 +1204,7 @@ func _combat(w) -> void:
 				str(dead_boar != null), str(exp_line), " (erster Schlag tödlich)" if _one_shot(first_hit) else ""],
 				(dead_seen[0] or (dead_boar == null and _one_shot(first_hit))) and exp_line)
 			await _shot("16_dead_boar")
-			# Sterbe-Aktion läuft durch (anim_lod führt die Leiche in corpses weiter), danach blendet die Leiche aus
+			# Sterbe-Aktion läuft durch (im Bild jedes Bild, anim_view.gd), danach blendet die Leiche aus
 			if dead_boar != null and is_instance_valid(dead_boar) and dead_boar.anim != null:
 				var p0 = dead_boar.anim.current_animation_position
 				await create_timer(0.6).timeout
