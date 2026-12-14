@@ -3,9 +3,12 @@ extends Node3D
 
 # ====================================================
 # ECModel einer Map (ECWDFILEECMODEL, angelica_world.gd): die Szene der .ecm läuft mit der
-# Aktion aus der Map endlos, im Spiel wie im Editor. Die Aktion ist meist eine kombinierte der
+# Aktion aus der Map, im Spiel wie im Editor. Die Aktion ist meist eine kombinierte der
 # .ecm; fehlt sie im AnimationPlayer, gelten ihre Basis-Aktionen, und ein Modell mit nur einer
 # Animation spielt diese (wie gfx_ecmodel_230.gd).
+# Wie oft: wie das Original (CECOrnamentMan: PlayActionByName mit den Durchläufen der .ecm) - endlose Aktionen immer
+# wieder, endliche (Meta action_loops der Szene, ecm_importer.gd) so oft wie die .ecm sagt, danach bleibt das letzte Bild
+# stehen. Ohne die Meta (älterer Import) endlos. Jedes Modell beginnt bis zu 1 s versetzt (pModel->Tick(rand() % 1000)).
 # Das Modell hängt als interner Knoten darunter und wird nicht mit der Map gespeichert.
 # ====================================================
 
@@ -31,6 +34,7 @@ var _model: Node = null
 var _player: AnimationPlayer = null
 var _anim: StringName = &""
 var _queued = false
+var _runs_left = -1 # Durchläufe der Aktion übrig (-1 = endlos)
 
 
 func _ready() -> void:
@@ -71,10 +75,27 @@ func _rebuild() -> void:
 			_anim = StringName(names[0])
 	if _anim == &"":
 		return
-	_player.animation_finished.connect(func(_name): _player.play(_anim))
+	_runs_left = -1
+	var loops: Dictionary = _model.get_meta("action_loops", {})
+	var act = String(_anim).get_slice("/", String(_anim).get_slice_count("/") - 1)
+	for n in [Action_Name, act]:
+		if loops.has(n):
+			if int(loops[n][0]) > 0:
+				_runs_left = randi_range(int(loops[n][0]), int(loops[n][1]))
+				_player.get_animation(_anim).loop_mode = Animation.LOOP_NONE
+			break
+	_player.animation_finished.connect(_on_finished)
 	_player.play(_anim)
+	_player.advance(randf()) # versetzt wie das Original (Tick(rand() % 1000) gleich nach dem Start)
 
-# AnimationPlayer des Modells (null ohne / vor dem Aufbau), z.B. für die Animationen nach Abstand des Clients (anim_lod.gd)
+# Ende eines Durchlaufs: endlos (oder fremd auf einmal gestellt) von vorn, endlich bis die Zahl erreicht ist
+func _on_finished(_name: StringName) -> void:
+	if _runs_left > 0:
+		_runs_left -= 1
+	if _runs_left != 0:
+		_player.play(_anim)
+
+# AnimationPlayer des Modells (null ohne / vor dem Aufbau), z.B. für Tests und Messungen
 func animation_player() -> AnimationPlayer:
 	return _player
 
