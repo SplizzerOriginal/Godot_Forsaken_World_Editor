@@ -9,7 +9,8 @@ extends CanvasLayer
 #   FPS   Bilder je Sekunde
 # Ausführlich (DETAIL_KEY = F11 schaltet, Einstellung resmon_detail; Performance-Fahrplan P7 K) - fünf Zeilen mehr:
 #   Bild     Mittel der letzten UPDATE_SEC und längstes Bild der letzten WINDOW_SEC (selbst gemessen zwischen zwei Bildern);
-#            Hauptthread im Mittel: Takt (Skripte) / Physik / Zeichnen / Rest (frame_split.gd, Performance-Fahrplan 4 A1),
+#            Hauptthread im Mittel: Takt (Skripte) / Physik / Zeichnen / Rest (frame_split.gd, Performance-Fahrplan 4 A1;
+#            mit Render-Thread steht "(Render-Thread)" dabei: Zeichnen ist dann nur das Übergeben, H1),
 #            dazu Zeichnen CPU / GPU des Bildes (viewport_get_measured_render_time_*)
 #   Szene    Draw-Calls, Objekte, Dreiecke im Bild
 #   Speicher Texturen / Puffer auf der Grafikkarte, Godots statischer Speicher; Effekte: GFX-Köpfe im Baum und wie viele davon
@@ -31,6 +32,7 @@ const AnimLod = preload("anim_lod.gd")
 const GFX_HEADER = "res://addons/PWE-Manager/GFX/gfx_data_node.gd"
 const GFX_DUMMIES = "res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd"
 const NodeCensus = preload("node_census.gd")
+const Renderer = preload("renderer.gd")
 const FrameSplit = preload("frame_split.gd")
 const TOP_SCRIPTS = 4 # Skript-Dateien in der letzten Zeile
 const UPDATE_SEC = 0.5
@@ -219,9 +221,9 @@ func _detail_text(now: int) -> String:
 			sum += float(f[1])
 			n += 1
 	var sp = _split.take()
-	var l1 = "Bild Ø %s ms, längstes %s ms%sTakt %s%sPhysik %s%sZeichnen %s%sRest %s ms%sZeichnen CPU %s / GPU %s ms" % [
+	var l1 = "Bild Ø %s ms, längstes %s ms%sTakt %s%sPhysik %s%sZeichnen %s%s%sRest %s ms%sZeichnen CPU %s / GPU %s ms" % [
 		_num(sum / maxf(1.0, n), 1), _num(longest, 1), SEP, _num(sp["process"], 1), SEP, _num(sp["physics"], 1), SEP,
-		_num(sp["draw"], 1), SEP, _num(sp["rest"], 1), SEP,
+		_num(sp["draw"], 1), " (Render-Thread)" if Renderer.render_thread_on() else "", SEP, _num(sp["rest"], 1), SEP,
 		_num(RenderingServer.viewport_get_measured_render_time_cpu(vp), 1), _num(RenderingServer.viewport_get_measured_render_time_gpu(vp), 1)]
 	var l2 = "Draw-Calls %s%sObjekte %s%sDreiecke %s M" % [
 		_int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), SEP,
