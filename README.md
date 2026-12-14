@@ -93,7 +93,14 @@ an editor plugin that reads the original game data, plus a playable client/serve
   shadows, water and the interface off one at a time and reports what each one costs. `--sicht_stufen` /
   `--schatten_stufen` measure a table of sight and shadow levels, and `--map=s9` picks an open area instead of the city.
   In Port Kalaires the NPCs turned out to be the biggest cost (209 figures, about 3.4 ms per frame). Godot's separate
-  render thread doubles the frame rate under Vulkan, but crashes under OpenGL.
+  render thread doubles the frame rate under Vulkan, but under OpenGL it crashes the game whenever the game starts
+  another process.
+- The exported client now draws on its own render thread under Vulkan. In Port Kalaires the frame rate roughly doubles,
+  from 156 to 311 FPS at sight 6 and shadow 2. It starts with the second launch, after one launch has actually run on
+  Vulkan. A PC without Vulkan, where Godot falls back to OpenGL on the first launch, never gets it. OpenGL always runs
+  without it, because with it Godot 4.7 crashes as soon as the game starts another process. To turn it off, set
+  `render_thread=false` in `settings.cfg`, or start once with `--render-thread safe`. The F11 monitor marks the drawing
+  time with "(Render-Thread)".
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
