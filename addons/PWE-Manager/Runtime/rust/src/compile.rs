@@ -765,10 +765,7 @@ fn compile_particle(e: &Element, idx: usize, p: &mut Program, label: &str, probl
         notes.push(format!("{}: IsDummy - nicht gezeichnet", label));
         return None;
     }
-    if !d0.get("IsBind").map(text::to_bool).unwrap_or(true) {
-        // ungebunden bleiben sie im Spiel dort, wo die GFX bei der Emission war (gfx_world_trail.gd) - braucht die Lage-Geschichte
-        problems.push(format!("{}: ungebundene Partikel (IsBind 0) noch nicht nativ", label));
-    }
+    // IsBind 0 (G7): bleiben dort, wo die GFX bei der Emission war - die Lage-Geschichte führt der Effekt-Manager (peval.rs Trail)
     let ctrls: Vec<&Ctrl> = e.all_ctrls();
     if ctrls.iter().any(|c| c.ctype == 110) || e.affectors.iter().any(|c| c.ctype == 110) {
         problems.push(format!("{}: CtrlType 110 (Pfad) noch nicht nativ", label));

@@ -4,6 +4,9 @@
 // jeder Platz des Pools rechnet aus Emissionsnummer, Alter und dem 32-Bit-Zufall (seed) seinen Partikel. Ausgabe je Partikel
 // vier Ecken in Weltkoordinaten (Billboard zur Kamera, 3D-Fläche oder entlang der Flugrichtung), Bildkoordinaten der
 // Bildfolge und die Farbe - direkt für die Bündel (draw.rs Batch).
+// Ungebundene Partikel (IsBind 0, G7): Angelica speichert sie mit absoluter Lage (IsParticlePosAbs) - bewegt sich die GFX,
+// bleiben sie dort, wo sie ausgestoßen wurden. Dafür gibt der Effekt-Manager je Instanz eine Lage-Geschichte (Trail: Lage der
+// GFX vor age s im Raum von jetzt); ohne sie rechnen sie mit der jetzigen Lage (feste GFX der Karte, Abspieler im Editor).
 
 use godot::prelude::{Transform3D, Vector3};
 
@@ -360,6 +363,67 @@ fn emitter_init(p: &Particle, e_idx: f32, is_bind: bool, ee_rot: Q, ee_scale: f3
     }
 }
 
+// Lage-Geschichte einer Instanz (G7): Proben neueste zuerst, Probe 0 = jetzt (Alter 0, keine Drehung, kein Versatz); wie
+// gfx_parser.gd trail_at: zwischen zwei Proben linear (Drehung normiert gemischt), älter als die letzte = die letzte
+pub const TRAIL_N: usize = 64;
+
+pub struct Trail {
+    pub n: usize,
+    pub age: [f32; TRAIL_N], // s
+    pub rot: [Q; TRAIL_N],
+    pub off: [V3; TRAIL_N],
+}
+
+impl Default for Trail {
+    fn default() -> Self {
+        let mut t = Trail { n: 1, age: [0.0; TRAIL_N], rot: [QI; TRAIL_N], off: [[0.0; 3]; TRAIL_N] };
+        t.clear();
+        t
+    }
+}
+
+impl Trail {
+    pub fn clear(&mut self) {
+        self.n = 1;
+        self.age[0] = 0.0;
+        self.rot[0] = QI;
+        self.off[0] = [0.0; 3];
+    }
+    // Probe anhängen (Alter aufsteigend); false = voll
+    pub fn push(&mut self, age: f32, rot: Q, off: V3) -> bool {
+        if self.n >= TRAIL_N {
+            return false;
+        }
+        self.age[self.n] = age;
+        self.rot[self.n] = rot;
+        self.off[self.n] = off;
+        self.n += 1;
+        true
+    }
+    // Lage vor age s: (Drehung, Versatz) im Raum der GFX von jetzt
+    pub fn at(&self, age: f32) -> (Q, V3) {
+        if age <= self.age[0] || self.n <= 1 {
+            return (self.rot[0], self.off[0]);
+        }
+        for k in 1..self.n {
+            if age <= self.age[k] {
+                let f = (age - self.age[k - 1]) / (self.age[k] - self.age[k - 1]).max(0.0001);
+                let off = add(self.off[k - 1], mul(sub(self.off[k], self.off[k - 1]), f));
+                let q0 = self.rot[k - 1];
+                let mut q1 = self.rot[k];
+                if q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3] < 0.0 {
+                    q1 = [-q1[0], -q1[1], -q1[2], -q1[3]];
+                }
+                let q = [q0[0] + (q1[0] - q0[0]) * f, q0[1] + (q1[1] - q0[1]) * f, q0[2] + (q1[2] - q0[2]) * f,
+                    q0[3] + (q1[3] - q0[3]) * f];
+                let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-12);
+                return ([q[0] / l, q[1] / l, q[2] / l, q[3] / l], off);
+            }
+        }
+        (self.rot[self.n - 1], self.off[self.n - 1])
+    }
+}
+
 pub struct Part {
     pub pos: V3,  // Raum der GFX
     pub move_dir: V3,
@@ -373,7 +437,8 @@ pub struct Part {
 }
 
 // Ein Partikel: InitParticle + ApplyMotion + Affectors (eval_particle); en = Emitter jetzt
-pub fn eval_particle(p: &Particle, e_idx: f32, age: f32, t_emit: f32, en: &Emitter, pos_only: bool) -> Part {
+pub fn eval_particle(p: &Particle, e_idx: f32, age: f32, t_emit: f32, en: &Emitter, pos_only: bool, trail: Option<&Trail>)
+    -> Part {
     let s = p.seed;
     let is_bind = p.pa(PA_BIND);
     let ee = emitter_state(p, t_emit);
@@ -482,14 +547,19 @@ pub fn eval_particle(p: &Particle, e_idx: f32, age: f32, t_emit: f32, en: &Emitt
         ax_y = mul(qrot(bind_rot, ax_y), en.scale);
         (pos, qrot(bind_rot, move_dir))
     } else {
-        // ungebunden ohne Lage-Geschichte (wie eine Knoten-GFX ohne gfx_world_trail.gd)
-        let mut pos = add(ee_world, p_local);
+        // ungebunden: Lage der GFX zur Emissionszeit (Lage-Geschichte; ohne sie die jetzige - wie die Knoten-GFX ohne
+        // gfx_world_trail.gd)
+        let (t_rot, t_off) = trail.map(|t| t.at(age)).unwrap_or((QI, [0.0; 3]));
+        let emit_now = add(qrot(t_rot, ee_world), t_off);
+        let mut pos = add(qrot(t_rot, add(ee_world, p_local)), t_off);
         if p.pa(PA_DRAG) {
             let en_world = if p.pa(PA_SCALE_NO_OFF) { en.pos } else { mul(en.pos, en.scale) };
             let portion = (age / p.ttl.max(0.0001)).clamp(0.0, 1.0).max(0.00001).powf(p.drag_pow);
-            pos = add(pos, mul(sub(en_world, ee_world), 1.0 - portion));
+            pos = add(pos, mul(sub(en_world, emit_now), 1.0 - portion));
         }
-        (pos, move_dir)
+        ax_x = qrot(t_rot, ax_x);
+        ax_y = qrot(t_rot, ax_y);
+        (pos, qrot(t_rot, move_dir))
     };
     Part { pos, move_dir: w_move, ax_x, ax_y, size: p_size + p_noise, rad: p_rad, col: p_col, k_scale: en.scale, k_alpha: en.alpha }
 }
@@ -530,7 +600,8 @@ fn xf_dir(m: &Transform3D, d: V3) -> V3 {
 // Alle lebenden Partikel des Elements zur GFX-Zeit active (ms) als Vierecke in Weltkoordinaten; emit(Quad) je Partikel.
 // world = Lage der GFX (mit Maßstab), gfx_alpha = Alpha der GFX (DefaultAlpha * Spiel * Ausblenden)
 // Lebende Partikel zur GFX-Zeit active (ms): f(Emission, Alter s, Emissionszeit s, Element-Zeit ms, Partikel) je Platz des Pools
-pub fn for_each_particle(p: &Particle, active: f32, global_loop: f32, f: &mut dyn FnMut(f32, f32, f32, f32, Part)) {
+pub fn for_each_particle(p: &Particle, active: f32, global_loop: f32, trail: Option<&Trail>,
+    f: &mut dyn FnMut(f32, f32, f32, f32, Part)) {
     let v_time = elem_time(p.start, p.total, p.repeat, p.delay, active, global_loop);
     let t_now = ((v_time - p.start) * 0.001).max(0.0);
     let elem_active = p.has(EL_ENDLESS) || (v_time >= p.start && v_time <= p.total);
@@ -555,12 +626,12 @@ pub fn for_each_particle(p: &Particle, active: f32, global_loop: f32, f: &mut dy
         if age < 0.0 || age >= p.ttl {
             continue;
         }
-        f(e_idx, age, t_emit, v_time, eval_particle(p, e_idx, age, t_emit, &en, false));
+        f(e_idx, age, t_emit, v_time, eval_particle(p, e_idx, age, t_emit, &en, false, trail));
     }
 }
 
-pub fn particle_quads(p: &Particle, active: f32, global_loop: f32, world: &Transform3D, cam: &Cam, gfx_alpha: f32, quad: &mut Quad,
-    emit: &mut dyn FnMut(&Quad)) {
+pub fn particle_quads(p: &Particle, active: f32, global_loop: f32, world: &Transform3D, cam: &Cam, gfx_alpha: f32,
+    trail: Option<&Trail>, quad: &mut Quad, emit: &mut dyn FnMut(&Quad)) {
     let g_scale = world.basis.col_a().length(); // Maßstab der GFX samt Eltern
     let w_co = 1.0 - 2.0 * p.org1;
     let h_co = 1.0 - 2.0 * p.org2;
@@ -572,7 +643,7 @@ pub fn particle_quads(p: &Particle, active: f32, global_loop: f32, world: &Trans
     let ns2 = p.has(EL_NO_SCALE_2);
     // Ecken in der Reihenfolge der Bündel (oben links, oben rechts, unten rechts, unten links)
     const CORNERS: [[f32; 2]; 4] = [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]];
-    for_each_particle(p, active, global_loop, &mut |e_idx, age, t_emit, v_time, pt| {
+    for_each_particle(p, active, global_loop, trail, &mut |e_idx, age, t_emit, v_time, pt| {
         let alpha = pt.col[3] * pt.k_alpha;
         if alpha * 255.0 < 5.0 {
             return;
@@ -594,7 +665,7 @@ pub fn particle_quads(p: &Particle, active: f32, global_loop: f32, world: &Trans
         } else if p.pa(PA_FACING) {
             // 3D entlang der Flugrichtung (Fill_Vert_3D Facing), zur Kamera gedreht
             let age_prev = (age - 0.02).max(0.0);
-            let o = eval_particle(p, e_idx, age_prev, t_emit, &emitter_state(p, t_emit + age_prev), true);
+            let o = eval_particle(p, e_idx, age_prev, t_emit, &emitter_state(p, t_emit + age_prev), true, trail);
             let mut md = sub(o.pos, pt.pos);
             if length(md) < 0.000001 {
                 md = mul(pt.move_dir, -1.0);

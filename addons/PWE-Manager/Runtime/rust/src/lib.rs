@@ -336,7 +336,7 @@ impl FwGfxRuntime {
         let Some(part) = p.particles.get(element.max(0) as usize) else {
             return out;
         };
-        peval::for_each_particle(part, time_ms as f32, p.global_loop, &mut |e_idx, age, _t_emit, _v_time, pt| {
+        peval::for_each_particle(part, time_ms as f32, p.global_loop, None, &mut |e_idx, age, _t_emit, _v_time, pt| {
             let mut d = VarDictionary::new();
             player::put(&mut d, "e_idx", e_idx as f64);
             player::put(&mut d, "age", age as f64);

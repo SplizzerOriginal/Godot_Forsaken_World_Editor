@@ -186,7 +186,7 @@ impl Writer {
                 if !hidden && !(f.fading && part.has(EL_NO_FADE)) {
                     let (vbuf, abuf) = (&mut self.vbuf, &mut self.abuf);
                     let mut q = Quad::default();
-                    peval::particle_quads(part, f.active, f.global_loop, &f.world, &cam, f.gfx_alpha, &mut q, &mut |qd: &Quad| {
+                    peval::particle_quads(part, f.active, f.global_loop, &f.world, &cam, f.gfx_alpha, None, &mut q, &mut |qd: &Quad| {
                         if n >= cap {
                             return;
                         }

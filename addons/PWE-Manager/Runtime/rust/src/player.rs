@@ -183,7 +183,7 @@ impl FwGfxPlayer {
                 // Partikel: Ecken aller lebenden Partikel im Raum der GFX
                 let inv = world.affine_inverse();
                 let mut q = Quad::default();
-                crate::peval::particle_quads(part, self.time_ms as f32, p.global_loop, &world, &crate::peval::Cam::from(cam_xf), 1.0,
+                crate::peval::particle_quads(part, self.time_ms as f32, p.global_loop, &world, &crate::peval::Cam::from(cam_xf), 1.0, None,
                     &mut q, &mut |qd: &Quad| {
                         for k in 0..4 {
                             out.push(inv * Vector3::new(qd.pos[k][0], qd.pos[k][1], qd.pos[k][2]));

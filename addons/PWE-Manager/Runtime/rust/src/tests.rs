@@ -421,7 +421,7 @@ fn particles() {
     let mut q = Quad::default();
     let mut n = 0;
     let world = godot::prelude::Transform3D::IDENTITY;
-    crate::peval::particle_quads(d, 500.0, p.global_loop, &world, &cam, 1.0, &mut q, &mut |qd: &Quad| {
+    crate::peval::particle_quads(d, 500.0, p.global_loop, &world, &cam, 1.0, None, &mut q, &mut |qd: &Quad| {
         n += 1;
         for k in 0..4 {
             assert!(qd.pos[k].iter().all(|v| v.is_finite()), "{:?}", qd.pos);
@@ -429,9 +429,24 @@ fn particles() {
         assert!(qd.color[1] > 0.99 && (qd.color[3] - 1.0).abs() < 0.01 && qd.color[0] <= 1.0, "{:?}", qd.color); // Weiß .. Grün
     });
     assert_eq!(n, 10);
-    // ungebunden: noch nicht nativ (Lage-Geschichte fehlt)
+    // ungebunden (G7): übersetzt; mit Lage-Geschichte bleiben die Partikel dort, wo die GFX bei ihrer Emission war
     let unbound = compile(&PARTICLE.replace("IsBind: 1", "IsBind: 0"));
-    assert!(unbound.problems.iter().any(|x| x.contains("IsBind 0")), "{:?}", unbound.problems);
+    assert!(unbound.problems.is_empty(), "{:?}", unbound.problems);
+    let u = &unbound.program.particles[0];
+    assert!(!u.pa(PA_BIND));
+    // die GFX lief in den letzten 0,5 s mit 2 m/s entlang +X: Probe vor 0,5 s liegt 1 m hinter ihr (Raum von jetzt)
+    let mut trail = crate::peval::Trail::default();
+    trail.push(0.5, [0.0, 0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]);
+    let mut xs_bound = Vec::new();
+    let mut xs_trail = Vec::new();
+    crate::peval::for_each_particle(u, 500.0, unbound.program.global_loop, None, &mut |_e, _age, _t, _v, pt| xs_bound.push(pt.pos[0]));
+    crate::peval::for_each_particle(u, 500.0, unbound.program.global_loop, Some(&trail), &mut |_e, age, _t, _v, pt| {
+        xs_trail.push(pt.pos[0] + 2.0 * age); // zurückgerechnet auf die Lage ohne Bewegung
+    });
+    assert_eq!(xs_bound.len(), xs_trail.len());
+    for (a, b) in xs_bound.iter().zip(xs_trail.iter()) {
+        assert!((a - b).abs() < 1e-4, "{} {}", a, b);
+    }
 }
 
 // Zufall wie im Shader (uint-Hash) und String::hash wie Godot
@@ -550,5 +565,52 @@ fn lights_and_rings() {
         x[i] ^= 0x5a;
         let _ = pack::read_single(&x);
         let _ = pack::read_single(&bytes[..i]);
+    }
+}
+
+// Zeit je Partikel ohne Godot (nur mit FWGX_DUMP): Auswerten allein und mit Vierecken, für einige Partikel-GFX
+#[test]
+fn particle_cost() {
+    let Ok(dir) = std::env::var("FWGX_DUMP") else {
+        return;
+    };
+    for f in ["怪物/宠物/吸血鬼坐骑.gfx", "怪物/通用/烟火小.gfx", "场景/火/篝火.gfx"] {
+        let Ok(t) = std::fs::read_to_string(format!("{}/{}", dir, f)) else {
+            continue;
+        };
+        let c = compile(&t);
+        if !c.problems.is_empty() {
+            continue;
+        }
+        let p = &c.program;
+        let cam = crate::peval::Cam::from(None);
+        let world = godot::prelude::Transform3D::IDENTITY;
+        let mut q = Quad::default();
+        let frames = 2000;
+        let t0 = std::time::Instant::now();
+        let mut n = 0usize;
+        for k in 0..frames {
+            for part in &p.particles {
+                crate::peval::for_each_particle(part, 3000.0 + k as f32 * 16.0, p.global_loop, None, &mut |_e, _a, _t, _v, pt| {
+                    n += 1;
+                    std::hint::black_box(pt.pos);
+                });
+            }
+        }
+        let eval_ns = t0.elapsed().as_nanos() as f64 / n.max(1) as f64;
+        let t1 = std::time::Instant::now();
+        let mut m = 0usize;
+        for k in 0..frames {
+            for part in &p.particles {
+                crate::peval::particle_quads(part, 3000.0 + k as f32 * 16.0, p.global_loop, &world, &cam, 1.0, None, &mut q, &mut |qd: &Quad| {
+                    m += 1;
+                    std::hint::black_box(qd.pos);
+                });
+            }
+        }
+        let quad_ns = t1.elapsed().as_nanos() as f64 / m.max(1) as f64;
+        let pools: u32 = p.particles.iter().map(|x| x.pool).sum();
+        println!("KOSTEN {}: {} Elemente, Pool {}, {:.0} Partikel je Bild; Auswerten {:.0} ns, mit Viereck {:.0} ns je Partikel",
+            f, p.particles.len(), pools, n as f64 / frames as f64, eval_ns, quad_ns);
     }
 }
