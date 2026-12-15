@@ -22,12 +22,12 @@ extends RefCounted
 #                               play_on_bone, set_once, set_life, fade_out, stop, alive ...), siehe manager.rs
 #   prepare(Manager, GfxPath[, Vorrat, Texturen])  Vorlage vorbereiten: Materialien wie bei spawn, Vorrat an Netzen
 #                               -> false, wenn die GFX nicht nativ geht (nicht im Paket oder eine Textur fehlt - dann
-#                               spielt der Aufrufer die Knoten-Szene)
+#                               spielt der Aufrufer die Knoten-Szene). Lichter (130, G8a) legt der Manager selbst an.
 #   release()                   Shader und Materialien freigeben (Weltwechsel, Ende)
 #   nativize_tree(Wurzel, native)  native GFX eines Baums gegen Platzhalter tauschen (C1d, fw_gfx_slot.gd): jede GFX-Wurzel
 #                               mit Pfad (gfx_path_of), für die native.call(Pfad) true sagt -> Anzahl getauschter
 #   nativize_scene(Szene, native)  dasselbe für eine PackedScene (neu gepackt; ohne native GFX dieselbe Szene)
-# Materialien: ein fester Shader je Mischmodus (additiv / Alpha) und Tiefentest, durch dieselben Nachbearbeitungen wie die
+# Materialien: ein fester Shader je Mischmodus (additiv / Alpha / Warp) und Tiefentest, durch dieselben Nachbearbeitungen wie die
 # Knoten-GFX (gfx_parser.gd add_gfx_alpha: GFX_Alpha, SrcBlend ONE, Pixel-Shader-Platz, sRGB-Mischen unter Vulkan, Nebel
 # nach Schwarz) - so zeigen Knoten und native Laufzeit dieselben Farben. Je Element ein ShaderMaterial (Textur, Src_One,
 # Zeichenrang wie gfx_parser.gd element_priority), geteilt von allen Kopien derselben GFX (GFX_Alpha bleibt 1). Die Farbe
@@ -60,14 +60,12 @@ render_mode %s, depth_draw_opaque, cull_disabled, unshaded%s;
 
 // Native Decals (addons/PWE-Manager/Runtime/fw_gfx.gd): Ecken, Bildkoordinaten und Farbe rechnet FwGfxPlayer
 uniform sampler2D TexFile;
-
+%s
 void fragment() {
 	vec4 tex_color = texture(TexFile, UV);
-	tex_color *= vec4(COLOR.rgb * UV2.x, COLOR.a);
-	ALBEDO = tex_color.rgb;
-	ALPHA = tex_color.a;
-}
+%s}
 """
+const COLOR_OUT = "\ttex_color *= vec4(COLOR.rgb * UV2.x, COLOR.a);\n\tALBEDO = tex_color.rgb;\n\tALPHA = tex_color.a;\n"
 
 
 static func available() -> bool:
@@ -88,11 +86,13 @@ static func compile_path(gfx_path: String) -> Dictionary:
 	r["path"] = file
 	return r
 
-# Fester Shader (aus dem gemeinsamen Vorrat der GFX-Shader)
-static func shader(blend_add: bool, z_off: bool) -> Shader:
-	var key = "%s|%s" % [blend_add, z_off]
+# Fester Shader (aus dem gemeinsamen Vorrat der GFX-Shader). warp: Hitzeflimmern wie die Knoten-GFX (gfx_parser.gd
+# warp_fragment: die Textur verschiebt das Bild dahinter, Stärke = Alpha der Vertex-Farbe; immer Alpha-Mischen)
+static func shader(blend_add: bool, z_off: bool, warp: bool = false) -> Shader:
+	var key = "%s|%s|%s" % [blend_add and not warp, z_off, warp]
 	if not _shaders.has(key):
-		var code = SHADER % ["blend_add" if blend_add else "blend_mix", ", depth_test_disabled" if z_off else ""]
+		var code = SHADER % ["blend_add" if blend_add and not warp else "blend_mix", ", depth_test_disabled" if z_off else "",
+			Parser.WARP_UNIFORM if warp else "", Parser.warp_fragment("tex_color", "COLOR.a") if warp else COLOR_OUT]
 		_shaders[key] = Parser.shared_shader(Parser.add_gfx_alpha(code))
 	return _shaders[key]
 
@@ -177,13 +177,14 @@ static func element_materials(infos: Array, textures: Callable = Callable(), str
 	var cache = {}
 	for info in infos:
 		var tex_path = str(info["texture"])
-		var key = "%s|%s|%s|%d|%s" % [info["blend_add"], info["z_off"], info["src_one"], int(info["priority"]),
-			tex_path.replace("\\", "/").to_lower()]
+		var warp = bool(info.get("warp", false))
+		var key = "%s|%s|%s|%d|%s|%s" % [info["blend_add"], info["z_off"], info["src_one"], int(info["priority"]),
+			tex_path.replace("\\", "/").to_lower(), warp]
 		if _mat_cache.has(key):
 			mats.append(_mat_cache[key])
 			continue
 		var mat = ShaderMaterial.new()
-		mat.shader = shader(info["blend_add"], info["z_off"])
+		mat.shader = shader(info["blend_add"], info["z_off"], warp)
 		if info["src_one"]:
 			mat.set_shader_parameter(Parser.SRC_ONE, true)
 		mat.render_priority = int(info["priority"])
@@ -199,7 +200,7 @@ static func element_materials(infos: Array, textures: Callable = Callable(), str
 		_mat_cache[key] = mat
 	return mats
 
-# Feste Shader-Menge (C3): je Variante (additiv / Alpha, mit / ohne Tiefentest) ein Material mit weißer Textur - zum
+# Feste Shader-Menge (C3): je Variante (additiv / Alpha / Warp, mit / ohne Tiefentest) ein Material mit weißer Textur - zum
 # Vorwärmen (FwGfxManager.warm zeichnet damit ein Bild lang je ein kleines Viereck über den Bündel-Weg: gleicher Shader,
 # gleicher Netz-Aufbau, also dieselben Pipelines wie jede native GFX)
 static func warm_materials() -> Array:
@@ -207,10 +208,10 @@ static func warm_materials() -> Array:
 		var img = Image.create(4, 4, false, Image.FORMAT_RGBA8)
 		img.fill(Color.WHITE)
 		var tex = ImageTexture.create_from_image(img)
-		for add in [false, true]:
+		for v in [[false, false], [true, false], [false, true]]: # [additiv, Warp]
 			for z in [false, true]:
 				var mat = ShaderMaterial.new()
-				mat.shader = shader(add, z)
+				mat.shader = shader(v[0], z, v[1])
 				mat.set_shader_parameter("TexFile", tex)
 				_warm.append(mat)
 	return _warm
@@ -230,11 +231,11 @@ static func prepare(manager: Node3D, gfx_path: String, count: int = 0, textures:
 	if manager == null:
 		return false
 	if not manager.is_prepared(gfx_path):
-		var infos: Array = manager.element_infos(gfx_path)
-		if infos.is_empty():
+		if not manager.has(gfx_path):
 			return false
+		var infos: Array = manager.element_infos(gfx_path) # leer: nur Lichter (G8a), keine Materialien nötig
 		var mats = element_materials(infos, textures, true)
-		if mats.is_empty():
+		if mats.is_empty() and not infos.is_empty():
 			return false
 		manager.set_materials(gfx_path, mats)
 	if count > 0:
