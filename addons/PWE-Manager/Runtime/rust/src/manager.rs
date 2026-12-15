@@ -32,6 +32,13 @@
 // mit dem Partikel-Shader und zeichnen über ein MultiMesh je Material; je Bild schreibt der Manager nur eine Zeile je
 // sichtbarem Emitter in die Emitter-Tabelle (dazu die Lage-Geschichte ungebundener Partikel). Die Reichweite einer Vorlage
 // (Sichtbarkeit, Hülle der Bündel) lernt er dann aus den Partikel-Orten auf dem Prozessor, nur bis sie gelernt ist.
+// Container 200: je Container-Element einer Instanz eine Kind-Instanz mit der Unter-GFX (Vorlage aus den Paketen, wie
+// gfx_container_200.gd). Die Eltern-Instanz setzt je Bild ihre Lage (Keypoint: Ort, Richtung * Rad_2D um Z, Scale * DedaultScale
+// der Unter-GFX), Zeit (läuft nur, solange der Container aktiv ist; LoopFlag startet sie je Wiederholung neu; mal PlaySpeed von
+// Container und Unter-GFX, ohne eigenen GlobalLoop) und Alpha (Keypoint-Alpha * Alpha der GFX darüber, DefaultAlpha der
+// Unter-GFX zählt nicht). Gerechnet wird Ebene für Ebene (erst die obersten Instanzen, dann ihre Kinder ...), höchstens
+// MAX_NESTING Ebenen tief und ohne Kreis (wie create_id_200.gd beim Aufbau). Kinder haben keinen eigenen Griff nach außen
+// (kids() nennt sie für Tests), enden mit der Eltern-Instanz und werden ausgelassen wie jede andere Instanz.
 
 use std::collections::HashMap;
 
@@ -42,12 +49,12 @@ use godot::prelude::*;
 use crate::draw::{Batch, HIDE_ALPHA};
 use crate::gpu::{self, DataTex, PBatch, EMIT_ROW, EMIT_W, PROG_W};
 use crate::eval::{self, Quad};
-use crate::kpeval::{self, LightState};
+use crate::kpeval::{self, KpState, LightState};
 use crate::ring;
 use crate::peval::{self, Cam, Trail, TRAIL_N};
 use crate::pack;
 use crate::player::element_info;
-use crate::program::{Light, Program, EL_ENDLESS, EL_NO_FADE, LI_DIRECTIONAL, LI_SPOT, NO_LOOP_MS, PA_3D, PA_EMIT};
+use crate::program::{Container, Light, Program, CO_LOOP, EL_ENDLESS, EL_NO_FADE, LI_DIRECTIONAL, LI_SPOT, NO_LOOP_MS, PA_3D, PA_EMIT};
 use crate::FwGfxPack;
 
 const PROCESS_PRIORITY: i32 = 100;
@@ -58,9 +65,12 @@ const CULL_MARGIN: f32 = 1.0; // m
 const CULL_LEARN_MIN_MS: f64 = 1000.0;
 const TRAIL_STEP_MIN_MS: f64 = 8.0; // G7: kürzester Abstand zweier Proben der Lage-Geschichte
 const TRAIL_STEP_MAX_MS: f64 = 250.0;
+const MAX_NESTING: u8 = 4; // create_id_200.gd MAX_NESTING: tiefere Unter-GFX baut auch der Knoten-Weg nicht
+const NO_KID: usize = usize::MAX;
 
 struct Template {
     path: String,
+    hash: u64,
     prog: Program,
     end_ms: f32,
     materials: Option<Vec<Option<Gd<Material>>>>,
@@ -75,6 +85,7 @@ struct Template {
     elem_pbatch: Vec<Option<usize>>, // G3: Partikel-Element -> GPU-Bündel
     prog_off: Vec<i32>,           // G3: Partikel-Element -> Versatz seines Blocks in der Programm-Textur
     reach_frame: u64,             // G3: Bild, in dem zuletzt eine Instanz die Partikel-Reichweite gemessen hat
+    subs: Option<Vec<Option<usize>>>, // Container: Vorlage der Unter-GFX je Container (beim ersten Start gesucht)
 }
 
 enum Bind {
@@ -100,6 +111,10 @@ struct Inst {
     lights: Vec<LightSlot>,
     check_in: f64, // G2: s bis zum nächsten Rechnen trotz Auslassung
     hist: Vec<(f64, Transform3D)>, // G7: Lage in der Welt zur GFX-Zeit (ms), neueste zuerst
+    level: u8,                     // 0 = oberste Instanz, sonst Unter-GFX eines Containers dieser Ebene
+    kids: Vec<usize>,              // je Container der Vorlage die Kind-Instanz (NO_KID: keine)
+    eff_alpha: f64,                // Alpha dieses Bilds (GFX_Alpha der Elemente)
+    eff_fading: bool,              // blendet aus (Elemente mit CanDoFadeOut 0 sind weg)
 }
 
 // RenderingServer-Licht einer Instanz (G8a) mit dem zuletzt gesetzten Zustand
@@ -154,6 +169,7 @@ pub struct FwGfxManager {
     trail_data: Vec<[f32; 4]>,  // Lage-Geschichten dieses Bilds (hinter den Emitter-Zeilen)
     last_pslots: i64,           // im letzten Bild gezeichnete GPU-Partikel-Plätze
     frame: u64,                 // Zähler der advance()-Aufrufe
+    max_level: u8,              // tiefste Ebene einer Kind-Instanz bisher
 }
 
 #[godot_api]
@@ -410,7 +426,6 @@ impl FwGfxManager {
         let cam = self.camera_position();
         let pcam = Cam::from(self.camera_transform());
         let mut rs = RenderingServer::singleton();
-        let mut ended: Vec<usize> = Vec::new();
         let frustum = self.frustum();
         let mut lights_set = 0;
         let mut culled = 0;
@@ -424,107 +439,89 @@ impl FwGfxManager {
         self.trail_data.clear();
         self.frame += 1;
         let frame = self.frame;
-        for i in 0..self.insts.len() {
-            let inst = &mut self.insts[i];
-            if !inst.live {
-                continue;
-            }
-            let tpl = &self.templates[inst.tpl];
-            inst.time_ms += delta * 1000.0 * tpl.prog.play_speed as f64 * inst.speed;
-            let mut fade = 1.0;
-            if inst.life >= 0.0 {
-                inst.life -= delta;
-                if inst.life < 0.0 {
-                    if inst.life_fade <= 0.0 {
-                        ended.push(i);
-                        continue;
-                    }
-                    inst.bind = Bind::World;
-                    inst.fading = Some((inst.life_fade, inst.life_fade));
-                    inst.life = -1.0;
+        let mut ended: Vec<usize> = Vec::new();
+        // Ebene für Ebene: erst die obersten Instanzen, dann die Unter-GFX ihrer Container (Zustand aus diesem Bild)
+        for level in 0..=self.max_level {
+            // A: Zustand der obersten Instanzen (Zeit, Lebensdauer, Ausblenden, Ende, Bindung), dann die Kinder setzen
+            for i in 0..self.insts.len() {
+                if !self.insts[i].live || self.insts[i].level != level {
+                    continue;
                 }
-            }
-            if let Some((left, total)) = inst.fading {
-                let left = left - delta * 1000.0;
-                if left <= 0.0 {
+                if level == 0 && !self.step_top(i, delta) {
                     ended.push(i);
                     continue;
                 }
-                inst.fading = Some((left, total));
-                fade = left / total;
+                if !self.insts[i].kids.is_empty() {
+                    self.drive_kids(i);
+                }
             }
-            if inst.once && inst.time_ms >= tpl.end_ms as f64 {
-                ended.push(i);
-                continue;
+            for i in ended.drain(..) {
+                self.finished += 1;
+                self.stop_slot(i);
             }
-            match locate(&inst.bind) {
-                Some(Some(w)) => inst.world = w,
-                Some(None) => {}
-                None => {
-                    ended.push(i); // gebundener Knoten weg
+            // B: rechnen und zeichnen
+            for i in 0..self.insts.len() {
+                let inst = &mut self.insts[i];
+                if !inst.live || inst.level != level {
                     continue;
                 }
-            }
-            inst.shown = bound_visible(&inst.bind);
-            if tpl.trail_step_ms > 0.0 {
-                record(&mut inst.hist, inst.time_ms, inst.world, tpl.trail_step_ms);
-            }
-            if !inst.lights.is_empty() {
-                let global_loop = if inst.once { NO_LOOP_MS } else { tpl.prog.global_loop } as f64;
-                lights_set += update_lights(&tpl.prog.lights, &mut inst.lights, inst.shown, inst.time_ms, global_loop,
-                    &inst.world, &frustum, &mut rs);
-            }
-            if !inst.shown {
-                continue;
-            }
-            // G2: außerhalb des Bildes nicht rechnen (Kugel um den Ursprung mit der gelernten Reichweite der Vorlage)
-            let scale = max_scale(&inst.world);
-            if !frustum.is_empty() && tpl.radius > 0.0 && tpl.learned_ms >= tpl.learn_need {
-                let r = tpl.radius * CULL_GROW * scale + CULL_MARGIN;
-                let c = inst.world.origin;
-                if frustum.iter().any(|p| p.distance_to(c) > r) {
-                    inst.check_in -= delta;
-                    if inst.check_in > 0.0 {
-                        culled += 1;
-                        continue;
+                let tpl = &self.templates[inst.tpl];
+                if tpl.trail_step_ms > 0.0 {
+                    record(&mut inst.hist, inst.time_ms, inst.world, tpl.trail_step_ms);
+                }
+                if !inst.lights.is_empty() {
+                    let global_loop = if inst.once { NO_LOOP_MS } else { tpl.prog.global_loop } as f64;
+                    lights_set += update_lights(&tpl.prog.lights, &mut inst.lights, inst.shown, inst.time_ms, global_loop,
+                        &inst.world, &frustum, &mut rs);
+                }
+                if !inst.shown {
+                    continue;
+                }
+                // G2: außerhalb des Bildes nicht rechnen (Kugel um den Ursprung mit der gelernten Reichweite der Vorlage)
+                let scale = max_scale(&inst.world);
+                if !frustum.is_empty() && tpl.radius > 0.0 && tpl.learned_ms >= tpl.learn_need {
+                    let r = tpl.radius * CULL_GROW * scale + CULL_MARGIN;
+                    let c = inst.world.origin;
+                    if frustum.iter().any(|p| p.distance_to(c) > r) {
+                        inst.check_in -= delta;
+                        if inst.check_in > 0.0 {
+                            culled += 1;
+                            continue;
+                        }
+                        inst.check_in = CULL_REFRESH;
                     }
-                    inst.check_in = CULL_REFRESH;
                 }
-            }
-            drawn += 1;
-            let trail = if tpl.trail_step_ms > 0.0 {
-                relative_trail(&inst.hist, inst.time_ms, &inst.world, &mut self.trail);
-                Some(&self.trail)
-            } else {
-                None
-            };
-            let mut ext = fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.alpha * fade,
-                inst.fading.is_some(), inst.world, cam, &pcam, scale, trail);
-            if tpl.gpu && !tpl.prog.particles.is_empty() {
-                // G3: Reichweite der Partikel lernen (nur bis die Vorlage gelernt ist, je Bild an einer Instanz der Vorlage),
-                // dann je Emitter eine Zeile
-                let learn = tpl.learned_ms < tpl.learn_need && tpl.reach_frame != frame;
-                if learn {
-                    ext = ext.max(particle_reach(tpl, inst.time_ms, inst.once, &inst.world, scale, trail));
+                drawn += 1;
+                let trail = if tpl.trail_step_ms > 0.0 {
+                    relative_trail(&inst.hist, inst.time_ms, &inst.world, &mut self.trail);
+                    Some(&self.trail)
+                } else {
+                    None
+                };
+                let mut ext = fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.eff_alpha,
+                    inst.eff_fading, inst.world, cam, &pcam, scale, trail);
+                if tpl.gpu && !tpl.prog.particles.is_empty() {
+                    // G3: Reichweite der Partikel lernen (nur bis die Vorlage gelernt ist, je Bild an einer Instanz der
+                    // Vorlage), dann je Emitter eine Zeile
+                    let learn = tpl.learned_ms < tpl.learn_need && tpl.reach_frame != frame;
+                    if learn {
+                        ext = ext.max(particle_reach(tpl, inst.time_ms, inst.once, &inst.world, scale, trail));
+                    }
+                    let reach = (tpl.radius.max(ext).max(1.0) * CULL_GROW) * scale + CULL_MARGIN;
+                    emit_rows(tpl, &mut self.pbatches, &mut self.trail_data, inst.time_ms, inst.once, inst.eff_alpha,
+                        inst.eff_fading, &inst.world, trail, reach);
                 }
-                let reach = (tpl.radius.max(ext).max(1.0) * CULL_GROW) * scale + CULL_MARGIN;
-                emit_rows(tpl, &mut self.pbatches, &mut self.trail_data, inst.time_ms, inst.once, inst.alpha * fade,
-                    inst.fading.is_some(), &inst.world, trail, reach);
-            }
-            let (t, now) = (inst.tpl, inst.time_ms);
-            let tm = &mut self.templates[t];
-            if tm.gpu && tm.learned_ms < tm.learn_need {
-                if tm.reach_frame == frame {
-                    continue; // nicht die lernende Instanz dieses Bilds: zählt nicht als ohne Auslassung gerechnet
+                let (t, now) = (inst.tpl, inst.time_ms);
+                let tm = &mut self.templates[t];
+                if tm.gpu && tm.learned_ms < tm.learn_need {
+                    if tm.reach_frame == frame {
+                        continue; // nicht die lernende Instanz dieses Bilds: zählt nicht als ohne Auslassung gerechnet
+                    }
+                    tm.reach_frame = frame;
                 }
-                tm.reach_frame = frame;
+                tm.radius = tm.radius.max(ext);
+                tm.learned_ms = tm.learned_ms.max(now); // bis hier lief eine Instanz ohne Auslassung (vorher nie ausgelassen)
             }
-            tm.radius = tm.radius.max(ext);
-            tm.learned_ms = tm.learned_ms.max(now); // bis hier lief eine Instanz ohne Auslassung (vorher wird nie ausgelassen)
-        }
-        for i in ended {
-            self.finished += 1;
-            self.stop_slot(i);
         }
         if !self.warm_pending.is_empty() {
             let mut q = Quad::default();
@@ -642,6 +639,7 @@ impl FwGfxManager {
         self.by_hash.clear();
         self.insts.clear();
         self.free_slots.clear();
+        self.max_level = 0;
     }
 
     /// Lichter (G8a) laufender Instanzen: [an (gezeigt), alle]
@@ -732,6 +730,35 @@ impl FwGfxManager {
                 });
         }
         out
+    }
+
+    /// Container: GfxPath der Unter-GFX je Container der Vorlage (fw_gfx.gd prepare bereitet sie mit vor)
+    #[func]
+    fn sub_paths(&mut self, path: GString) -> PackedStringArray {
+        match self.template(&path.to_string()) {
+            Some(t) => self.templates[t].prog.containers.iter().map(|c| GString::from(&c.path)).collect(),
+            None => PackedStringArray::new(),
+        }
+    }
+
+    /// Container: Griffe der Kind-Instanzen je Container (-1 = keine: Unter-GFX fehlt, zu tief oder Kreis) - für Tests
+    /// (placement, get_time, is_shown, gfx_alpha, kids); setzen hat keinen Sinn, die Eltern-Instanz überschreibt alles
+    #[func]
+    fn kids(&self, h: i64) -> PackedInt64Array {
+        let mut out = PackedInt64Array::new();
+        if let Some(i) = self.slot(h) {
+            for &k in &self.insts[i].kids {
+                out.push(if k == NO_KID { NONE } else { ((self.insts[k].gen as i64) << 32) | k as i64 });
+            }
+        }
+        out
+    }
+
+    /// Alpha der Elemente beim letzten Rechnen (oberste Instanz: Alpha * Ausblenden * DefaultAlpha; Kind: Keypoint-Alpha des
+    /// Containers * Alpha darüber)
+    #[func]
+    fn gfx_alpha(&self, h: i64) -> f64 {
+        self.slot(h).map(|i| self.insts[i].eff_alpha).unwrap_or(0.0)
     }
 
     /// Proben der Lage-Geschichte einer Instanz (G7; 0 = ohne ungebundene Partikel)
@@ -830,9 +857,9 @@ impl FwGfxManager {
             0.0
         };
         self.templates.push(Template {
-            path: path.to_string(), prog, end_ms, materials: None, elem_batch: Vec::new(), batch_quads: Vec::new(), in_use: 0,
+            path: path.to_string(), hash: h, prog, end_ms, materials: None, elem_batch: Vec::new(), batch_quads: Vec::new(), in_use: 0,
             radius: 0.0, learned_ms: 0.0, learn_need, trail_step_ms, gpu: false, elem_pbatch: Vec::new(), prog_off: Vec::new(),
-            reach_frame: u64::MAX,
+            reach_frame: u64::MAX, subs: None,
         });
         let t = self.templates.len() - 1;
         self.by_hash.insert(h, t);
@@ -992,6 +1019,15 @@ impl FwGfxManager {
         if self.scenario().is_none() {
             return NONE;
         }
+        let mut chain = Vec::new();
+        let i = self.start_slot(t, bind, world, 0, &mut chain);
+        // gezeichnet wird mit dem nächsten advance() (Priorität PROCESS_PRIORITY: noch in diesem Bild)
+        ((self.insts[i].gen as i64) << 32) | i as i64
+    }
+
+    // Instanz der Vorlage t in einem freien Platz, mit Kind-Instanzen für ihre Container; chain = Pfade der Unter-GFX darüber
+    // (ohne die oberste GFX, wie create_id_200.gd _building)
+    fn start_slot(&mut self, t: usize, bind: Bind, world: Transform3D, level: u8, chain: &mut Vec<u64>) -> usize {
         self.ensure_batches(t); // ohne Materialien (nicht vorbereitet) läuft die Instanz, zeichnet aber nichts
         self.add_demand(t, 1, true);
         self.templates[t].in_use += 1;
@@ -1001,32 +1037,68 @@ impl FwGfxManager {
                 self.insts.push(Inst {
                     gen: 0, live: false, tpl: 0, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
                     life_fade: 0.0, fading: None, bind: Bind::World, world: Transform3D::IDENTITY, shown: false,
-                    lights: Vec::new(), check_in: 0.0, hist: Vec::new(),
+                    lights: Vec::new(), check_in: 0.0, hist: Vec::new(), level: 0, kids: Vec::new(), eff_alpha: 1.0,
+                    eff_fading: false,
                 });
                 self.insts.len() - 1
             }
         };
         let gen = self.insts[i].gen.wrapping_add(1);
-        let shown = bound_visible(&bind);
+        let shown = level > 0 || bound_visible(&bind);
         let scenario = self.scenario().unwrap_or(Rid::Invalid);
         let defs = self.templates[t].prog.lights.clone();
         let lights: Vec<LightSlot> = defs.iter().map(|l| self.take_light(l, scenario)).collect();
         self.insts[i] = Inst {
-            gen, live: true, tpl: t, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
+            gen, live: true, tpl: t, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: level > 0, life: -1.0,
             life_fade: 0.0, fading: None, bind, world, shown, lights,
             check_in: (i % 30) as f64 * CULL_REFRESH / 30.0, // Nachrechnen ausgelassener Instanzen über die Bilder verteilt
             hist: std::mem::take(&mut self.insts[i].hist), // Speicher wiederverwenden
+            level, kids: Vec::new(), eff_alpha: 1.0, eff_fading: false,
         };
         self.insts[i].hist.clear();
-        // gezeichnet wird mit dem nächsten advance() (Priorität PROCESS_PRIORITY: noch in diesem Bild)
-        ((gen as i64) << 32) | i as i64
+        // Container: Unter-GFX als Kind-Instanzen (Lage, Zeit, Alpha setzt advance() aus der Eltern-Instanz)
+        if !self.templates[t].prog.containers.is_empty() {
+            let subs = self.subs_of(t);
+            let mut kids = Vec::with_capacity(subs.len());
+            for s in subs {
+                match s {
+                    Some(st) if level < MAX_NESTING && !chain.contains(&self.templates[st].hash) => {
+                        chain.push(self.templates[st].hash);
+                        let k = self.start_slot(st, Bind::World, world, level + 1, chain);
+                        chain.pop();
+                        self.insts[k].shown = false; // bis die Eltern-Instanz sie zum ersten Mal setzt
+                        self.max_level = self.max_level.max(level + 1);
+                        kids.push(k);
+                    }
+                    _ => kids.push(NO_KID),
+                }
+            }
+            self.insts[i].kids = kids;
+        }
+        i
+    }
+
+    // Vorlagen der Unter-GFX je Container (einmal gesucht; None = in keinem Paket)
+    fn subs_of(&mut self, t: usize) -> Vec<Option<usize>> {
+        if let Some(s) = &self.templates[t].subs {
+            return s.clone();
+        }
+        let paths: Vec<String> = self.templates[t].prog.containers.iter().map(|c| c.path.clone()).collect();
+        let subs: Vec<Option<usize>> = paths.iter().map(|p| self.template(p)).collect();
+        self.templates[t].subs = Some(subs.clone());
+        subs
     }
 
     fn stop_slot(&mut self, i: usize) {
-        let inst = &mut self.insts[i];
-        if !inst.live {
+        if !self.insts[i].live {
             return;
         }
+        for k in std::mem::take(&mut self.insts[i].kids) {
+            if k != NO_KID {
+                self.stop_slot(k);
+            }
+        }
+        let inst = &mut self.insts[i];
         inst.live = false;
         inst.bind = Bind::World;
         let lights = std::mem::take(&mut inst.lights);
@@ -1096,6 +1168,80 @@ impl FwGfxManager {
         }
         self.last_pslots = slots;
         draws
+    }
+
+    // Oberste Instanz ein Bild weiter: Zeit, Lebensdauer, Ausblenden, Ende, Bindung, Alpha -> false = beendet
+    fn step_top(&mut self, i: usize, delta: f64) -> bool {
+        let inst = &mut self.insts[i];
+        let tpl = &self.templates[inst.tpl];
+        inst.time_ms += delta * 1000.0 * tpl.prog.play_speed as f64 * inst.speed;
+        let mut fade = 1.0;
+        if inst.life >= 0.0 {
+            inst.life -= delta;
+            if inst.life < 0.0 {
+                if inst.life_fade <= 0.0 {
+                    return false;
+                }
+                inst.bind = Bind::World;
+                inst.fading = Some((inst.life_fade, inst.life_fade));
+                inst.life = -1.0;
+            }
+        }
+        if let Some((left, total)) = inst.fading {
+            let left = left - delta * 1000.0;
+            if left <= 0.0 {
+                return false;
+            }
+            inst.fading = Some((left, total));
+            fade = left / total;
+        }
+        if inst.once && inst.time_ms >= tpl.end_ms as f64 {
+            return false;
+        }
+        match locate(&inst.bind) {
+            Some(Some(w)) => inst.world = w,
+            Some(None) => {}
+            None => return false, // gebundener Knoten weg
+        }
+        inst.shown = bound_visible(&inst.bind);
+        inst.eff_alpha = inst.alpha * fade * tpl.prog.default_alpha as f64;
+        inst.eff_fading = inst.fading.is_some();
+        true
+    }
+
+    // Container: Lage, Zeit und Alpha der Kind-Instanzen aus dem Zustand der Instanz i (gfx_container_200.gd apply_time)
+    fn drive_kids(&mut self, i: usize) {
+        let kids = std::mem::take(&mut self.insts[i].kids);
+        let p = &self.insts[i];
+        let (t, time, world, alpha, shown, fading) = (p.tpl, p.time_ms, p.world, p.eff_alpha, p.shown, p.eff_fading);
+        let global_loop = if p.once { NO_LOOP_MS } else { self.templates[t].prog.global_loop } as f64;
+        for (j, &k) in kids.iter().enumerate() {
+            if k == NO_KID {
+                continue;
+            }
+            let c = &self.templates[t].prog.containers[j];
+            let sub = &self.templates[self.insts[k].tpl].prog;
+            let kid = &mut self.insts[k];
+            kid.eff_fading = fading;
+            if fading && c.has(EL_NO_FADE) {
+                kid.shown = false; // CanDoFadeOut 0 (gfx_data_node.gd start_fade_out)
+                continue;
+            }
+            let Some((st, sub_ms)) = container_state(c, time, global_loop) else {
+                kid.shown = false; // vor StartTime, in der RepeatDelay-Pause, nach dem Ende
+                continue;
+            };
+            let sc = st.scale * sub.default_scale as f64;
+            if sc.abs() < 0.000001 {
+                kid.shown = false;
+                continue;
+            }
+            kid.world = world * container_xform(&st, sc as f32);
+            kid.time_ms = sub_ms * c.play_speed as f64 * sub.play_speed as f64;
+            kid.eff_alpha = st.color[3] * alpha;
+            kid.shown = shown && kid.eff_alpha > HIDE_ALPHA as f64; // A3DGFXEx::Render: so durchsichtig gar nicht
+        }
+        self.insts[i].kids = kids;
     }
 
     // RenderingServer-Licht für ein Licht-Element (aus dem Vorrat derselben Lichtart oder neu), Werte wie create_id_130.gd
@@ -1199,7 +1345,7 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
     if tpl.elem_batch.is_empty() {
         return ext;
     }
-    let gfx_alpha = (alpha * tpl.prog.default_alpha as f64) as f32;
+    let gfx_alpha = alpha as f32; // schon mit DefaultAlpha (oberste Instanz) bzw. dem Alpha des Containers
     if gfx_alpha <= HIDE_ALPHA {
         return ext; // A3DGFXEx::Render: so durchsichtig zeichnet die GFX gar nicht
     }
@@ -1277,7 +1423,7 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
 #[allow(clippy::too_many_arguments)]
 fn emit_rows(tpl: &Template, pbatches: &mut [PBatch], trail_data: &mut Vec<[f32; 4]>, time_ms: f64, once: bool, alpha: f64,
              fading: bool, world: &Transform3D, trail: Option<&Trail>, reach: f32) {
-    let gfx_alpha = (alpha * tpl.prog.default_alpha as f64) as f32;
+    let gfx_alpha = alpha as f32;
     if gfx_alpha <= HIDE_ALPHA {
         return;
     }
@@ -1378,6 +1524,59 @@ fn relative_trail(hist: &[(f64, Transform3D)], now: f64, world: &Transform3D, ou
             break;
         }
     }
+}
+
+// Container zur GFX-Zeit active: Keypoint-Zustand und Zeit der Unter-GFX in Container-ms (vor PlaySpeed); None = inaktiv
+fn container_state(c: &Container, active: f64, global_loop: f64) -> Option<(KpState, f64)> {
+    let (start, total) = (c.start as f64, c.total as f64);
+    let t = kpeval::element_time(active, global_loop, start, total, c.repeat as f64, c.delay as f64);
+    if !(c.has(EL_ENDLESS) || (t >= start && t <= total)) {
+        return None;
+    }
+    Some((kpeval::evaluate(&c.keypoints, (t - start).max(0.0)), sub_gfx_ms(c, active, global_loop)))
+}
+
+// Zeit der Unter-GFX (gfx_container_200.gd sub_gfx_ms): tickt nur, solange der Container aktiv ist; LoopFlag (ResumeLoop)
+// startet sie bei jeder Wiederholung neu, sonst läuft sie über die Wiederholungen weiter
+fn sub_gfx_ms(c: &Container, active: f64, global_loop: f64) -> f64 {
+    let (start, total) = (c.start as f64, c.total as f64);
+    if total <= 0.0 {
+        return (active - start).max(0.0);
+    }
+    let repeat = c.repeat as f64;
+    let t_global = if repeat >= 0.0 { active % global_loop.max(0.001) } else { active };
+    let since = t_global - start;
+    if since < 0.0 {
+        return 0.0;
+    }
+    if c.has(EL_ENDLESS) {
+        return since;
+    }
+    let active_d = (total - start).max(0.001);
+    let full = active_d + (c.delay as f64).max(0.0);
+    let lp = (since / full).floor();
+    let in_loop = (since % full).min(active_d);
+    let restart = c.cflags & CO_LOOP != 0;
+    if repeat >= 0.0 && lp >= repeat {
+        return if restart { active_d } else { repeat * active_d };
+    }
+    if restart {
+        in_loop
+    } else {
+        lp * active_d + in_loop
+    }
+}
+
+// Lage der Unter-GFX im Raum der GFX: GetTranMatrix(kp) - Ort, Richtung * Rad_2D um Z, Scale
+fn container_xform(st: &KpState, scale: f32) -> Transform3D {
+    let mut q = Quaternion::new(st.dir[0] as f32, st.dir[1] as f32, st.dir[2] as f32, st.dir[3] as f32);
+    q = if q.length_squared() > 0.0 { q.normalized() } else { Quaternion::IDENTITY };
+    if st.rad != 0.0 {
+        q = q * Quaternion::from_axis_angle(Vector3::BACK, st.rad as f32);
+    }
+    let b = Basis::from_quaternion(q);
+    Transform3D::new(Basis::from_cols(b.col_a() * scale, b.col_b() * scale, b.col_c() * scale),
+        Vector3::new(st.pos[0] as f32, st.pos[1] as f32, st.pos[2] as f32))
 }
 
 // Größter Maßstab einer Lage (Länge der Achsen)
