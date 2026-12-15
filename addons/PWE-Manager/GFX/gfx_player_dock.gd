@@ -42,6 +42,7 @@ var _native_check: CheckBox
 var _native_info: Label
 var _natives = {} # Kopf -> FwGfxPlayer
 var _native_failed = {} # Kopf -> Grund
+var _native_partial = {} # Kopf -> Hinweis (Container: der Abspieler zeigt die Unter-GFX nicht)
 
 
 func _init() -> void:
@@ -266,6 +267,7 @@ func _sync_natives() -> void:
 			if is_instance_valid(_natives[h]):
 				_natives[h].queue_free()
 			_natives.erase(h)
+			_native_partial.erase(h)
 	_native_failed.clear()
 	if want:
 		for h in _valid_targets():
@@ -286,6 +288,8 @@ func _spawn_native(h: Node) -> void:
 	if p == null:
 		_native_failed[h] = "Kompilat nicht ladbar"
 		return
+	if not (c.get("subs", PackedStringArray()) as PackedStringArray).is_empty():
+		_native_partial[h] = "%d Container: Unter-GFX zeigt nur der Effekt-Manager im Spiel" % c["subs"].size()
 	p.scale = Vector3.ONE # der Kopf trägt DedaultScale schon
 	p.playing = false
 	h.add_child(p, false, Node.INTERNAL_MODE_BACK)
@@ -307,6 +311,7 @@ func _clear_natives() -> void:
 		if is_instance_valid(_natives[h]):
 			_natives[h].queue_free()
 	_natives.clear()
+	_native_partial.clear()
 
 func _tick_natives() -> void:
 	if _natives.is_empty():
@@ -330,8 +335,12 @@ func _update_native_info() -> void:
 		_native_info.text = "Native Laufzeit nicht geladen"
 		return
 	_native_info.text = "Nativ: %d daneben, %d noch nicht nativ" % [_natives.size(), _native_failed.size()]
+	if not _native_partial.is_empty():
+		_native_info.text += ", %d ohne Container-Inhalt" % _native_partial.size()
 	var lines = PackedStringArray()
 	var root = EditorInterface.get_edited_scene_root()
 	for h in _native_failed:
 		lines.append("%s: %s" % [str(root.get_path_to(h)) if root != null and is_instance_valid(h) else "?", _native_failed[h]])
+	for h in _native_partial:
+		lines.append("%s: %s" % [str(root.get_path_to(h)) if root != null and is_instance_valid(h) else "?", _native_partial[h]])
 	_native_info.tooltip_text = "\n".join(lines.slice(0, 30))
