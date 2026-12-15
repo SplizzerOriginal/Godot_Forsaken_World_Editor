@@ -24,6 +24,10 @@
 // Kugel darum (mal CULL_GROW, plus CULL_MARGIN) außerhalb des Kamera-Kegels, wird die Instanz nicht gerechnet - Flächen und
 // Partikel hängen nur an der Uhr, beim Wiedereintritt stimmen sie sofort. Gelernt wird, bis eine Vorlage einen Durchlauf lang
 // gerechnet wurde (vorher keine Auslassung); ausgelassene Instanzen rechnen alle CULL_REFRESH s trotzdem einmal (lernt weiter).
+// Lage-Geschichte (G7): hat eine Vorlage ungebundene Partikel (IsBind 0), merkt sich jede ihrer Instanzen ihre Lage in der Welt
+// (höchstens peval::TRAIL_N Proben über die längste Lebensdauer dieser Partikel, Abstand nach GFX-Zeit); die Partikel nehmen
+// die Lage zu ihrer Emission und bleiben so beim Laufen einer Figur oder dem Flug eines Geschosses in der Welt zurück, wie im
+// Original (IsParticlePosAbs). Auch ausgelassene Instanzen führen sie weiter.
 
 use std::collections::HashMap;
 
@@ -35,7 +39,7 @@ use crate::draw::{Batch, HIDE_ALPHA};
 use crate::eval::{self, Quad};
 use crate::kpeval::{self, LightState};
 use crate::ring;
-use crate::peval::{self, Cam};
+use crate::peval::{self, Cam, Trail, TRAIL_N};
 use crate::pack;
 use crate::player::element_info;
 use crate::program::{Light, Program, EL_NO_FADE, LI_DIRECTIONAL, LI_SPOT, NO_LOOP_MS};
@@ -47,6 +51,8 @@ const CULL_REFRESH: f64 = 0.5; // s: ausgelassene Instanz rechnet trotzdem einma
 const CULL_GROW: f32 = 1.25;
 const CULL_MARGIN: f32 = 1.0; // m
 const CULL_LEARN_MIN_MS: f64 = 1000.0;
+const TRAIL_STEP_MIN_MS: f64 = 8.0; // G7: kürzester Abstand zweier Proben der Lage-Geschichte
+const TRAIL_STEP_MAX_MS: f64 = 250.0;
 
 struct Template {
     path: String,
@@ -59,6 +65,7 @@ struct Template {
     radius: f32,      // G2: weiteste Ecke vom Ursprung der GFX bisher (Raum der GFX), 0 = noch nichts gesehen
     learned_ms: f64,  // längste GFX-Zeit einer Instanz, die bis dahin jedes Bild gerechnet wurde
     learn_need: f64,  // so lange lernen, bevor ausgelassen wird (ein Durchlauf, mindestens CULL_LEARN_MIN_MS)
+    trail_step_ms: f64, // G7: Abstand der Proben der Lage-Geschichte, 0 = keine ungebundenen Partikel
 }
 
 enum Bind {
@@ -83,6 +90,7 @@ struct Inst {
     shown: bool, // beim letzten Rechnen gezeichnet (nicht wegen eines unsichtbaren Knotens versteckt)
     lights: Vec<LightSlot>,
     check_in: f64, // G2: s bis zum nächsten Rechnen trotz Auslassung
+    hist: Vec<(f64, Transform3D)>, // G7: Lage in der Welt zur GFX-Zeit (ms), neueste zuerst
 }
 
 // RenderingServer-Licht einer Instanz (G8a) mit dem zuletzt gesetzten Zustand
@@ -121,6 +129,7 @@ pub struct FwGfxManager {
     lights_made: i64,           // je angelegte RenderingServer-Lichter
     last_culled: i64,           // G2: im letzten advance() ausgelassene Instanzen (außerhalb des Bildes)
     last_drawn: i64,            // ... gerechnete
+    trail: Trail,               // G7: Lage-Geschichte der gerade gerechneten Instanz im Raum von jetzt
 }
 
 #[godot_api]
@@ -427,6 +436,9 @@ impl FwGfxManager {
                 }
             }
             inst.shown = bound_visible(&inst.bind);
+            if tpl.trail_step_ms > 0.0 {
+                record(&mut inst.hist, inst.time_ms, inst.world, tpl.trail_step_ms);
+            }
             if !inst.lights.is_empty() {
                 let global_loop = if inst.once { NO_LOOP_MS } else { tpl.prog.global_loop } as f64;
                 lights_set += update_lights(&tpl.prog.lights, &mut inst.lights, inst.shown, inst.time_ms, global_loop,
@@ -450,8 +462,14 @@ impl FwGfxManager {
                 }
             }
             drawn += 1;
+            let trail = if tpl.trail_step_ms > 0.0 {
+                relative_trail(&inst.hist, inst.time_ms, &inst.world, &mut self.trail);
+                Some(&self.trail)
+            } else {
+                None
+            };
             let ext = fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.alpha * fade,
-                inst.fading.is_some(), inst.world, cam, &pcam, scale);
+                inst.fading.is_some(), inst.world, cam, &pcam, scale, trail);
             let (t, now) = (inst.tpl, inst.time_ms);
             let tm = &mut self.templates[t];
             tm.radius = tm.radius.max(ext);
@@ -594,6 +612,43 @@ impl FwGfxManager {
         d
     }
 
+    /// Mitten der Partikel-Vierecke einer Instanz in der Welt zu ihrer jetzigen Zeit, mit ihrer Lage-Geschichte (Tests, G7)
+    #[func]
+    fn instance_points(&mut self, h: i64) -> PackedVector3Array {
+        let mut out = PackedVector3Array::new();
+        let Some(i) = self.slot(h) else {
+            return out;
+        };
+        let pcam = Cam::from(self.camera_transform());
+        let inst = &self.insts[i];
+        let tpl = &self.templates[inst.tpl];
+        let has_trail = tpl.trail_step_ms > 0.0;
+        if has_trail {
+            relative_trail(&inst.hist, inst.time_ms, &inst.world, &mut self.trail);
+        }
+        let global_loop = if inst.once { NO_LOOP_MS } else { tpl.prog.global_loop };
+        let mut q = Quad::default();
+        for part in &tpl.prog.particles {
+            peval::particle_quads(part, inst.time_ms as f32, global_loop, &inst.world, &pcam, 1.0,
+                if has_trail { Some(&self.trail) } else { None }, &mut q, &mut |qd: &Quad| {
+                    let mut c = [0.0f32; 3];
+                    for k in 0..4 {
+                        for a in 0..3 {
+                            c[a] += qd.pos[k][a] * 0.25;
+                        }
+                    }
+                    out.push(Vector3::new(c[0], c[1], c[2]));
+                });
+        }
+        out
+    }
+
+    /// Proben der Lage-Geschichte einer Instanz (G7; 0 = ohne ungebundene Partikel)
+    #[func]
+    fn trail_samples(&self, h: i64) -> i64 {
+        self.slot(h).map(|i| self.insts[i].hist.len() as i64).unwrap_or(0)
+    }
+
     /// G2: im letzten advance() außerhalb des Bildes ausgelassene und gerechnete Instanzen
     #[func]
     fn cull_stats(&self) -> PackedInt64Array {
@@ -677,9 +732,15 @@ impl FwGfxManager {
         let prog = prog?;
         let end_ms = prog.end_ms();
         let learn_need = (prog.length_ms() as f64).max(CULL_LEARN_MIN_MS);
+        let ttl = prog.particles.iter().filter(|q| !q.pa(crate::program::PA_BIND)).map(|q| q.ttl).fold(0.0f32, f32::max);
+        let trail_step_ms = if ttl > 0.0 {
+            (ttl as f64 * 1000.0 / (TRAIL_N - 1) as f64).clamp(TRAIL_STEP_MIN_MS, TRAIL_STEP_MAX_MS)
+        } else {
+            0.0
+        };
         self.templates.push(Template {
             path: path.to_string(), prog, end_ms, materials: None, elem_batch: Vec::new(), batch_quads: Vec::new(), in_use: 0,
-            radius: 0.0, learned_ms: 0.0, learn_need,
+            radius: 0.0, learned_ms: 0.0, learn_need, trail_step_ms,
         });
         let t = self.templates.len() - 1;
         self.by_hash.insert(h, t);
@@ -791,7 +852,7 @@ impl FwGfxManager {
                 self.insts.push(Inst {
                     gen: 0, live: false, tpl: 0, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
                     life_fade: 0.0, fading: None, bind: Bind::World, world: Transform3D::IDENTITY, shown: false,
-                    lights: Vec::new(), check_in: 0.0,
+                    lights: Vec::new(), check_in: 0.0, hist: Vec::new(),
                 });
                 self.insts.len() - 1
             }
@@ -805,7 +866,9 @@ impl FwGfxManager {
             gen, live: true, tpl: t, time_ms: 0.0, speed: 1.0, alpha: 1.0, once: false, life: -1.0,
             life_fade: 0.0, fading: None, bind, world, shown, lights,
             check_in: (i % 30) as f64 * CULL_REFRESH / 30.0, // Nachrechnen ausgelassener Instanzen über die Bilder verteilt
+            hist: std::mem::take(&mut self.insts[i].hist), // Speicher wiederverwenden
         };
+        self.insts[i].hist.clear();
         // gezeichnet wird mit dem nächsten advance() (Priorität PROCESS_PRIORITY: noch in diesem Bild)
         ((gen as i64) << 32) | i as i64
     }
@@ -928,7 +991,7 @@ fn bone_world(sk: &Gd<Skeleton3D>, bone: i32) -> Option<Transform3D> {
 #[allow(clippy::too_many_arguments)]
 // -> weiteste gezeichnete Ecke vom Ursprung der GFX (Raum der GFX; G2)
 fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, once: bool, alpha: f64, fading: bool,
-        world: Transform3D, cam: Option<Vector3>, pcam: &Cam, scale: f32) -> f32 {
+        world: Transform3D, cam: Option<Vector3>, pcam: &Cam, scale: f32, trail: Option<&Trail>) -> f32 {
     let mut ext = 0.0f32;
     if tpl.elem_batch.is_empty() {
         return ext;
@@ -975,7 +1038,7 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
             continue;
         }
         let batch = &mut batches[*b];
-        peval::particle_quads(part, time_ms as f32, global_loop, &world, pcam, gfx_alpha, quad, &mut |q: &Quad| {
+        peval::particle_quads(part, time_ms as f32, global_loop, &world, pcam, gfx_alpha, trail, quad, &mut |q: &Quad| {
             for k in 0..4 {
                 let d = Vector3::new(q.pos[k][0], q.pos[k][1], q.pos[k][2]) - origin;
                 ext = ext.max(d.length() * inv_scale);
@@ -1001,6 +1064,34 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
         });
     }
     ext
+}
+
+// G7: Lage in die Geschichte, wenn seit der neuesten Probe step_ms GFX-Zeit vergangen sind (oder die Zeit zurücksprang)
+fn record(hist: &mut Vec<(f64, Transform3D)>, now: f64, world: Transform3D, step_ms: f64) {
+    match hist.first() {
+        Some((t, _)) if now - *t < step_ms && now >= *t => return,
+        Some((t, _)) if now < *t => hist.clear(),
+        _ => {}
+    }
+    hist.insert(0, (now, world));
+    hist.truncate(TRAIL_N - 1);
+}
+
+// G7: Geschichte im Raum von jetzt (inverse(jetzt) * damals: Drehung ohne Maßstab, Versatz) wie gfx_world_trail.gd
+fn relative_trail(hist: &[(f64, Transform3D)], now: f64, world: &Transform3D, out: &mut Trail) {
+    out.clear();
+    let inv = world.affine_inverse();
+    for (t, xf) in hist {
+        let age = ((now - *t) / 1000.0) as f32;
+        if age <= 0.0 {
+            continue;
+        }
+        let d = inv * *xf;
+        let q = d.basis.orthonormalized().get_quaternion();
+        if !out.push(age, [q.x, q.y, q.z, q.w], [d.origin.x, d.origin.y, d.origin.z]) {
+            break;
+        }
+    }
 }
 
 // Größter Maßstab einer Lage (Länge der Achsen)
