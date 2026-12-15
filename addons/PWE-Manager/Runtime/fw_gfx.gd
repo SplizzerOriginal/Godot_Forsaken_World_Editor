@@ -791,6 +791,9 @@ static func element_materials(infos: Array, textures: Callable = Callable(), str
 	var mats = []
 	var cache = {}
 	for info in infos:
+		if bool(info.get("dummy", false)):
+			mats.append(null) # DummyEle: das Partikel-Element zeichnet nichts selbst (Kopien der Unter-GFX im Manager)
+			continue
 		var tex_path = str(info["texture"])
 		var warp = bool(info.get("warp", false))
 		var gpu = gpu_particles and int(info.get("kind", 0)) in [120, 121, 122, 123, 124]
