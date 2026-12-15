@@ -28,6 +28,10 @@
 // (höchstens peval::TRAIL_N Proben über die längste Lebensdauer dieser Partikel, Abstand nach GFX-Zeit); die Partikel nehmen
 // die Lage zu ihrer Emission und bleiben so beim Laufen einer Figur oder dem Flug eines Geschosses in der Welt zurück, wie im
 // Original (IsParticlePosAbs). Auch ausgelassene Instanzen führen sie weiter.
+// GPU-Partikel (G1 - G3, gpu.rs; gpu_particles, Standard an): Partikel-Elemente bekommen von fw_gfx.gd prepare ein Material
+// mit dem Partikel-Shader und zeichnen über ein MultiMesh je Material; je Bild schreibt der Manager nur eine Zeile je
+// sichtbarem Emitter in die Emitter-Tabelle (dazu die Lage-Geschichte ungebundener Partikel). Die Reichweite einer Vorlage
+// (Sichtbarkeit, Hülle der Bündel) lernt er dann aus den Partikel-Orten auf dem Prozessor, nur bis sie gelernt ist.
 
 use std::collections::HashMap;
 
@@ -36,13 +40,14 @@ use godot::classes::{Camera3D, INode3D, Material, Node3D, RenderingServer, Skele
 use godot::prelude::*;
 
 use crate::draw::{Batch, HIDE_ALPHA};
+use crate::gpu::{self, DataTex, PBatch, EMIT_ROW, EMIT_W, PROG_W};
 use crate::eval::{self, Quad};
 use crate::kpeval::{self, LightState};
 use crate::ring;
 use crate::peval::{self, Cam, Trail, TRAIL_N};
 use crate::pack;
 use crate::player::element_info;
-use crate::program::{Light, Program, EL_NO_FADE, LI_DIRECTIONAL, LI_SPOT, NO_LOOP_MS};
+use crate::program::{Light, Program, EL_ENDLESS, EL_NO_FADE, LI_DIRECTIONAL, LI_SPOT, NO_LOOP_MS, PA_3D, PA_EMIT};
 use crate::FwGfxPack;
 
 const PROCESS_PRIORITY: i32 = 100;
@@ -66,6 +71,10 @@ struct Template {
     learned_ms: f64,  // längste GFX-Zeit einer Instanz, die bis dahin jedes Bild gerechnet wurde
     learn_need: f64,  // so lange lernen, bevor ausgelassen wird (ein Durchlauf, mindestens CULL_LEARN_MIN_MS)
     trail_step_ms: f64, // G7: Abstand der Proben der Lage-Geschichte, 0 = keine ungebundenen Partikel
+    gpu: bool,                    // G3: Partikel über die Grafikkarte (beim Zuordnen der Bündel festgelegt)
+    elem_pbatch: Vec<Option<usize>>, // G3: Partikel-Element -> GPU-Bündel
+    prog_off: Vec<i32>,           // G3: Partikel-Element -> Versatz seines Blocks in der Programm-Textur
+    reach_frame: u64,             // G3: Bild, in dem zuletzt eine Instanz die Partikel-Reichweite gemessen hat
 }
 
 enum Bind {
@@ -111,6 +120,11 @@ pub struct FwGfxManager {
     /// Kamera für die Billboards; leer = Kamera des Viewports
     #[var]
     camera: Option<Gd<Camera3D>>,
+    /// Partikel auf der Grafikkarte (G3); aus = Rechnung auf dem Prozessor wie bisher (Vergleich). Vor dem ersten Vorbereiten
+    /// setzen (fw_gfx.gd prepare liest es für die Materialien)
+    #[var]
+    #[init(val = true)]
+    gpu_particles: bool,
     packs: Vec<Gd<FwGfxPack>>,
     templates: Vec<Template>,
     by_hash: HashMap<u64, usize>,
@@ -130,6 +144,16 @@ pub struct FwGfxManager {
     last_culled: i64,           // G2: im letzten advance() ausgelassene Instanzen (außerhalb des Bildes)
     last_drawn: i64,            // ... gerechnete
     trail: Trail,               // G7: Lage-Geschichte der gerade gerechneten Instanz im Raum von jetzt
+    prog: Option<DataTex>,      // G1: Programm-Textur
+    emit: Option<DataTex>,      // G2: Emitter-Tabelle
+    prog_dirty: bool,
+    pbatches: Vec<PBatch>,      // G3: je Partikel-Material ein MultiMesh
+    pb_by_material: HashMap<i64, usize>,
+    pwarm_pending: Vec<(usize, Transform3D)>,
+    quad_rid: Option<Rid>,      // Viereck der MultiMeshes
+    trail_data: Vec<[f32; 4]>,  // Lage-Geschichten dieses Bilds (hinter den Emitter-Zeilen)
+    last_pslots: i64,           // im letzten Bild gezeichnete GPU-Partikel-Plätze
+    frame: u64,                 // Zähler der advance()-Aufrufe
 }
 
 #[godot_api]
@@ -394,6 +418,12 @@ impl FwGfxManager {
         for b in self.batches.iter_mut() {
             b.begin();
         }
+        for b in self.pbatches.iter_mut() {
+            b.begin();
+        }
+        self.trail_data.clear();
+        self.frame += 1;
+        let frame = self.frame;
         for i in 0..self.insts.len() {
             let inst = &mut self.insts[i];
             if !inst.live {
@@ -468,10 +498,27 @@ impl FwGfxManager {
             } else {
                 None
             };
-            let ext = fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.alpha * fade,
+            let mut ext = fill(tpl, &mut self.batches, &mut self.quad, inst.time_ms, inst.once, inst.alpha * fade,
                 inst.fading.is_some(), inst.world, cam, &pcam, scale, trail);
+            if tpl.gpu && !tpl.prog.particles.is_empty() {
+                // G3: Reichweite der Partikel lernen (nur bis die Vorlage gelernt ist, je Bild an einer Instanz der Vorlage),
+                // dann je Emitter eine Zeile
+                let learn = tpl.learned_ms < tpl.learn_need && tpl.reach_frame != frame;
+                if learn {
+                    ext = ext.max(particle_reach(tpl, inst.time_ms, inst.once, &inst.world, scale, trail));
+                }
+                let reach = (tpl.radius.max(ext).max(1.0) * CULL_GROW) * scale + CULL_MARGIN;
+                emit_rows(tpl, &mut self.pbatches, &mut self.trail_data, inst.time_ms, inst.once, inst.alpha * fade,
+                    inst.fading.is_some(), &inst.world, trail, reach);
+            }
             let (t, now) = (inst.tpl, inst.time_ms);
             let tm = &mut self.templates[t];
+            if tm.gpu && tm.learned_ms < tm.learn_need {
+                if tm.reach_frame == frame {
+                    continue; // nicht die lernende Instanz dieses Bilds: zählt nicht als ohne Auslassung gerechnet
+                }
+                tm.reach_frame = frame;
+            }
             tm.radius = tm.radius.max(ext);
             tm.learned_ms = tm.learned_ms.max(now); // bis hier lief eine Instanz ohne Auslassung (vorher wird nie ausgelassen)
         }
@@ -495,6 +542,7 @@ impl FwGfxManager {
         for b in self.batches.iter_mut() {
             draws += b.flush(&mut rs);
         }
+        draws += self.flush_gpu(&mut rs);
         self.last_draws = draws;
         self.lights_set = lights_set;
         self.last_culled = culled;
@@ -522,6 +570,32 @@ impl FwGfxManager {
         n
     }
 
+    /// GPU-Partikel vorwärmen (G3, Ladebildschirm): je Material (fw_gfx.gd warm_particle_materials) beim nächsten advance()
+    /// ein Platz ohne lebendes Partikel - die Grafikkarte übersetzt die Pipeline, gezeichnet wird nichts -> Anzahl
+    #[func]
+    fn warm_particles(&mut self, materials: VarArray, xform: Transform3D) -> i32 {
+        let Some(scenario) = self.scenario() else {
+            return 0;
+        };
+        let mut n = 0;
+        for v in materials.iter_shared() {
+            let Ok(m) = v.try_to::<Gd<Material>>() else {
+                continue;
+            };
+            let b = self.pbatch_of(&m, scenario);
+            self.pwarm_pending.push((b, xform));
+            n += 1;
+        }
+        n
+    }
+
+    /// G3: [GPU-Bündel, im letzten Bild gezeichnete Partikel-Plätze, Texel der Programm-Textur]
+    #[func]
+    fn gpu_stats(&self) -> PackedInt64Array {
+        PackedInt64Array::from(&[self.pbatches.len() as i64, self.last_pslots,
+            self.prog.as_ref().map(|p| p.data.len() as i64).unwrap_or(0)])
+    }
+
     /// Alle Instanzen beenden (Netze bleiben im Vorrat)
     #[func]
     fn clear(&mut self) {
@@ -547,6 +621,23 @@ impl FwGfxManager {
         self.batches.clear();
         self.by_material.clear();
         self.warm_pending.clear();
+        for b in self.pbatches.iter_mut() {
+            b.free();
+        }
+        self.pbatches.clear();
+        self.pb_by_material.clear();
+        self.pwarm_pending.clear();
+        if let Some(q) = self.quad_rid.take() {
+            RenderingServer::singleton().free_rid(q);
+        }
+        if let Some(p) = self.prog.as_mut() {
+            p.free();
+        }
+        self.prog = None;
+        if let Some(p) = self.emit.as_mut() {
+            p.free();
+        }
+        self.emit = None;
         self.templates.clear();
         self.by_hash.clear();
         self.insts.clear();
@@ -740,7 +831,8 @@ impl FwGfxManager {
         };
         self.templates.push(Template {
             path: path.to_string(), prog, end_ms, materials: None, elem_batch: Vec::new(), batch_quads: Vec::new(), in_use: 0,
-            radius: 0.0, learned_ms: 0.0, learn_need, trail_step_ms,
+            radius: 0.0, learned_ms: 0.0, learn_need, trail_step_ms, gpu: false, elem_pbatch: Vec::new(), prog_off: Vec::new(),
+            reach_frame: u64::MAX,
         });
         let t = self.templates.len() - 1;
         self.by_hash.insert(h, t);
@@ -781,12 +873,39 @@ impl FwGfxManager {
         };
         let mut elem_batch = Vec::new();
         let mut quads: Vec<(usize, usize)> = Vec::new();
-        // Vierecke je Element und Instanz: Decal 1 (Kreuz 102: 2), Partikel ihr Pool, Ring seine Segmente
+        // G3: Partikel-Elemente über die Grafikkarte - eigenes Bündel (MultiMesh) je Material, Block in der Programm-Textur
+        let gpu = self.gpu_particles;
+        let nd = self.templates[t].prog.decals.len();
+        let np = self.templates[t].prog.particles.len();
+        let mut elem_pbatch = Vec::new();
+        let mut prog_off = Vec::new();
+        if gpu {
+            for j in 0..np {
+                let Some(Some(m)) = mats.get(nd + j) else {
+                    elem_pbatch.push(None);
+                    prog_off.push(-1);
+                    continue;
+                };
+                let b = self.pbatch_of(m, scenario);
+                let block = gpu::particle_block(&self.templates[t].prog.particles[j]);
+                let pt = self.prog.get_or_insert_with(|| DataTex::new(PROG_W));
+                let off = pt.data.len();
+                pt.data.extend(block);
+                self.prog_dirty = true;
+                elem_pbatch.push(Some(b));
+                prog_off.push(off as i32);
+            }
+        }
+        // Vierecke je Element und Instanz: Decal 1 (Kreuz 102: 2), Partikel ihr Pool (auf der GPU: keine), Ring seine Segmente
         let per: Vec<usize> = self.templates[t].prog.decals.iter().map(|d| if d.kind == 102 { 2 } else { 1 })
-            .chain(self.templates[t].prog.particles.iter().map(|q| q.pool as usize))
+            .chain(self.templates[t].prog.particles.iter().map(|q| if gpu { 0 } else { q.pool as usize }))
             .chain(self.templates[t].prog.rings.iter().map(|r| if r.sects == 0 { ring::DEFAULT_SECTS } else { r.sects } as usize))
             .collect();
         for (i, q) in per.into_iter().enumerate() {
+            if gpu && i >= nd && i < nd + np {
+                elem_batch.push(None); // Partikel: GPU-Bündel
+                continue;
+            }
             let Some(Some(m)) = mats.get(i) else {
                 elem_batch.push(None);
                 continue;
@@ -805,7 +924,37 @@ impl FwGfxManager {
         let tpl = &mut self.templates[t];
         tpl.elem_batch = elem_batch;
         tpl.batch_quads = quads;
+        tpl.gpu = gpu;
+        tpl.elem_pbatch = elem_pbatch;
+        tpl.prog_off = prog_off;
         true
+    }
+
+    // G3: GPU-Bündel eines Partikel-Materials (neu im Szenario, mit den Daten-Texturen als Parameter)
+    fn pbatch_of(&mut self, m: &Gd<Material>, scenario: Rid) -> usize {
+        let key = m.instance_id().to_i64();
+        if let Some(b) = self.pb_by_material.get(&key) {
+            return *b;
+        }
+        let quad = *self.quad_rid.get_or_insert_with(gpu::quad_mesh);
+        self.pbatches.push(PBatch::new(m.clone(), scenario, quad));
+        self.created += 1;
+        let b = self.pbatches.len() - 1;
+        self.pb_by_material.insert(key, b);
+        self.set_data_params(b);
+        b
+    }
+
+    // G3: Programm-Textur und Emitter-Tabelle als Parameter eines Bündel-Materials
+    fn set_data_params(&self, b: usize) {
+        let mut rs = RenderingServer::singleton();
+        let m = self.pbatches[b].material.get_rid();
+        if let Some(t) = self.prog.as_ref().and_then(|p| p.tex.as_ref()) {
+            rs.material_set_param(m, "fw_prog", &t.get_rid().to_variant());
+        }
+        if let Some(t) = self.emit.as_ref().and_then(|p| p.tex.as_ref()) {
+            rs.material_set_param(m, "fw_emit", &t.get_rid().to_variant());
+        }
     }
 
     // Bündel eines Materials (neu im Szenario der Welt, wenn es noch keins gibt)
@@ -893,6 +1042,60 @@ impl FwGfxManager {
         self.add_demand(t, 1, false);
         self.templates[t].in_use -= 1;
         self.free_slots.push(i);
+    }
+
+    // G3: Emitter-Tabelle zusammensetzen (Kopf, Zeilen nach Bündeln, Lage-Geschichten), hochladen, Bündel zeichnen
+    fn flush_gpu(&mut self, rs: &mut Gd<RenderingServer>) -> i64 {
+        if self.pbatches.is_empty() {
+            return 0;
+        }
+        for (b, xf) in std::mem::take(&mut self.pwarm_pending) {
+            let pb = &mut self.pbatches[b];
+            // ein toter Platz (letzte Emission -1): der Shader läuft, zeichnet aber nichts
+            let o = xf.origin;
+            pb.rows.extend_from_slice(&[[pb.slots as f32, 0.0, 1.0, -1.0], [0.0, 0.0, -1.0, 0.0], [1.0, 0.0, 0.0, o.x],
+                [0.0, 1.0, 0.0, o.y], [0.0, 0.0, 1.0, o.z], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0]]);
+            pb.slots += 1;
+            pb.grow_bounds(o, 1.0);
+        }
+        if self.prog_dirty {
+            let pt = self.prog.get_or_insert_with(|| DataTex::new(PROG_W));
+            pt.upload(1);
+            self.prog_dirty = false;
+        }
+        let em = self.emit.get_or_insert_with(|| DataTex::new(EMIT_W));
+        em.data.clear();
+        em.data.push([0.0; 4]);
+        let mut first = Vec::with_capacity(self.pbatches.len());
+        let mut row = 0usize;
+        for b in &self.pbatches {
+            first.push(row);
+            em.data.extend_from_slice(&b.rows);
+            row += b.rows.len() / EMIT_ROW;
+        }
+        em.data[0][0] = em.data.len() as f32;
+        em.data.extend_from_slice(&self.trail_data);
+        em.upload(1);
+        let replaced = em.replaced || self.prog.as_ref().map(|p| p.replaced).unwrap_or(false);
+        if replaced {
+            for b in 0..self.pbatches.len() {
+                self.set_data_params(b);
+            }
+            if let Some(e) = self.emit.as_mut() {
+                e.replaced = false;
+            }
+            if let Some(p) = self.prog.as_mut() {
+                p.replaced = false;
+            }
+        }
+        let mut draws = 0;
+        let mut slots = 0;
+        for (k, b) in self.pbatches.iter_mut().enumerate() {
+            slots += b.slots as i64;
+            draws += b.flush(rs, first[k]);
+        }
+        self.last_pslots = slots;
+        draws
     }
 
     // RenderingServer-Licht für ein Licht-Element (aus dem Vorrat derselben Lichtart oder neu), Werte wie create_id_130.gd
@@ -1028,9 +1231,12 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
         }
         batches[*b].push(quad, &world);
     }
-    // Partikel (C2a): Vierecke schon in Weltkoordinaten
+    // Partikel (C2a): Vierecke schon in Weltkoordinaten (mit GPU-Partikeln, G3: emit_rows)
     let nd = tpl.prog.decals.len();
     for (j, part) in tpl.prog.particles.iter().enumerate() {
+        if tpl.gpu {
+            break;
+        }
         let Some(Some(b)) = tpl.elem_batch.get(nd + j) else {
             continue;
         };
@@ -1066,6 +1272,83 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
     ext
 }
 
+// G3: je aktivem Partikel-Element der Instanz eine Zeile der Emitter-Tabelle in sein Bündel (Aufbau: gpu.rs), dazu einmal
+// die Lage-Geschichte; reach = Radius der Hülle in der Welt
+#[allow(clippy::too_many_arguments)]
+fn emit_rows(tpl: &Template, pbatches: &mut [PBatch], trail_data: &mut Vec<[f32; 4]>, time_ms: f64, once: bool, alpha: f64,
+             fading: bool, world: &Transform3D, trail: Option<&Trail>, reach: f32) {
+    let gfx_alpha = (alpha * tpl.prog.default_alpha as f64) as f32;
+    if gfx_alpha <= HIDE_ALPHA {
+        return;
+    }
+    let global_loop = if once { NO_LOOP_MS } else { tpl.prog.global_loop };
+    let g_scale = world.basis.col_a().length();
+    let rows = world.basis.rows;
+    let o = world.origin;
+    let mut trail_at: Option<(f32, f32)> = None; // (lokaler Versatz, Proben)
+    for (j, part) in tpl.prog.particles.iter().enumerate() {
+        let Some(Some(b)) = tpl.elem_pbatch.get(j) else {
+            continue;
+        };
+        if fading && part.has(EL_NO_FADE) {
+            continue;
+        }
+        let v_time = eval::elem_time(part.start, part.total, part.repeat, part.delay, time_ms as f32, global_loop);
+        let t_now = ((v_time - part.start) * 0.001).max(0.0);
+        let active = part.has(EL_ENDLESS) || (v_time >= part.start && v_time <= part.total);
+        if !(part.pa(PA_EMIT) && active && part.pool > 0 && part.rate > 0.0 && part.ttl > 0.0) {
+            continue;
+        }
+        let mut emitted = (t_now * part.rate + 0.0001).floor();
+        if part.quota > 0.0 {
+            emitted = emitted.min(part.quota);
+        }
+        if emitted < 1.0 {
+            continue;
+        }
+        let (toff, tn) = match (trail, part.pa(crate::program::PA_BIND)) {
+            (Some(tr), false) if tr.n > 1 => *trail_at.get_or_insert_with(|| {
+                let at = trail_data.len() as f32;
+                for k in 1..tr.n {
+                    trail_data.push([tr.off[k][0], tr.off[k][1], tr.off[k][2], tr.age[k]]);
+                    trail_data.push(tr.rot[k]);
+                }
+                (at, tr.n as f32)
+            }),
+            _ => (-1.0, 0.0),
+        };
+        let en = peval::emitter_state(part, t_now);
+        let pb = &mut pbatches[*b];
+        pb.rows.extend_from_slice(&[
+            [pb.slots as f32, tpl.prog_off[j] as f32, part.pool as f32, toff],
+            [v_time, t_now, emitted - 1.0, gfx_alpha],
+            [rows[0].x, rows[0].y, rows[0].z, o.x],
+            [rows[1].x, rows[1].y, rows[1].z, o.y],
+            [rows[2].x, rows[2].y, rows[2].z, o.z],
+            [en.pos[0], en.pos[1], en.pos[2], en.scale],
+            en.rot,
+            [en.rad, en.alpha, g_scale, tn],
+        ]);
+        pb.slots += part.pool as usize;
+        pb.grow_bounds(o, reach);
+    }
+}
+
+// G3: weiteste Partikel-Ecke vom Ursprung der GFX (Raum der GFX), auf dem Prozessor - nur zum Lernen der Reichweite
+fn particle_reach(tpl: &Template, time_ms: f64, once: bool, world: &Transform3D, scale: f32, trail: Option<&Trail>) -> f32 {
+    let global_loop = if once { NO_LOOP_MS } else { tpl.prog.global_loop };
+    let mut ext = 0.0f32;
+    let g = scale.max(0.000001);
+    for part in &tpl.prog.particles {
+        let quad = part.width.max(part.height) * if part.pa(PA_3D) { 1.0 } else { world.basis.col_a().length() / g };
+        peval::for_each_particle(part, time_ms as f32, global_loop, trail, &mut |_e, _age, _t, _v, pt| {
+            let d = (pt.pos[0] * pt.pos[0] + pt.pos[1] * pt.pos[1] + pt.pos[2] * pt.pos[2]).sqrt();
+            ext = ext.max(d + quad * pt.size.abs() * pt.k_scale.abs());
+        });
+    }
+    ext
+}
+
 // G7: Lage in die Geschichte, wenn seit der neuesten Probe step_ms GFX-Zeit vergangen sind (oder die Zeit zurücksprang)
 fn record(hist: &mut Vec<(f64, Transform3D)>, now: f64, world: Transform3D, step_ms: f64) {
     match hist.first() {
@@ -1080,6 +1363,9 @@ fn record(hist: &mut Vec<(f64, Transform3D)>, now: f64, world: Transform3D, step
 // G7: Geschichte im Raum von jetzt (inverse(jetzt) * damals: Drehung ohne Maßstab, Versatz) wie gfx_world_trail.gd
 fn relative_trail(hist: &[(f64, Transform3D)], now: f64, world: &Transform3D, out: &mut Trail) {
     out.clear();
+    if hist.iter().all(|(_, xf)| xf == world) {
+        return; // stand die ganze Zeit still: keine Geschichte nötig (wie gebunden)
+    }
     let inv = world.affine_inverse();
     for (t, xf) in hist {
         let age = ((now - *t) / 1000.0) as f32;
