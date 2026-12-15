@@ -169,6 +169,13 @@ an editor plugin that reads the original game data, plus a playable client/serve
   9.4 → 8.7 ms. Since the GPU figure animation (W5) that is 7.3 → 6.1 ms and 9.9 → 8.7 ms. On screen the GPU particles
   match the CPU particles within 0.34/255 on average (0.75 for heat-haze particles). The manager can still compute them on
   the CPU (`gpu_particles = false`).
+- Effect containers (`200`, an effect that plays another effect file) now run in the native runtime. Each container starts
+  a child instance of its sub-effect; every frame the parent sets its position, time and alpha from the container's
+  keypoints, like the node effects (loop flag, play speed, repeat pauses, up to four levels deep, no cycles). The export
+  keeps an effect only if all its sub-effects are native too. 5,143 of the 17,424 effects now run fully native (before
+  4,717), 343 of the 1,730 skill effects (before 281). On screen the containers match the node effects within 0.19/255 on
+  average. Port Kalaires does not get faster: the effects on its NPCs are held back by other element types, mostly
+  particles that carry copies of a sub-effect (`DummyEle`).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
