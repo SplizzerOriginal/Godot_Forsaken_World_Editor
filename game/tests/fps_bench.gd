@@ -482,8 +482,7 @@ func _gfx_table(w) -> void:
 					where = "Figur"
 					break
 				p = p.get_parent()
-			var probs: PackedStringArray = FwGfx.compile_path(path).get("problems", PackedStringArray()) if not path.begins_with("(") else PackedStringArray()
-			rows[path] = [0, 0, where, probs[0] if not probs.is_empty() else "-"]
+			rows[path] = [0, 0, where, _gfx_reason(path) if not path.begins_with("(") else "-"]
 		rows[path][0] += 1
 		rows[path][1] += head.find_children("*", "", true, false).size() + 1
 	var keys = rows.keys()
@@ -492,6 +491,19 @@ func _gfx_table(w) -> void:
 		keys.reduce(func(acc, k): return acc + rows[k][0], 0)])
 	for k in keys.slice(0, TOP_SCRIPTS):
 		_out("  %-44s %4d %6s  %-5s %s" % [k, rows[k][0], _int(rows[k][1]), rows[k][2], rows[k][3]])
+
+# Erster Grund, warum eine GFX nicht nativ läuft; bei Containern (200) der erste Grund der ersten nicht nativen Unter-GFX
+func _gfx_reason(path: String, depth: int = 0) -> String:
+	var c: Dictionary = FwGfx.compile_path(path)
+	var probs: PackedStringArray = c.get("problems", PackedStringArray())
+	if not probs.is_empty():
+		return probs[0]
+	if depth < 4:
+		for sub in c.get("subs", PackedStringArray()):
+			var why = _gfx_reason(sub, depth + 1)
+			if why != "-":
+				return "Container -> %s: %s" % [str(sub).get_file(), why]
+	return "-"
 
 # Tabelle der Skript-Dateien: Knoten / takten / Physik, die TOP_SCRIPTS ersten und der Rest; bei Skripten ohne eigene Datei
 # ein Knoten als Beispiel
