@@ -54,6 +54,14 @@ fn element_times(e: &Element) -> (f32, f32, bool) {
     (start, total, endless)
 }
 
+// Kamerawackeln, das nie wirkt: das Rauschen des Kopfs (CtrlType 112) endet bei EndTime 0 s, die GFX-Zeit ist beim ersten
+// Wackel-Takt aber schon >= 2 ms (A3DGFXEx::TickAnimation: GFX_MIN_TICK_TIME, dann A3DGFXKeyPointCtrlBase::Tick: t <= EndTime) -
+// z.B. die Fensterlichter 窗户框子光 der Städte
+fn shake_never(h: &Block) -> bool {
+    let end = f(h, "EndTime", -1.0);
+    end >= 0.0 && end < 0.002 && f(h, "StartTime", 0.0) <= end
+}
+
 pub fn compile(src: &str) -> Compiled {
     let gfx = text::parse(src);
     compile_parsed(&gfx)
@@ -73,6 +81,10 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
     for (key, what) in [("FaceToViewer", "zur Kamera drehen"), ("FadeByDist", "Ausblenden nach Abstand"),
         ("ShakeCam", "Kamerawackeln"), ("NoChangeDir", "feste Richtung")] {
         if h.get(key).map(|v| text::to_int(v) != 0).unwrap_or(false) {
+            if key == "ShakeCam" && shake_never(h) {
+                notes.push("Kopf: ShakeCam mit EndTime 0 - wackelt nie (wie im Original)".to_string());
+                continue;
+            }
             problems.push(format!("Kopf: {} ({}) noch nicht nativ", key, what));
         }
     }
@@ -99,6 +111,18 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             }
             continue;
         }
+        if e.id == 130 {
+            if let Some(l) = compile_light(e, &label, &mut problems, &mut notes) {
+                p.lights.push(l);
+            }
+            continue;
+        }
+        if e.id == 140 {
+            if let Some(r) = compile_ring(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
+                p.rings.push(r);
+            }
+            continue;
+        }
         if !(100..=102).contains(&e.id) {
             problems.push(format!("{}: Element-Art {} noch nicht nativ", label, e.id));
             continue;
@@ -108,7 +132,36 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             None => {}
         }
     }
+    canonical_textures(&mut p);
     Compiled { program: p, problems, notes }
+}
+
+// Texturen in der Reihenfolge, in der das Paket sie liest (Decals, Partikel, Ringe; pack.rs program) - sonst gäbe eine GFX mit
+// einem Partikel vor einem Decal nach der Rundreise eine andere Reihenfolge (gleiche Verweise, aber nicht gleich)
+fn canonical_textures(p: &mut Program) {
+    let old = std::mem::take(&mut p.textures);
+    let mut map: Vec<i32> = vec![-1; old.len()];
+    let mut take = |t: &mut i32, out: &mut Vec<String>| {
+        if *t >= 0 && (*t as usize) < old.len() {
+            let i = *t as usize;
+            if map[i] < 0 {
+                out.push(old[i].clone());
+                map[i] = (out.len() - 1) as i32;
+            }
+            *t = map[i];
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    for d in p.decals.iter_mut() {
+        take(&mut d.tex, &mut out);
+    }
+    for d in p.particles.iter_mut() {
+        take(&mut d.tex, &mut out);
+    }
+    for d in p.rings.iter_mut() {
+        take(&mut d.tex, &mut out);
+    }
+    p.textures = out;
 }
 
 fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems: &mut Vec<String>,
@@ -116,9 +169,6 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
     let d0 = &e.data;
     let n_before = problems.len();
     let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
-    if truthy("Warp") {
-        problems.push(format!("{}: Warp (Hitzeflimmern) noch nicht nativ", label));
-    }
     if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
         problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
     }
@@ -156,14 +206,21 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
     let total = if total0 <= start && !endless { start + 3000.0 } else { total0 };
 
     // Mischen: DestBlend 2 / 4 = additiv, SrcBlend 2 (ONE) zählt Alpha nicht (gfx_parser.gd apply_src_blend)
+    // Warp: immer Alpha-Mischen (gfx_parser.gd warp_fragment: gezeigt wird nur das verschobene Bild)
+    let warp = truthy("Warp");
     let dest = d0.get("DestBlend").unwrap_or("");
-    let blend_add = dest == "2" || dest == "4";
+    let blend_add = (dest == "2" || dest == "4") && !warp;
     let src_one = d0.get("SrcBlend").unwrap_or("5").trim() == "2";
 
     // Zeichenrang wie gfx_parser.gd element_priority: Ebene * 25 + Platz in der Datei
     let layer = d0.get("RenderLayer").map(|v| text::to_int(v) as i32).unwrap_or(0);
     let rank = LAYER_RANK.iter().find(|(l, _)| *l == layer).map(|(_, r)| *r).unwrap_or(0);
-    let priority = (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX);
+    // Warp zuerst (WARP_PRIORITY), die übrigen GFX darüber - sonst deckte er sie mit dem bloßen Hintergrund zu
+    let priority = if warp {
+        PRIORITY_MIN
+    } else {
+        (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX)
+    };
 
     let tex = match d0.get("TexFile") {
         Some(t) if !t.is_empty() => {
@@ -198,6 +255,7 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
             | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
             | bit(total0 <= start && !endless, EL_ZERO_SPAN)
             | bit(truthy("MatchSurface"), EL_SURFACE)
+            | bit(warp, EL_WARP)
             | bit(truthy("SurfaceUseParentDir"), EL_SURFACE_PARENT_DIR),
         start,
         total,
@@ -348,6 +406,225 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
 }
 
 
+// ---------------------------------------------------------------------------------------------------------------- Licht
+
+// Licht 130 (G8a) wie create_id_130.gd build_light_node: Typ, Reichweite, D3D-Dämpfung -> Godot (gleicher Wert und gleiche
+// Steigung bei halber Range), Spot-Kegel, Glanz, Zeiten, Keypoints mit CtrlMethods (CtrlMethodCount je Keypoint)
+fn compile_light(e: &Element, label: &str, problems: &mut Vec<String>, notes: &mut Vec<String>) -> Option<Light> {
+    let d0 = &e.data;
+    let n_before = problems.len();
+    if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
+        problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
+    }
+    if !e.loose_ctrls.is_empty() {
+        problems.push(format!("{}: CtrlMethods ohne Keypoint noch nicht nativ", label));
+    }
+    let ctrls: Vec<&Ctrl> = e.all_ctrls();
+    if ctrls.iter().any(|c| c.ctype == 110) {
+        problems.push(format!("{}: CtrlType 110 (Pfad) noch nicht nativ", label));
+    }
+    if problems.len() > n_before {
+        return None;
+    }
+    if e.keypoints.is_empty() {
+        notes.push(format!("{}: Licht ohne Keypoints - leuchtet nie", label));
+        return None;
+    }
+    let kind = match d0.get("LightType").map(text::to_int).unwrap_or(1) {
+        2 => LI_SPOT,
+        3 => LI_DIRECTIONAL,
+        _ => LI_POINT,
+    };
+    let fd = |k: &str, def: f64| d0.get(k).map(|v| text::to_float(v) as f64).unwrap_or(def);
+    let range = fd("Range", 10.0);
+    let mut att = [
+        d0.nth("Attenuation0", 0).map(|v| text::to_float(v) as f64).unwrap_or(0.0),
+        d0.nth("Attenuation0", 1).map(|v| text::to_float(v) as f64).unwrap_or(0.1),
+        d0.nth("Attenuation0", 2).map(|v| text::to_float(v) as f64).unwrap_or(0.0),
+    ];
+    let inner_use = d0.get("InnerUse").map(text::to_bool).unwrap_or(false);
+    if inner_use {
+        att = [0.0, 6.0 / range.max(0.001), 0.0]; // A3DGFXElement::SkinModelRenderAtOnce
+    }
+    let d = (range * 0.5).max(0.001);
+    let denom = att[0] + att[1] * d + att[2] * d * d;
+    let (decay, energy) = if denom <= 0.000001 {
+        (0.0, 1.0)
+    } else {
+        let decay = (att[1] * d + 2.0 * att[2] * d * d) / denom;
+        (decay, d.powf(decay) / denom)
+    };
+    let falloff = fd("FallOff", 1.0);
+    let spot_att = if falloff <= 0.001 {
+        64.0
+    } else {
+        ((1.0 / (1.0 - 0.5f64.powf(falloff))).ln() / 2.0f64.ln()).clamp(0.01, 64.0)
+    };
+    let spec = d0.get("Specular").map(text::argb_int).unwrap_or([0.0; 4]);
+
+    // Zeiten wie _apply_time_settings (ohne Dauer: Start + 3000 ms)
+    let start = d0.get("StartTime").map(text::to_float).unwrap_or(0.0);
+    let mut total = start;
+    let mut endless = false;
+    for kp in &e.keypoints {
+        if let Some(ts) = kp.data.get("TimeSpan") {
+            let ts = text::to_float(ts);
+            if ts == -1.0 {
+                endless = true;
+            } else if ts > 0.0 {
+                total += ts;
+            }
+        }
+    }
+    let zero = total <= start && !endless;
+    if zero {
+        total = start + 3000.0;
+    }
+
+    let kps = keypoints_of(e);
+    Some(Light {
+        kind,
+        flags: bit(endless, EL_ENDLESS) | bit(zero, EL_ZERO_SPAN) | bit(!inner_use, LI_ALPHA_ENERGY),
+        start,
+        total,
+        repeat: d0.get("RepeatCount").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        delay: fd("RepeatDelay", 0.0) as f32,
+        range: range as f32,
+        decay: decay as f32,
+        energy: if kind == LI_DIRECTIONAL { 1.0 } else { energy as f32 },
+        specular: spec[0].max(spec[1]).max(spec[2]),
+        spot_angle: (fd("Phi", 90.0) * 0.5).clamp(0.01, 179.9) as f32,
+        spot_att: spot_att as f32,
+        keypoints: kps,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Ring
+
+// Keypoints mit ihren CtrlMethods (CtrlMethodCount je Keypoint, Werte wie particle_entry, 108 mit AlphaOnly) - wie
+// create_id_130.gd _build_keypoints / gfx_keypoint_shader.gd pack_data
+fn keypoints_of(e: &Element) -> Vec<KeyPoint> {
+    let ctrls: Vec<&Ctrl> = e.all_ctrls();
+    let mut kps: Vec<KeyPoint> = Vec::new();
+    let mut ci = 0;
+    for kp in &e.keypoints {
+        let k = &kp.data;
+        let dir = k.get("Direction").map(text::to_vec::<4>).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let dl = dir.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let mut out = KeyPoint {
+            span: k.get("TimeSpan").map(text::to_float).unwrap_or(0.0),
+            interp: k.get("InterpolateMode").map(text::to_int).unwrap_or(0).max(0) as u32,
+            pos: k.get("Position").map(text::to_vec::<3>).unwrap_or([0.0; 3]),
+            dir: if dl > 0.000001 { dir.map(|v| v / dl) } else { [0.0, 0.0, 0.0, 1.0] },
+            color: text::argb_int(k.get("Color").unwrap_or("-1")),
+            scale: k.get("Scale").map(text::to_float).unwrap_or(1.0),
+            rad: k.get("Rad_2D").map(text::to_float).unwrap_or(0.0),
+            ctrls: Vec::new(),
+        };
+        let n = k.get("CtrlMethodCount").map(text::to_int).unwrap_or(0).max(0) as usize;
+        for _ in 0..n {
+            if let Some(c) = ctrls.get(ci) {
+                if let Some(en) = particle_entry(c, 0.0, 0.0, false, true) {
+                    out.ctrls.push(en);
+                }
+            }
+            ci += 1;
+        }
+        kps.push(out);
+    }
+    kps
+}
+
+// Ring 140 (G8a) wie create_id_140.gd: Form (Radius, Height, Pitch, Sects, OrgAtCenter, NoRadScale / NoHeiScale), Mischen,
+// Zeichenrang, Tiefentest, Bildfolge / Kacheln, Zeiten, Keypoints
+#[allow(clippy::too_many_arguments)]
+fn compile_ring(e: &Element, idx: usize, p: &mut Program, label: &str, problems: &mut Vec<String>, notes: &mut Vec<String>,
+    head: &Block) -> Option<Ring> {
+    let d0 = &e.data;
+    let n_before = problems.len();
+    let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
+    if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
+        problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
+    }
+    if d0.get("ShaderFile").map(|v| !v.is_empty()).unwrap_or(false) || !e.ps_consts.is_empty() {
+        problems.push(format!("{}: Pixel-Shader (ShaderFile / PSConst) noch nicht nativ", label));
+    }
+    if !e.loose_ctrls.is_empty() || !e.affectors.is_empty() {
+        problems.push(format!("{}: Affektoren / CtrlMethods ohne Keypoint noch nicht nativ", label));
+    }
+    if e.all_ctrls().iter().any(|c| c.ctype == 110) {
+        problems.push(format!("{}: CtrlType 110 (Pfad) noch nicht nativ", label));
+    }
+    if problems.len() > n_before {
+        return None;
+    }
+    if truthy("IsDummy") {
+        notes.push(format!("{}: IsDummy - nicht gezeichnet", label));
+        return None;
+    }
+    if e.keypoints.is_empty() {
+        notes.push(format!("{}: Ring ohne Keypoints - nicht gezeichnet", label));
+        return None;
+    }
+    let (start, total0, endless) = element_times(e);
+    let total = if total0 <= start && !endless { start + 3000.0 } else { total0 };
+    let warp = truthy("Warp");
+    let dest = d0.get("DestBlend").unwrap_or("");
+    let blend_add = (dest == "2" || dest == "4") && !warp;
+    let src_one = d0.get("SrcBlend").unwrap_or("5").trim() == "2";
+    let layer = d0.get("RenderLayer").map(|v| text::to_int(v) as i32).unwrap_or(0);
+    let rank = LAYER_RANK.iter().find(|(l, _)| *l == layer).map(|(_, r)| *r).unwrap_or(0);
+    let priority = if warp {
+        PRIORITY_MIN
+    } else {
+        (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX)
+    };
+    let tex = match d0.get("TexFile") {
+        Some(t) if !t.is_empty() => {
+            let t = t.to_string();
+            match p.textures.iter().position(|x| *x == t) {
+                Some(i) => i as i32,
+                None => {
+                    p.textures.push(t);
+                    (p.textures.len() - 1) as i32
+                }
+            }
+        }
+        _ => -1,
+    };
+    let z_on = d0.get("ZEnable").map(text::to_bool).unwrap_or(true) && !head.get("2DRender").map(text::to_bool).unwrap_or(false);
+    let sects = d0.get("Sects").map(text::to_int).unwrap_or(0);
+    Some(Ring {
+        priority,
+        tex,
+        flags: bit(blend_add, EL_BLEND_ADD)
+            | bit(src_one, EL_SRC_ONE)
+            | bit(endless, EL_ENDLESS)
+            | bit(truthy("TileMode"), EL_TILE)
+            | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
+            | bit(total0 <= start && !endless, EL_ZERO_SPAN)
+            | bit(!z_on, EL_NO_ZTEST)
+            | bit(warp, EL_WARP),
+        rflags: bit(d0.get("OrgAtCenter").map(text::to_bool).unwrap_or(true), RI_ORG_CENTER)
+            | bit(truthy("NoRadScale"), RI_NO_RAD_SCALE)
+            | bit(truthy("NoHeiScale"), RI_NO_HEI_SCALE),
+        start,
+        total,
+        repeat: d0.get("RepeatCount").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        delay: d0.get("RepeatDelay").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        radius: f(d0, "Radius", 0.0),
+        height: f(d0, "Height", 0.0),
+        pitch: f(d0, "Pitch", 0.0),
+        sects: if sects <= 0 { 0 } else { sects as u32 },
+        tex_row: d0.get("TexRow").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        tex_col: d0.get("TexCol").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        tex_interval: d0.get("TexInterval").map(|v| text::to_int(v) as f32).unwrap_or(50.0),
+        speed1: d0.nth("TexSpeed", 0).map(text::to_float).unwrap_or(0.0),
+        speed2: d0.nth("TexSpeed", 1).map(text::to_float).unwrap_or(0.0),
+        keypoints: keypoints_of(e),
+    })
+}
+
 // ---------------------------------------------------------------------------------------------------------------- Partikel
 
 // String::hash von Godot (djb2 über die Zeichen) - Random_Seed = hash(Knotenname) & 0xFFFF (create_id_120.gd)
@@ -472,9 +749,6 @@ fn compile_particle(e: &Element, idx: usize, p: &mut Program, label: &str, probl
     let d0 = &e.data;
     let n_before = problems.len();
     let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
-    if truthy("Warp") {
-        problems.push(format!("{}: Warp (Hitzeflimmern) noch nicht nativ", label));
-    }
     if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
         problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
     }
@@ -505,12 +779,19 @@ fn compile_particle(e: &Element, idx: usize, p: &mut Program, label: &str, probl
 
     let (start, total0, endless) = element_times(e);
     let total = if total0 <= start && !endless { start + 3000.0 } else { total0 };
+    // Warp: immer Alpha-Mischen (gfx_parser.gd warp_fragment: gezeigt wird nur das verschobene Bild)
+    let warp = truthy("Warp");
     let dest = d0.get("DestBlend").unwrap_or("");
-    let blend_add = dest == "2" || dest == "4";
+    let blend_add = (dest == "2" || dest == "4") && !warp;
     let src_one = d0.get("SrcBlend").unwrap_or("5").trim() == "2";
     let layer = d0.get("RenderLayer").map(|v| text::to_int(v) as i32).unwrap_or(0);
     let rank = LAYER_RANK.iter().find(|(l, _)| *l == layer).map(|(_, r)| *r).unwrap_or(0);
-    let priority = (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX);
+    // Warp zuerst (WARP_PRIORITY), die übrigen GFX darüber - sonst deckte er sie mit dem bloßen Hintergrund zu
+    let priority = if warp {
+        PRIORITY_MIN
+    } else {
+        (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX)
+    };
     let tex = match d0.get("TexFile") {
         Some(t) if !t.is_empty() => {
             let t = t.to_string();
@@ -555,7 +836,8 @@ fn compile_particle(e: &Element, idx: usize, p: &mut Program, label: &str, probl
             | bit(truthy("UVExchg"), EL_UV_EXCHG)
             | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
             | bit(total0 <= start && !endless, EL_ZERO_SPAN)
-            | bit(!z_on, EL_NO_ZTEST),
+            | bit(!z_on, EL_NO_ZTEST)
+            | bit(warp, EL_WARP),
         pflags: bit(b("IsBind", true), PA_BIND)
             | bit(b("ScaleNoOff", false), PA_SCALE_NO_OFF)
             | bit(b("3DParticle", false), PA_3D)

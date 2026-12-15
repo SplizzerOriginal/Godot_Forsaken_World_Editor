@@ -261,8 +261,10 @@ fn text_roundtrip() {
 
 #[test]
 fn refuses_unsupported() {
-    let warp = SAMPLE.replace("Warp: 0", "Warp: 1");
-    assert!(!compile(&warp).problems.is_empty());
+    // Warp (G8a): übersetzt, Alpha-Mischen und ganz vorn gezeichnet
+    let warp = compile(&SAMPLE.replace("Warp: 0", "Warp: 1"));
+    assert!(warp.problems.is_empty(), "{:?}", warp.problems);
+    assert!(warp.program.decals.iter().any(|d| d.has(EL_WARP) && !d.has(EL_BLEND_ADD) && d.priority == -128));
     let other = SAMPLE.replace("GFXELEMENTID: 101", "GFXELEMENTID: 150");
     assert!(compile(&other).problems.iter().any(|p| p.contains("150")));
 }
@@ -437,4 +439,116 @@ fn particles() {
 fn particle_hashes() {
     assert_eq!(crate::compile::godot_hash(""), 5381);
     assert_eq!(crate::compile::godot_hash("a"), 5381 * 33 + 97);
+}
+
+// G8a: Licht 130, Ring 140, Kamerawackeln ohne Dauer
+const LIGHT_RING: &str = "MOXTVersion: 51
+DedaultScale: 1.000000
+PlaySpeed: 1.000000
+DefaultAlpha: 1.000000
+ShakeCam: 1
+CtrlType: 112
+StartTime: 0.000000
+EndTime: 0.000000
+Amplitude: 1.000000
+2DRender: 0
+GFXELEMENTCOUNT: 2
+GFXELEMENTID: 130
+Name: L
+RepeatCount: 1
+RepeatDelay: 0
+LightType: 1
+Range: 1.000000
+Attenuation0: 0.000000
+Attenuation0: 0.100000
+Attenuation0: 0.000000
+Specular: -16777216
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: -1
+Position: 0.000000, -0.400000, 0.000000
+Color: 855617809
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 1
+CtrlType: 105
+StartTime: 0.000000
+EndTime: -1.000000
+ColorDelta: 0, 0, 0, 51
+GFXELEMENTID: 140
+Name: R
+SrcBlend: 5
+DestBlend: 2
+RepeatCount: 1
+RepeatDelay: 0
+TexFile: 光效\\环.dds
+ZEnable: 1
+TexRow: 1
+TexCol: 1
+TexInterval: 50
+Warp: 0
+TileMode: 0
+RenderLayer: 0
+Radius: 2.000000
+Height: 1.000000
+Pitch: 0.000000
+Sects: 8
+OrgAtCenter: 1
+NoRadScale: 0
+NoHeiScale: 0
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: 1000
+Position: 0.000000, 0.000000, 0.000000
+Color: -1
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 0
+";
+
+#[test]
+fn lights_and_rings() {
+    let c = compile(LIGHT_RING);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    assert!(c.notes.iter().any(|n| n.contains("wackelt nie")), "{:?}", c.notes);
+    let p = &c.program;
+    assert_eq!((p.lights.len(), p.rings.len()), (1, 1));
+    let l = &p.lights[0];
+    // Range 1, Dämpfung (0, 0.1, 0): bei d = 0,5 gleicher Wert und Steigung -> decay 1, Energie 0,5 / 0,05 = 10
+    assert!((l.decay - 1.0).abs() < 1e-6 && (l.energy - 10.0).abs() < 1e-4, "{} {}", l.decay, l.energy);
+    assert!(l.has(LI_ALPHA_ENERGY) && l.has(EL_ENDLESS) && l.kind == LI_POINT);
+    let back = pack::read_single(&pack::single(p)).expect("lesbar");
+    assert_eq!(&back, p);
+    // Farbe 855617809 = 0x32 FF B1 11 (A R G B); 105 hebt Alpha um 51 / 255 je s
+    let st = crate::kpeval::light_state(l, 1000.0, p.global_loop as f64);
+    assert!(st.on);
+    assert!((st.color[0] - 1.0).abs() < 1e-6 && (st.color[2] - 17.0 / 255.0).abs() < 1e-6);
+    assert!((st.energy - 10.0 * (0x32 as f64 / 255.0 + 51.0 / 255.0) * 2.0).abs() < 1e-3, "{}", st.energy);
+    assert!((st.origin[1] + 0.4).abs() < 1e-6);
+    // Ring: 8 Segmente, unten Radius 2 auf Y -0,5, oben auf +0,5; nach dem Ende (1000 ms) unsichtbar
+    let r = &p.rings[0];
+    let mut q = Quad::default();
+    let mut n = 0;
+    crate::ring::ring_quads(r, 500.0, p.global_loop, 1.0, &mut q, &mut |qd: &Quad| {
+        n += 1;
+        let b = qd.pos[0];
+        assert!(((b[0] * b[0] + b[2] * b[2]).sqrt() - 2.0).abs() < 1e-5 && (b[1] + 0.5).abs() < 1e-6, "{:?}", b);
+        assert!((qd.pos[1][1] - 0.5).abs() < 1e-6 && qd.uv[0][1] == 1.0 && qd.uv[1][1] == 0.0);
+    });
+    assert_eq!(n, 8);
+    let mut late = 0;
+    crate::ring::ring_quads(r, 1500.0, 1.0e9, 1.0, &mut q, &mut |_q: &Quad| late += 1);
+    assert_eq!(late, 0);
+    // jedes Byte des Pakets verfälscht oder abgeschnitten: Fehler oder gültig, nie ein Absturz
+    let bytes = pack::single(p);
+    for i in 0..bytes.len() {
+        let mut x = bytes.clone();
+        x[i] ^= 0x5a;
+        let _ = pack::read_single(&x);
+        let _ = pack::read_single(&bytes[..i]);
+    }
 }

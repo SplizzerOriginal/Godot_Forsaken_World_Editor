@@ -25,12 +25,14 @@ use godot::prelude::*;
 pub mod compile;
 pub mod draw;
 pub mod eval;
+pub mod kpeval;
 pub mod manager;
 pub mod model;
 pub mod peval;
 pub mod pack;
 pub mod player;
 pub mod program;
+pub mod ring;
 pub mod text;
 
 struct FwGfx;

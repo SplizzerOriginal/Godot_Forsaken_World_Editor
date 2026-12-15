@@ -20,6 +20,7 @@ pub const EL_ZERO_SPAN: u32 = 8192; // Keypoints ohne Dauer (total ist dann Star
 pub const EL_SURFACE: u32 = 16384; // MatchSurface: liegt auf dem Boden (Ebene XZ der GFX) statt in der Ebene der Keypoint-Richtung
 pub const EL_SURFACE_PARENT_DIR: u32 = 32768; // SurfaceUseParentDir: Drehung auf dem Boden aus der Keypoint-Richtung
 pub const EL_NO_ZTEST: u32 = 65536; // ZEnable 0 (Partikel; mit 2DRender der GFX)
+pub const EL_WARP: u32 = 131072; // Warp 1 (Hitzeflimmern): Textur verschiebt das Bild dahinter (gfx_parser.gd warp_fragment)
 
 // Partikel (120 - 125, C2): Schalter aus der Datei (pflags)
 pub const PA_BIND: u32 = 1; // IsBind (fehlt: an)
@@ -35,6 +36,12 @@ pub const PA_RAND_TEX: u32 = 512; // InitRandomTexture
 pub const PA_ORIGIN: u32 = 1024; // Keypoint 0 hat Position (Emitter-Ursprung)
 pub const PA_AXIS: u32 = 2048; // ein Affector mit Achse (102 - 104) hat Pos: Achs-Versatz ungebundener Partikel
 pub const PA_EMIT: u32 = 4096; // Emitter_Enabled
+
+// Licht 130 (G8a): A3DLIGHTTYPE und Schalter
+pub const LI_POINT: u32 = 1;
+pub const LI_SPOT: u32 = 2;
+pub const LI_DIRECTIONAL: u32 = 3;
+pub const LI_ALPHA_ENERGY: u32 = 1 << 20; // Szenenlicht: Energie * Keypoint-Alpha * 2 (ohne InnerUse)
 
 // GlobalLoopTime beim Einmal-Abspielen: kein Neustart (gfx_data_node.gd NO_LOOP_MS)
 pub const NO_LOOP_MS: f32 = 1.0e9;
@@ -192,6 +199,97 @@ impl Particle {
     }
 }
 
+// Ende beim Einmal-Abspielen eines Elements (A3DGFXKeyPointSet: RepeatCount Durchläufe, RepeatDelay dazwischen)
+fn el_end_ms(flags: u32, start: f32, total: f32, repeat: f32, delay: f32) -> f32 {
+    if flags & EL_ENDLESS != 0 || repeat < 0.0 {
+        return f32::INFINITY;
+    }
+    if repeat == 0.0 {
+        return start;
+    }
+    let span = if flags & EL_ZERO_SPAN != 0 { 0.0 } else { total - start };
+    start + repeat * span + (repeat - 1.0) * delay.max(0.0)
+}
+
+// Keypoint mit seinen CtrlMethods (G8a, für Elemente mit CPU-Treiber wie gfx_keypoint_eval.gd; Werte der CtrlMethods wie
+// die Partikel-Einträge, compile.rs particle_entry, 108 mit AlphaOnly)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyPoint {
+    pub span: f32, // TimeSpan in ms, < 0 = endlos
+    pub interp: u32,
+    pub pos: [f32; 3],
+    pub dir: [f32; 4],
+    pub color: [f32; 4],
+    pub scale: f32,
+    pub rad: f32,
+    pub ctrls: Vec<CtrlEntry>,
+}
+
+// Licht 130 (G8a, A3DGFXLight wie create_id_130.gd / gfx_light_130.gd): ein RenderingServer-Licht je Instanz, Ort, Richtung
+// und Farbe je Bild aus den Keypoints (kpeval.rs). Dämpfung schon in Godot-Werte umgerechnet (decay, energy).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Light {
+    pub kind: u32,  // LI_POINT / LI_SPOT / LI_DIRECTIONAL
+    pub flags: u32, // EL_ENDLESS, EL_ZERO_SPAN, LI_ALPHA_ENERGY
+    pub start: f32,
+    pub total: f32,
+    pub repeat: f32,
+    pub delay: f32,
+    pub range: f32,
+    pub decay: f32,
+    pub energy: f32,
+    pub specular: f32,
+    pub spot_angle: f32, // Grad (halber Kegel)
+    pub spot_att: f32,
+    pub keypoints: Vec<KeyPoint>,
+}
+
+// Ring 140 (G8a, A3DGFXRing wie create_id_140.gd): Band um die Y-Achse aus Sects Vierecken, Lage / Farbe / Scale aus den
+// Keypoints (kpeval.rs, wie gfx_keypoint_shader.gd), Bildfolge bzw. Kacheln wie die Decals. Ein Viereck je Segment.
+pub const RI_ORG_CENTER: u32 = 1; // OrgAtCenter: Y von -Height/2 bis +Height/2 (sonst 0 bis Height)
+pub const RI_NO_RAD_SCALE: u32 = 2;
+pub const RI_NO_HEI_SCALE: u32 = 4;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ring {
+    pub priority: i32,
+    pub tex: i32,
+    pub flags: u32, // EL_* (Mischen, SrcBlend ONE, endlos, Kacheln, CanDoFadeOut, ohne Dauer, ohne Tiefentest, Warp)
+    pub rflags: u32, // RI_*
+    pub start: f32,
+    pub total: f32,
+    pub repeat: f32,
+    pub delay: f32,
+    pub radius: f32,
+    pub height: f32,
+    pub pitch: f32,
+    pub sects: u32,
+    pub tex_row: f32,
+    pub tex_col: f32,
+    pub tex_interval: f32,
+    pub speed1: f32,
+    pub speed2: f32,
+    pub keypoints: Vec<KeyPoint>,
+}
+
+impl Ring {
+    pub fn has(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+    pub fn end_ms(&self) -> f32 {
+        el_end_ms(self.flags, self.start, self.total, self.repeat, self.delay)
+    }
+}
+
+impl Light {
+    pub fn has(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+    pub fn end_ms(&self) -> f32 {
+        el_end_ms(self.flags, self.start, self.total, self.repeat, self.delay)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub global_loop: f32,
@@ -202,6 +300,8 @@ pub struct Program {
     pub textures: Vec<String>,
     pub decals: Vec<Decal>,
     pub particles: Vec<Particle>,
+    pub rings: Vec<Ring>,   // G8a: Elemente nach Decals und Partikeln (Materialien), dann die Lichter
+    pub lights: Vec<Light>, // G8a: ohne Material
 }
 
 impl Program {
@@ -212,6 +312,12 @@ impl Program {
             end = end.max(d.end_ms());
         }
         for d in &self.particles {
+            end = end.max(d.end_ms());
+        }
+        for d in &self.rings {
+            end = end.max(d.end_ms());
+        }
+        for d in &self.lights {
             end = end.max(d.end_ms());
         }
         if end >= 0.0 {
@@ -230,6 +336,16 @@ impl Program {
             }
         }
         for d in &self.particles {
+            if !d.has(EL_ENDLESS) {
+                end = end.max(d.total);
+            }
+        }
+        for d in &self.rings {
+            if !d.has(EL_ENDLESS) {
+                end = end.max(d.total);
+            }
+        }
+        for d in &self.lights {
             if !d.has(EL_ENDLESS) {
                 end = end.max(d.total);
             }

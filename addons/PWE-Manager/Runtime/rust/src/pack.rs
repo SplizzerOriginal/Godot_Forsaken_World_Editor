@@ -15,7 +15,9 @@
 //                      RepeatDelay, Keypoint 0 (Farbe 4, Richtung 4, Position 3, Scale), Anzahl Controller, Anzahl Bahnen),
 //                      dem Block der Art (Decals 100 - 102: DECAL_BODY Wörter) und den Controllern (CTRL_WORDS) / Bahnen
 //                      (ORBIT_WORDS) als Typ + Zahlen. Partikel 120 - 124 (Format 3, C2a): eigener Kopf (P_HEAD), Werte
-//                      (P_BODY), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS).
+//                      (P_BODY), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS). Lichter 130 (Format 4,
+//                      G8a): Kopf L_HEAD, je Keypoint KP_WORDS und seine CtrlMethods (CTRL_WORDS). Ringe 140 (Format 4):
+//                      Kopf R_HEAD, dann die Keypoints wie bei den Lichtern.
 // Die Laufzeit liest die Datei einmal ein; open() prüft nur Kopf und Verzeichnisse (keine GFX), eine GFX wird erst beim
 // ersten Abspielen aus ihrem festen Block gelesen (program(), kein Text, keine Suche). Eine andere Formatversion lehnt
 // open() mit klarer Meldung ab (kein Umbau zur Laufzeit); eine andere Prüfsumme des Übersetzers lädt, meldet aber, dass
@@ -26,7 +28,7 @@ use std::collections::HashMap;
 use crate::program::*;
 
 pub const MAGIC: &[u8; 4] = b"FWGX";
-pub const FORMAT: u32 = 3; // 1 = einzelne GFX (N2), 2 = nur Decals (X1); nicht mehr gelesen
+pub const FORMAT: u32 = 4; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a); nicht mehr gelesen
 
 pub const TEXT_PATH: u32 = 0; // Pfad eines Eintrags
 pub const TEXT_TEXTURE: u32 = 1;
@@ -40,6 +42,10 @@ const CTRL_WORDS: usize = 8 + 4 + 4 + 24;
 const ORBIT_WORDS: usize = 7 + 3 + 3;
 const P_HEAD: usize = 9; // Partikel: Art, Länge, Bits, Zeichenrang, Textur, StartTime, Ende, RepeatCount, RepeatDelay
 const P_BODY: usize = 63; // Partikel-Werte (write_particle) samt Anzahl Controller / Bahnen / Affectors
+const L_HEAD: usize = 15; // Licht (G8a): Art 130, Länge, Bits, Lichtart, Zeiten 4, Range, Decay, Energie, Glanz, Kegel 2, Keypoints
+const KP_WORDS: usize = 16; // Keypoint: TimeSpan, Interp, Pos 3, Richtung 4, Farbe 4, Scale, Rad_2D, Anzahl CtrlMethods
+const R_HEAD: usize = 20; // Ring (G8a): Art 140, Länge, Bits, Zeichenrang, Textur, Form-Bits, Zeiten 4, Radius, Height, Pitch,
+                          // Sects, Bildfolge 3, TexSpeed 2, Keypoints
 
 // Prüfsumme des Übersetzers: aus dem Quelltext von Leser, Übersetzer und Format beim Bau errechnet - ändert sich mit jeder
 // Änderung daran von selbst
@@ -182,8 +188,57 @@ fn write_particle(w: &mut W, p: &Program, d: &Particle, strings: &mut Strings) {
     w.set_u(start + 4, words as u32);
 }
 
+fn write_keypoints(w: &mut W, kps: &[KeyPoint]) {
+    w.u(kps.len() as u32);
+    for k in kps {
+        w.f(k.span);
+        w.u(k.interp);
+        w.fs(&k.pos);
+        w.fs(&k.dir);
+        w.fs(&k.color);
+        w.fs(&[k.scale, k.rad]);
+        w.u(k.ctrls.len() as u32);
+        for c in &k.ctrls {
+            write_ctrl(w, c);
+        }
+    }
+}
+
+fn write_ring(w: &mut W, p: &Program, d: &Ring, strings: &mut Strings) {
+    let start = w.0.len();
+    let tex = if d.tex >= 0 {
+        p.textures.get(d.tex as usize).map(|t| strings.add(t, TEXT_TEXTURE) as i32).unwrap_or(-1)
+    } else {
+        -1
+    };
+    w.u(140);
+    w.u(0); // Länge, unten gesetzt
+    w.u(d.flags);
+    w.i(d.priority);
+    w.i(tex);
+    w.u(d.rflags);
+    w.fs(&[d.start, d.total, d.repeat, d.delay, d.radius, d.height, d.pitch]);
+    w.u(d.sects);
+    w.fs(&[d.tex_row, d.tex_col, d.tex_interval, d.speed1, d.speed2]);
+    write_keypoints(w, &d.keypoints);
+    let words = (w.0.len() - start) / 4;
+    w.set_u(start + 4, words as u32);
+}
+
+fn write_light(w: &mut W, d: &Light) {
+    let start = w.0.len();
+    w.u(130);
+    w.u(0); // Länge, unten gesetzt
+    w.u(d.flags);
+    w.u(d.kind);
+    w.fs(&[d.start, d.total, d.repeat, d.delay, d.range, d.decay, d.energy, d.specular, d.spot_angle, d.spot_att]);
+    write_keypoints(w, &d.keypoints);
+    let words = (w.0.len() - start) / 4;
+    w.set_u(start + 4, words as u32);
+}
+
 fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
-    w.u((p.decals.len() + p.particles.len()) as u32);
+    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len()) as u32);
     w.u(p.head_flags);
     w.fs(&[p.global_loop, p.play_speed, p.default_alpha, p.default_scale, p.length_ms(), 0.0]);
     for d in &p.decals {
@@ -219,6 +274,12 @@ fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
     }
     for d in &p.particles {
         write_particle(w, p, d, strings);
+    }
+    for d in &p.rings {
+        write_ring(w, p, d, strings);
+    }
+    for d in &p.lights {
+        write_light(w, d);
     }
 }
 
@@ -452,6 +513,15 @@ impl Pack {
                 p.particles.push(d);
                 continue;
             }
+            if kind == 130 {
+                p.lights.push(read_light(&mut r, words)?);
+                continue;
+            }
+            if kind == 140 {
+                let d = self.read_ring(&mut r, words, &mut p, &mut local)?;
+                p.rings.push(d);
+                continue;
+            }
             if !(100..=102).contains(&kind) || words < EL_HEAD {
                 return Err(format!("Element-Art {} kennt diese Laufzeit nicht", kind));
             }
@@ -598,6 +668,36 @@ impl Pack {
         Ok(d)
     }
 
+    fn read_ring(&self, r: &mut R, words: usize, p: &mut Program, local: &mut HashMap<i32, i32>) -> Result<Ring, String> {
+        if words < R_HEAD {
+            return Err("Ring-Block zu kurz".to_string());
+        }
+        let mut d = Ring { flags: r.u()?, priority: r.i()?, ..Default::default() };
+        let tex = r.i()?;
+        d.tex = self.texture_of(tex, p, local)?;
+        d.rflags = r.u()?;
+        let v: [f32; 7] = r.fa()?;
+        d.start = v[0];
+        d.total = v[1];
+        d.repeat = v[2];
+        d.delay = v[3];
+        d.radius = v[4];
+        d.height = v[5];
+        d.pitch = v[6];
+        d.sects = r.u()?;
+        if d.sects > 4096 {
+            return Err(format!("Ring mit {} Segmenten", d.sects));
+        }
+        let t: [f32; 5] = r.fa()?;
+        d.tex_row = t[0];
+        d.tex_col = t[1];
+        d.tex_interval = t[2];
+        d.speed1 = t[3];
+        d.speed2 = t[4];
+        d.keypoints = read_keypoints(r, words, R_HEAD)?;
+        Ok(d)
+    }
+
     pub fn program_of(&self, path: &str) -> Result<Program, String> {
         match self.find(path) {
             Some(i) => self.program(i),
@@ -646,6 +746,59 @@ pub fn read_single(bytes: &[u8]) -> Result<Program, String> {
         return Err("Kompilat ist leer".to_string());
     }
     pack.program(0)
+}
+
+// Keypoints am Ende eines Blocks mit head Wörtern Kopf (Anzahl als letztes Wort des Kopfs); Länge geprüft
+fn read_keypoints(r: &mut R, words: usize, head: usize) -> Result<Vec<KeyPoint>, String> {
+    let nk = r.u()? as usize;
+    let mut used = head;
+    let mut out = Vec::new();
+    for _ in 0..nk {
+        used += KP_WORDS;
+        if used > words {
+            return Err("Keypoints passen nicht in den Block".to_string());
+        }
+        let mut k = KeyPoint { span: r.f()?, interp: r.u()?, ..Default::default() };
+        k.pos = r.fa()?;
+        k.dir = r.fa()?;
+        k.color = r.fa()?;
+        let sr: [f32; 2] = r.fa()?;
+        k.scale = sr[0];
+        k.rad = sr[1];
+        let nc = r.u()? as usize;
+        used += nc * CTRL_WORDS;
+        if used > words {
+            return Err("Keypoints passen nicht in den Block".to_string());
+        }
+        for _ in 0..nc {
+            k.ctrls.push(read_ctrl(r)?);
+        }
+        out.push(k);
+    }
+    if used != words {
+        return Err("Block mit Keypoints hat eine falsche Länge".to_string());
+    }
+    Ok(out)
+}
+
+fn read_light(r: &mut R, words: usize) -> Result<Light, String> {
+    if words < L_HEAD {
+        return Err("Licht-Block zu kurz".to_string());
+    }
+    let mut d = Light { flags: r.u()?, kind: r.u()?, ..Default::default() };
+    let v: [f32; 10] = r.fa()?;
+    d.start = v[0];
+    d.total = v[1];
+    d.repeat = v[2];
+    d.delay = v[3];
+    d.range = v[4];
+    d.decay = v[5];
+    d.energy = v[6];
+    d.specular = v[7];
+    d.spot_angle = v[8];
+    d.spot_att = v[9];
+    d.keypoints = read_keypoints(r, words, L_HEAD)?;
+    Ok(d)
 }
 
 fn read_ctrl(r: &mut R) -> Result<CtrlEntry, String> {
