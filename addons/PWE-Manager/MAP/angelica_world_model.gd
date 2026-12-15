@@ -9,10 +9,14 @@ extends Node3D
 # Wie oft: wie das Original (CECOrnamentMan: PlayActionByName mit den Durchläufen der .ecm) - endlose Aktionen immer
 # wieder, endliche (Meta action_loops der Szene, ecm_importer.gd) so oft wie die .ecm sagt, danach bleibt das letzte Bild
 # stehen. Ohne die Meta (älterer Import) endlos. Jedes Modell beginnt bis zu 1 s versetzt (pModel->Tick(rand() % 1000)).
+# Im Spiel auf der GPU (angelica_gpu_anim.gd, Performance-Fahrplan 4 W5): die Aktion einmal je Modell-Typ gebacken, je Bild
+# kein Prozessor mehr (vorher lief jeder AnimationPlayer immer, auch außerhalb des Bildes); im Editor und ohne passende
+# Materialien der AnimationPlayer.
 # Das Modell hängt als interner Knoten darunter und wird nicht mit der Map gespeichert.
 # ====================================================
 
 const ModelLight = preload("../ECM/angelica_model_light.gd")
+const GpuAnim = preload("../ECM/angelica_gpu_anim.gd")
 
 ## Importierte Szene der .ecm
 @export var Model_Scene: PackedScene:
@@ -35,6 +39,7 @@ var _player: AnimationPlayer = null
 var _anim: StringName = &""
 var _queued = false
 var _runs_left = -1 # Durchläufe der Aktion übrig (-1 = endlos)
+var _fig = null # GPU-Figur (angelica_gpu_anim.gd) oder null
 
 
 func _ready() -> void:
@@ -55,6 +60,7 @@ func _rebuild() -> void:
 		_model.queue_free()
 	_model = null
 	_player = null
+	_fig = null
 	_anim = &""
 	if Model_Scene == null:
 		return
@@ -84,6 +90,9 @@ func _rebuild() -> void:
 				_runs_left = randi_range(int(loops[n][0]), int(loops[n][1]))
 				_player.get_animation(_anim).loop_mode = Animation.LOOP_NONE
 			break
+	_fig = GpuAnim.adopt(_model, Model_Scene, [])
+	if _fig != null and _fig.play(String(_anim), 0.0, _runs_left, randf()):
+		return
 	_player.animation_finished.connect(_on_finished)
 	_player.play(_anim)
 	_player.advance(randf()) # versetzt wie das Original (Tick(rand() % 1000) gleich nach dem Start)
@@ -98,6 +107,16 @@ func _on_finished(_name: StringName) -> void:
 # AnimationPlayer des Modells (null ohne / vor dem Aufbau), z.B. für Tests und Messungen
 func animation_player() -> AnimationPlayer:
 	return _player
+
+# GPU-Figur des Modells (null: der AnimationPlayer spielt)
+func gpu_figure():
+	return _fig
+
+# Läuft die Aktion noch (GPU oder AnimationPlayer)?
+func playing() -> bool:
+	if _fig != null:
+		return _fig.is_playing()
+	return _player != null and _player.is_playing()
 
 func _find_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
