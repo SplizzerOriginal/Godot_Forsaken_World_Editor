@@ -319,6 +319,7 @@ var blocked_contacts = 0 # Routen-Sperren ohne Fortschritt wegen Kontakt mit der
 var escapes = 0 # Ausweichschritte der Autoroute an Gebäudewänden (route_escape.gd, Test)
 var load_times = {} # Betreten der Welt: Schritt -> ms seit dem vorigen (Performance-Fahrplan, Messung; Ausgabe "Welt: Laden")
 var _load_mark = 0
+var _load_begin = 0 # Beginn des Betretens (ms)
 var prewarmed = 0 # hinter dem Ladebildschirm vorgewärmte GFX-Szenen (nur GL, Test)
 var late_warmed = 0 # danach nachgewärmte GFX-Szenen (_warm_late, nur GL, Test)
 var _late_warm: Array = [] # [Knoten, Bilder übrig] der nachgewärmten GFX
@@ -388,7 +389,9 @@ func start(p_login, p_info: Dictionary, changing: bool = false) -> void:
 	_loading = _load_screen.dlg
 	aui.clear_background()
 	_load_mark = Time.get_ticks_msec()
+	_load_begin = _load_mark
 	load_times = {}
+	print("Welt: Laden beginnt (%s)" % ("Weltwechsel" if changing else "Betreten"))
 	var err = await _load()
 	if err != "":
 		_hide_loading()
@@ -983,11 +986,14 @@ func _load() -> String:
 	await get_tree().process_frame
 	return ""
 
-# Ladeschritt beendet: Dauer seit dem vorigen merken (load_times)
+# Ladeschritt beendet: Dauer seit dem vorigen merken (load_times) und sofort ausgeben - hängt das Laden (Laptop), zeigt das
+# Log den letzten fertigen Schritt (Docs/Laptop-Ladediagnose.sh); dazu der belegte Speicher des Prozesses
 func _lt(label: String) -> void:
 	var now = Time.get_ticks_msec()
 	load_times[label] = now - _load_mark
 	_load_mark = now
+	print("Welt: Ladeschritt %s - %d ms (seit Beginn %d ms, Speicher %d MB)" % [label, load_times[label], now - _load_begin,
+		OS.get_static_memory_usage() / 1048576])
 
 # HUD (bis zum Ende des Ladens unsichtbar: es liegt über dem Ladebildschirm)
 func _make_hud() -> void:
