@@ -36,6 +36,7 @@ pub const PA_RAND_TEX: u32 = 512; // InitRandomTexture
 pub const PA_ORIGIN: u32 = 1024; // Keypoint 0 hat Position (Emitter-Ursprung)
 pub const PA_AXIS: u32 = 2048; // ein Affector mit Achse (102 - 104) hat Pos: Achs-Versatz ungebundener Partikel
 pub const PA_EMIT: u32 = 4096; // Emitter_Enabled
+pub const PA_DUMMY: u32 = 8192; // DummyEle: statt Vierecken je Partikel eine Kopie der Unter-GFX des Dummy-Containers (dummy)
 
 // Licht 130 (G8a): A3DLIGHTTYPE und Schalter
 pub const LI_POINT: u32 = 1;
@@ -177,6 +178,7 @@ pub struct Particle {
     pub ctrls: Vec<CtrlEntry>,     // Emitter (Keypoint-CtrlMethods); 108 / 111: b = [Zeit 5, Count, Stufen, 0]
     pub orbits: Vec<OrbitEntry>,
     pub affectors: Vec<CtrlEntry>, // je Partikel nach Alter; 102 / 103: a = Pos, b = Achse; 108: b[3] = AlphaOnly
+    pub dummy: i32, // PA_DUMMY: Index des Dummy-Containers in Program.containers (-1: zeigt nichts)
 }
 
 impl Particle {
@@ -286,6 +288,10 @@ impl Ring {
 // Dummy-Container (nur an Partikeln, DummyEle) und Container ohne Pfad übersetzt compile.rs nicht (zeichnen nichts).
 pub const CO_LOOP: u32 = 1; // LoopFlag: Unter-GFX bei jeder Wiederholung neu starten
 pub const CO_OUT_COLOR: u32 = 2; // OutColor (Tönung durch die Keypoint-Farbe; wie bei den Knoten nicht umgesetzt)
+// Dummy-Container (DummyEle eines Partikel-Elements, gfx_dummy_particles.gd): selbst unsichtbar, keine Keypoints; je Partikel
+// eine Kopie der Unter-GFX (Lage / Größe / Flugrichtung des Partikels, Zeit = Alter * PlaySpeed, Alpha = Partikel-Alpha)
+pub const CO_DUMMY: u32 = 4;
+pub const CO_GSCALE: u32 = 8; // DummyUseGScale: Kopie zusätzlich mit dem Maßstab der GFX
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Container {
@@ -349,7 +355,7 @@ impl Program {
         for d in &self.lights {
             end = end.max(d.end_ms());
         }
-        for d in &self.containers {
+        for d in self.containers.iter().filter(|c| c.cflags & CO_DUMMY == 0) {
             end = end.max(d.end_ms());
         }
         if end >= 0.0 {
@@ -382,7 +388,7 @@ impl Program {
                 end = end.max(d.total);
             }
         }
-        for d in &self.containers {
+        for d in self.containers.iter().filter(|c| c.cflags & CO_DUMMY == 0) {
             if !d.has(EL_ENDLESS) {
                 end = end.max(d.total);
             }

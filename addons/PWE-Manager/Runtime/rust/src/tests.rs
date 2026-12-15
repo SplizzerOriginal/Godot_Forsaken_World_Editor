@@ -334,6 +334,19 @@ fn dump_all() {
     let with_c = refs.iter().zip(keep.iter()).filter(|((_, g), k)| **k && !g.containers.is_empty()).count();
     println!("Container: {} ohne native Unter-GFX heraus, {} ganz nativ bleiben (davon {} mit Containern)", gone.len(),
         keep.iter().filter(|k| **k).count(), with_c);
+    // DummyEle: Pools der nativen Dummy-Emitter (Kind-Instanzen je Platz)
+    let mut pools: Vec<(u32, &str)> = refs.iter().zip(keep.iter()).filter(|(_, k)| **k)
+        .flat_map(|((r, g), _)| g.particles.iter().filter(|q| q.pa(PA_DUMMY)).map(move |q| (q.pool, *r))).collect();
+    pools.sort();
+    let gfx_d = refs.iter().zip(keep.iter()).filter(|((_, g), k)| **k && g.particles.iter().any(|q| q.pa(PA_DUMMY))).count();
+    if !pools.is_empty() {
+        let q = |f: f32| pools[((pools.len() - 1) as f32 * f) as usize].0;
+        println!("DummyEle: {} GFX, {} Emitter, Pool Median {}, 90 % {}, größter {} ({})", gfx_d, pools.len(), q(0.5), q(0.9),
+            pools[pools.len() - 1].0, pools[pools.len() - 1].1);
+        for (n, r) in pools.iter().rev().take(6) {
+            println!("  Pool {} {}", n, r);
+        }
+    }
     // alle nativen GFX in ein Paket: öffnen, jede per Pfad finden, gleich zurück
     let refs: Vec<(&str, &Program)> = native.iter().map(|(p, g)| (p.as_str(), g)).collect();
     let t0 = std::time::Instant::now();
@@ -680,6 +693,47 @@ fn containers() {
     let chain = [("top.gfx", &sub), ("场景\\水\\B.gfx", &mid)];
     let mut keep = vec![true, true];
     assert_eq!(crate::compile::close_programs(&chain, &mut keep).len(), 2);
+}
+
+// DummyEle: Partikel mit Dummy-Container (Kopien der Unter-GFX an den Partikeln); Dummy mit Decal bleibt Knoten
+#[test]
+fn dummies() {
+    let dummy = "GFXELEMENTID: 200
+Name: D
+IsDummy: 1
+DummyUseGScale: 0
+GfxPath: 场景\\K.gfx
+PlaySpeed: 2.000000
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: -1
+Color: -1
+Scale: 1.000000
+CtrlMethodCount: 0
+";
+    let src = PARTICLE.replace("GFXELEMENTCOUNT: 1", "GFXELEMENTCOUNT: 2").replace("IsBind: 1\n", "IsBind: 1\nDummyEle: D\n")
+        + dummy;
+    let c = compile(&src);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    assert_eq!(p.containers.len(), 1);
+    let d = &p.containers[0];
+    assert!(d.cflags & CO_DUMMY != 0 && d.cflags & CO_GSCALE == 0 && d.play_speed == 2.0 && d.path == "场景\\K.gfx");
+    assert!(p.particles[0].pa(PA_DUMMY) && p.particles[0].dummy == 0);
+    assert_eq!(p.end_ms(), 2000.0, "Dummy-Container zählen nicht zum Ende");
+    assert_eq!(&pack::read_single(&pack::single(p)).expect("lesbar"), p);
+    // Dummy vor dem Partikel, ohne Pfad (zeigt nichts), Decal als Dummy (Problem)
+    let first = compile(&(PARTICLE.replace("GFXELEMENTCOUNT: 1", "GFXELEMENTCOUNT: 2").replace("MOXTVersion: 60\n", "")
+        .replace("IsBind: 1\n", "IsBind: 1\nDummyEle: D\n").replace("GFXELEMENTID: 123", &format!("{}GFXELEMENTID: 123", dummy))));
+    assert!(first.problems.is_empty() && first.program.particles[0].dummy == 0, "{:?}", first.problems);
+    let empty = compile(&src.replace("GfxPath: 场景\\K.gfx", "GfxPath: "));
+    assert!(empty.problems.is_empty() && empty.program.particles[0].dummy == -1 && empty.program.containers.is_empty());
+    let decal = compile(&src.replace("GFXELEMENTID: 200\nName: D", "GFXELEMENTID: 100\nName: D"));
+    assert!(decal.problems.iter().any(|x| x.contains("DummyEle mit Element-Art 100")), "{:?}", decal.problems);
+    // Schließen: ohne die Unter-GFX fällt die GFX heraus
+    let mut keep = vec![true];
+    assert_eq!(crate::compile::close_programs(&[("a.gfx", p)], &mut keep).len(), 1);
 }
 
 // Zeit je Partikel ohne Godot (nur mit FWGX_DUMP): Auswerten allein und mit Vierecken, für einige Partikel-GFX

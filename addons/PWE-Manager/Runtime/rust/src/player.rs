@@ -229,6 +229,8 @@ pub fn element_info(p: &Program, i: usize) -> VarDictionary {
             put(&mut d, "z_off", e.has(EL_NO_ZTEST));
             put(&mut d, "warp", e.has(EL_WARP));
             put(&mut d, "priority", e.priority as i64);
+            // DummyEle: zeichnet selbst nichts (Kopien der Unter-GFX an den Partikeln, nur im Manager) - kein Material
+            put(&mut d, "dummy", e.pa(crate::program::PA_DUMMY));
         }
         return d;
     }

@@ -102,11 +102,31 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
     }
     p.global_loop = if loop_ms <= 0.0 { 3000.0 } else { loop_ms };
 
+    // DummyEle (Partikel): Name des Dummy-Elements je Partikel-Element; nur Container gehen nativ (gfx_dummy_particles.gd
+    // "container"), die Kopien von Decals / Ringen / Modellen an den Partikeln bleiben Knoten
+    let dummy_of = |e: &Element| e.data.get("DummyEle").map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v != "0");
+    let find = |name: &str| gfx.elements.iter().find(|x| x.data.get("Name").map(|n| n.trim() == name).unwrap_or(false));
+    let mut dummy_names: Vec<String> = Vec::new(); // Dummy-Container in der Reihenfolge ihrer Elemente
+    let mut pending: Vec<(usize, String)> = Vec::new(); // (Partikel, Name des Dummys)
     for (idx, e) in gfx.elements.iter().enumerate() {
         let name = e.data.get("Name").unwrap_or("").to_string();
         let label = format!("Element {} ({}, {})", idx + 1, e.id, name);
         if PARTICLE_KINDS.contains(&e.id) {
-            if let Some(d) = compile_particle(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
+            let dummy = dummy_of(e);
+            if let Some(dn) = &dummy {
+                match find(dn) {
+                    Some(t) if t.id == 200 => {}
+                    Some(t) => problems.push(format!("{}: DummyEle mit Element-Art {} (Kopien an den Partikeln) noch nicht nativ",
+                        label, t.id)),
+                    None => problems.push(format!("{}: DummyEle {} fehlt in der GFX", label, dn)),
+                }
+            }
+            if let Some(mut d) = compile_particle(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
+                d.dummy = -1;
+                if let Some(dn) = dummy {
+                    d.pflags |= PA_DUMMY;
+                    pending.push((p.particles.len(), dn));
+                }
                 p.particles.push(d);
             }
             continue;
@@ -124,6 +144,17 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             continue;
         }
         if e.id == 200 {
+            let n = name.trim().to_string();
+            let used = gfx.elements.iter().any(|x| PARTICLE_KINDS.contains(&x.id) && dummy_of(x).as_deref() == Some(n.as_str()));
+            if used {
+                if let Some(c) = compile_dummy_container(e) {
+                    p.containers.push(c);
+                    dummy_names.push(n);
+                }
+                if e.data.get("IsDummy").map(text::to_bool).unwrap_or(false) {
+                    continue;
+                }
+            }
             if let Some(c) = compile_container(e, &label, &mut problems, &mut notes) {
                 p.containers.push(c);
             }
@@ -137,6 +168,12 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             Some(d) => p.decals.push(d),
             None => {}
         }
+    }
+    // Partikel mit DummyEle: Index ihres Dummy-Containers (ohne GfxPath: keiner, sie zeigen nichts - wie die Knoten)
+    for (j, dn) in pending {
+        let k = dummy_names.iter().position(|n| *n == dn);
+        let idx = k.and_then(|k| p.containers.iter().enumerate().filter(|(_, c)| c.cflags & CO_DUMMY != 0).nth(k).map(|(i, _)| i));
+        p.particles[j].dummy = idx.map(|i| i as i32).unwrap_or(-1);
     }
     canonical_textures(&mut p);
     Compiled { program: p, problems, notes }
@@ -562,6 +599,22 @@ fn compile_container(e: &Element, label: &str, problems: &mut Vec<String>, notes
     })
 }
 
+// Dummy-Container (gfx_dummy_particles.gd _build "container"): GfxPath, PlaySpeed, DummyUseGScale - Keypoints und Zeiten zählen
+// nicht. Ohne GfxPath None (die Partikel zeigen dann nichts).
+fn compile_dummy_container(e: &Element) -> Option<Container> {
+    let d0 = &e.data;
+    let path = d0.get("GfxPath").unwrap_or("").trim().to_string();
+    if path.is_empty() {
+        return None;
+    }
+    Some(Container {
+        cflags: CO_DUMMY | bit(d0.get("DummyUseGScale").map(text::to_bool).unwrap_or(true), CO_GSCALE),
+        play_speed: f(d0, "PlaySpeed", 1.0),
+        path,
+        ..Default::default()
+    })
+}
+
 // Container-Verweise schließen (Paketbau über alle Gruppen): eine GFX bleibt nur, wenn jede Unter-GFX ihrer Container (über
 // alle Ebenen) auch bleibt - sonst spielte der Manager sie ohne Teile. Wiederholt, bis sich nichts mehr ändert (Ketten, Kreise
 // fallen ganz heraus). keep: je GFX (an = im Paket) -> je entfernter GFX (Index, Grund)
@@ -842,9 +895,6 @@ fn compile_particle(e: &Element, idx: usize, p: &mut Program, label: &str, probl
     }
     if d0.get("ShaderFile").map(|v| !v.is_empty()).unwrap_or(false) || !e.ps_consts.is_empty() {
         problems.push(format!("{}: Pixel-Shader (ShaderFile / PSConst) noch nicht nativ", label));
-    }
-    if d0.get("DummyEle").map(|v| !v.trim().is_empty() && v.trim() != "0").unwrap_or(false) {
-        problems.push(format!("{}: DummyEle (Kopien an den Partikeln) noch nicht nativ", label));
     }
     if !e.loose_ctrls.is_empty() {
         problems.push(format!("{}: CtrlMethods ohne Keypoint noch nicht nativ", label));

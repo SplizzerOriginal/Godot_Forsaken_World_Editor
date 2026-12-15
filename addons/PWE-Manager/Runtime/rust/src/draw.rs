@@ -183,7 +183,7 @@ impl Writer {
                 self.abuf.clear();
                 self.abuf.resize(l.a_stride * l.corners, 0);
                 let mut n = 0usize;
-                if !hidden && !(f.fading && part.has(EL_NO_FADE)) {
+                if !hidden && !(f.fading && part.has(EL_NO_FADE)) && !part.pa(crate::program::PA_DUMMY) {
                     let (vbuf, abuf) = (&mut self.vbuf, &mut self.abuf);
                     let mut q = Quad::default();
                     peval::particle_quads(part, f.active, f.global_loop, &f.world, &cam, f.gfx_alpha, None, &mut q, &mut |qd: &Quad| {

@@ -15,7 +15,7 @@
 //                      RepeatDelay, Keypoint 0 (Farbe 4, Richtung 4, Position 3, Scale), Anzahl Controller, Anzahl Bahnen),
 //                      dem Block der Art (Decals 100 - 102: DECAL_BODY Wörter) und den Controllern (CTRL_WORDS) / Bahnen
 //                      (ORBIT_WORDS) als Typ + Zahlen. Partikel 120 - 124 (Format 3, C2a): eigener Kopf (P_HEAD), Werte
-//                      (P_BODY), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS). Lichter 130 (Format 4,
+//                      (P_BODY, Format 6 mit Dummy-Container), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS). Lichter 130 (Format 4,
 //                      G8a): Kopf L_HEAD, je Keypoint KP_WORDS und seine CtrlMethods (CTRL_WORDS). Ringe 140 (Format 4):
 //                      Kopf R_HEAD, dann die Keypoints wie bei den Lichtern. Container 200 (Format 5): Kopf C_HEAD mit dem
 //                      GfxPath der Unter-GFX als Text (TEXT_GFX), dann die Keypoints.
@@ -29,8 +29,8 @@ use std::collections::HashMap;
 use crate::program::*;
 
 pub const MAGIC: &[u8; 4] = b"FWGX";
-pub const FORMAT: u32 = 5; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
-                           // (G8a); nicht mehr gelesen
+pub const FORMAT: u32 = 6; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
+                           // (G8a), 5 = Container; nicht mehr gelesen
 
 pub const TEXT_PATH: u32 = 0; // Pfad eines Eintrags
 pub const TEXT_TEXTURE: u32 = 1;
@@ -44,7 +44,7 @@ const DECAL_BODY: usize = 12;
 const CTRL_WORDS: usize = 8 + 4 + 4 + 24;
 const ORBIT_WORDS: usize = 7 + 3 + 3;
 const P_HEAD: usize = 9; // Partikel: Art, Länge, Bits, Zeichenrang, Textur, StartTime, Ende, RepeatCount, RepeatDelay
-const P_BODY: usize = 63; // Partikel-Werte (write_particle) samt Anzahl Controller / Bahnen / Affectors
+const P_BODY: usize = 64; // Partikel-Werte (write_particle) samt Dummy-Container und Anzahl Controller / Bahnen / Affectors
 const L_HEAD: usize = 15; // Licht (G8a): Art 130, Länge, Bits, Lichtart, Zeiten 4, Range, Decay, Energie, Glanz, Kegel 2, Keypoints
 const KP_WORDS: usize = 16; // Keypoint: TimeSpan, Interp, Pos 3, Richtung 4, Farbe 4, Scale, Rad_2D, Anzahl CtrlMethods
 const R_HEAD: usize = 20; // Ring (G8a): Art 140, Länge, Bits, Zeichenrang, Textur, Form-Bits, Zeiten 4, Radius, Height, Pitch,
@@ -176,6 +176,7 @@ fn write_particle(w: &mut W, p: &Program, d: &Particle, strings: &mut Strings) {
     w.fs(&[d.alpha_seg, d.beta_seg, d.avg_ring, d.avg_cycle]);
     w.fs(&[d.width, d.height, d.org1, d.org2, d.zoff]);
     w.fs(&[d.tex_row, d.tex_col, d.tex_interval, d.speed1, d.speed2]);
+    w.i(d.dummy);
     w.u(d.ctrls.len() as u32);
     w.u(d.orbits.len() as u32);
     w.u(d.affectors.len() as u32);
@@ -598,6 +599,12 @@ impl Pack {
             }
             p.decals.push(d);
         }
+        for d in &p.particles {
+            if d.pflags & PA_DUMMY != 0 && d.dummy >= 0
+                && p.containers.get(d.dummy as usize).map(|c| c.cflags & CO_DUMMY == 0).unwrap_or(true) {
+                return Err(format!("Dummy-Container {} gibt es nicht", d.dummy));
+            }
+        }
         Ok(p)
     }
 
@@ -672,6 +679,7 @@ impl Pack {
         d.tex_interval = u[2];
         d.speed1 = u[3];
         d.speed2 = u[4];
+        d.dummy = r.i()?;
         let nc = r.u()? as usize;
         let no = r.u()? as usize;
         let na = r.u()? as usize;
