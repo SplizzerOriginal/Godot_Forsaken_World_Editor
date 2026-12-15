@@ -45,6 +45,7 @@ const SERVER_DIR = "user://test_server/bildrate"
 const PASSWORD = "bildrate-123"
 const LOOK = {"face": 0, "mask": 0, "hair": 1, "skin": 0, "hair_color": 0x902E1E}
 const TOP_SCRIPTS = 15
+const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd")
 const GFX_HEAD = "gfx_data_node.gd" # Kopf einer Knoten-GFX
 # Kostenaufteilung (A2, --gruppen): Schlüssel -> Name in der Ausgabe
 const GROUPS = {"gelaende": "Gelände", "gebaeude": "Gebäude", "objekte": "Objekte", "knoten_gfx": "Knoten-GFX",
@@ -251,6 +252,7 @@ func _run(game: Node) -> void:
 	census.full_pass()
 	_script_table(census, false, "den meisten Takten (Kosten je Bild)")
 	_script_table(census, true, "den meisten Knoten (Kosten beim Anlegen, Speicher)")
+	_gfx_table(w)
 	census.stop()
 	if fx != null:
 		_out("Manager: %d Vorlagen, %d Bündel, Platz %d Vierecke, gezeichnet %d Bündel, Netze angelegt %d" % [fx.template_count(),
@@ -268,6 +270,7 @@ func _measure(vp: RID, fx, split, frames: int) -> Dictionary:
 	split.take()
 	var t0 = Time.get_ticks_usec()
 	var upd = 0
+	var drawn = 0
 	var draws = 0
 	var objs = 0
 	var prims = 0
@@ -283,6 +286,8 @@ func _measure(vp: RID, fx, split, frames: int) -> Dictionary:
 		prims += int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		if fx != null:
 			upd += int(fx.last_update_usec())
+			if fx.has_method("cull_stats"):
+				drawn += int(fx.cull_stats()[1])
 	var sec = (Time.get_ticks_usec() - t0) / 1000000.0
 	var m = split.take()
 	m["sec"] = sec
@@ -296,12 +301,13 @@ func _measure(vp: RID, fx, split, frames: int) -> Dictionary:
 	m["prims"] = prims / float(frames)
 	m["mgr"] = upd / 1000.0 / frames
 	m["live"] = fx.live_count() if fx != null else 0
+	m["drawn"] = drawn / float(frames)
 	return m
 
 func _m_text(m: Dictionary) -> String:
-	return "Bild %.2f ms (%.0f FPS, längstes %.1f) | Hauptthread Physik %.2f / Takt %.2f / Zeichnen %.2f / Rest %.2f ms%s | Zeichnen CPU %.2f / GPU %.2f ms | Aufrufe %d, Objekte %d, Dreiecke %.2f M | Manager %.3f ms (%d laufend)" % [
+	return "Bild %.2f ms (%.0f FPS, längstes %.1f) | Hauptthread Physik %.2f / Takt %.2f / Zeichnen %.2f / Rest %.2f ms%s | Zeichnen CPU %.2f / GPU %.2f ms | Aufrufe %d, Objekte %d, Dreiecke %.2f M | Manager %.3f ms (%d laufend, %.0f gerechnet)" % [
 		m["wall"], m["fps"], m["worst"], m["physics"], m["process"], m["draw"], m["rest"], " (Render-Thread)" if m["separate"] else "",
-		m["cpu"], m["gpu"], m["draws"], m["objs"], m["prims"] / 1000000.0, m["mgr"], m["live"]]
+		m["cpu"], m["gpu"], m["draws"], m["objs"], m["prims"] / 1000000.0, m["mgr"], m["live"], m["drawn"]]
 
 # Unterschied einer Messung ohne Gruppe zur Messung mit allem (negativ = so viel kostet die Gruppe)
 func _delta_text(m: Dictionary, g: Dictionary, nodes: int) -> String:
@@ -456,6 +462,36 @@ func _level_table(w, vp: RID, fx, split, views: int, base_yaw: float) -> void:
 			_out("  Sicht %2d  Schatten %d | Mittel %6.2f ms (%4.0f FPS) Takt %5.2f Zeichnen %5.2f CPU %5.2f GPU %5.2f Aufrufe %5d | schlechtester %6.2f ms (%4.0f FPS) Takt %5.2f Zeichnen %5.2f CPU %5.2f GPU %5.2f Aufrufe %5d" % [
 				si, sh, avg["wall"], 1000.0 / avg["wall"], avg["process"], avg["draw"], avg["cpu"], avg["gpu"], int(avg["draws"]),
 				worst["wall"], worst["fps"], worst["process"], worst["draw"], worst["cpu"], worst["gpu"], int(worst["draws"])])
+
+# Übrige Knoten-GFX (G8): je Pfad Anzahl, Knoten darunter, wo (Karte / NPC / Figur) und der erste Grund, warum sie nicht
+# nativ läuft (Übersetzer)
+func _gfx_table(w) -> void:
+	var rows = {}
+	for head in _group_nodes(w, "knoten_gfx"):
+		var path = FwGfx.gfx_path_of(head)
+		if path == "":
+			path = "(ohne Pfad) " + str(head.name)
+		if not rows.has(path):
+			var where = "Karte"
+			var p: Node = head.get_parent()
+			while p != null and p != w:
+				if p in w.npcs.values() or p in w.remotes.values():
+					where = "NPC"
+					break
+				if p == w.player:
+					where = "Figur"
+					break
+				p = p.get_parent()
+			var probs: PackedStringArray = FwGfx.compile_path(path).get("problems", PackedStringArray()) if not path.begins_with("(") else PackedStringArray()
+			rows[path] = [0, 0, where, probs[0] if not probs.is_empty() else "-"]
+		rows[path][0] += 1
+		rows[path][1] += head.find_children("*", "", true, false).size() + 1
+	var keys = rows.keys()
+	keys.sort_custom(func(a, b): return rows[a][1] > rows[b][1])
+	_out("Übrige Knoten-GFX (%d Pfade, %d Köpfe): Anzahl / Knoten / wo / erster Grund" % [keys.size(),
+		keys.reduce(func(acc, k): return acc + rows[k][0], 0)])
+	for k in keys.slice(0, TOP_SCRIPTS):
+		_out("  %-44s %4d %6s  %-5s %s" % [k, rows[k][0], _int(rows[k][1]), rows[k][2], rows[k][3]])
 
 # Tabelle der Skript-Dateien: Knoten / takten / Physik, die TOP_SCRIPTS ersten und der Rest; bei Skripten ohne eigene Datei
 # ein Knoten als Beispiel

@@ -27,6 +27,10 @@ extends SceneTree
 # Ende, Ausblenden bleibt stehen und endet, Lebensdauer mit und ohne Ausblenden. C1c: Länge eines Durchlaufs wie die
 # Knoten-GFX, unsichtbarer gebundener Knoten -> nicht gezeichnet (Zeit läuft weiter). C1d: Platzhalter statt nativer GFX in
 # Baum und Szene (Name, Lage, Metas, Tempo, Alpha), spielt im Baum, endet ausgehängt.
+# G8a (Karten-Effekte ganz nativ): Warp-Elemente und Kamerawackeln ohne Dauer übersetzt; Lichter 130 (Kerzenflamme mit Farb-
+# und Scale-Rauschen) gleichen dem Knoten-Licht (gfx_light_130.gd) zu 200 Zeiten in an / aus, Farbe, Energie und Ort; der
+# Manager legt je Instanz ein RenderingServer-Licht an, nimmt es beim Ende in seinen Vorrat zurück und schaltet es mit einem
+# unsichtbaren gebundenen Knoten aus.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -46,6 +50,9 @@ const FIRST_SUFFIX = ["Vec", "TexSpeed", "NoScale", "OrgPt", "GridVector"] # gfx
 const BENCH_COUNT = 2000
 const BENCH_STEPS = 300
 const RESERVE_N = 40 # Instanzen, für die reserve() im Manager-Test Platz schafft
+const LIGHT_GFX = "场景/火/蜡烛火苗.gfx" # G8a: Kerzenflamme der Städte, Licht mit 107 / 109
+const WARP_GFX = "场景/火/篝火.gfx" # G8a: Lagerfeuer, Partikel 121 mit Warp
+const SHAKE_GFX = "场景/点光源/窗户框子光.gfx" # G8a: Fensterlicht, ShakeCam mit EndTime 0
 
 var checks = 0
 var failures = 0
@@ -77,6 +84,7 @@ func _run() -> void:
 		_check_pack()
 		_check_export_packs()
 		_check_manager()
+		_check_g8a()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -370,6 +378,99 @@ func _check_export_packs() -> void:
 	_check("open_group ohne Paket: null, Grund '%s'" % FwGfx.group_error("gibt_es_nicht"), gone == null
 		and FwGfx.group_error("gibt_es_nicht").contains("fehlt"))
 	FwGfx.close_groups()
+
+# G8a: Warp, Kamerawackeln ohne Dauer und Lichter 130
+func _check_g8a() -> void:
+	var w = FwGfx.compile_path(WARP_GFX)
+	var sh = FwGfx.compile_path(SHAKE_GFX)
+	var warp_el = false
+	if w["ok"]:
+		var pl: Node3D = FwGfx.spawn(w["data"])
+		for i in pl.element_count():
+			warp_el = warp_el or bool(pl.element_info(i).get("warp", false))
+		pl.free()
+	_check("Warp nativ (%s, Element mit warp %s); Kamerawackeln ohne Dauer nativ (%s, Hinweis %s)" % [str(w["problems"]), warp_el,
+		str(sh["problems"]), str(sh["notes"])], w["ok"] and warp_el and sh["ok"] and " ".join(sh["notes"]).contains("wackelt nie"))
+
+	var c = FwGfx.compile_path(LIGHT_GFX)
+	if not c["ok"]:
+		_check("Licht %s übersetzbar %s" % [LIGHT_GFX, str(c["problems"])], false)
+		return
+	var key = str(FwGfx.open_pack(c["data"]).paths()[0])
+	var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	m.add_pack(FwGfx.open_pack(c["data"]))
+	root.add_child(m)
+	m.set_process(false)
+	var b = Builder.new()
+	var node: Node3D = b.build_sub_gfx(LIGHT_GFX)
+	b.free()
+	var light: Light3D = null
+	for l in node.find_children("*", "Light3D", true, false):
+		light = l
+	var worst = [0.0, 0.0, 0.0]
+	var mism = 0
+	var on = 0
+	for k in 200:
+		var t = k * 37.3
+		light.apply_time(t)
+		var p: Dictionary = m.light_probe(key, 0, t)
+		if bool(p.get("on", false)) != light.visible:
+			mism += 1
+			continue
+		if not light.visible:
+			continue
+		on += 1
+		var nc: Color = light.light_color
+		var pc: Color = p["color"]
+		worst[0] = maxf(worst[0], maxf(absf(nc.r - pc.r), maxf(absf(nc.g - pc.g), absf(nc.b - pc.b))))
+		worst[1] = maxf(worst[1], absf(light.light_energy - float(p["energy"])) / maxf(1.0, light.light_energy))
+		worst[2] = maxf(worst[2], _rel(light, node).origin.distance_to((p["transform"] as Transform3D).origin))
+	node.free()
+	_check("Licht %s wie das Knoten-Licht: %d Zeiten an, an / aus verschieden %d, Farbe bis %.6f, Energie bis %.6f, Ort bis %.6f m" % [
+		LIGHT_GFX, on, mism, worst[0], worst[1], worst[2]], on > 0 and mism == 0 and worst[0] <= 1e-4 and worst[1] <= 1e-4
+		and worst[2] <= 1e-5)
+
+	var prepared = FwGfx.prepare(m, key)
+	var xf = Transform3D(Basis.from_euler(Vector3(0, 0.5, 0)), Vector3(1, 2, 3))
+	var h = m.play(key, xf)
+	m.advance(0.02)
+	var cnt: PackedInt64Array = m.light_count()
+	var info: Dictionary = m.light_info(h, 0)
+	var at_ok = (info.get("transform", Transform3D()) as Transform3D).origin.is_equal_approx(
+		xf * (m.light_probe(key, 0, m.get_time(h))["transform"] as Transform3D).origin)
+	m.stop(h)
+	m.advance(0.02)
+	var after: PackedInt64Array = m.light_count()
+	var made = int(m.light_stats()[1])
+	var holder = Node3D.new()
+	root.add_child(holder)
+	var h2 = m.play_on_node(key, holder, Transform3D.IDENTITY)
+	m.advance(0.02)
+	var reused = int(m.light_stats()[1]) == made
+	holder.visible = false
+	m.advance(0.02)
+	var hidden: PackedInt64Array = m.light_count()
+	holder.visible = true
+	m.advance(0.02)
+	var shown: PackedInt64Array = m.light_count()
+	m.stop(h2)
+	holder.free()
+	m.release()
+	m.free()
+	_check("Licht im Manager: vorbereitet %s, an %s (Lage %s), nach dem Ende %s, wieder abgespielt ohne neues Licht %s, Knoten unsichtbar %s / sichtbar %s" % [
+		prepared, str(cnt), at_ok, str(after), reused, str(hidden), str(shown)], prepared and cnt == PackedInt64Array([1, 1])
+		and at_ok and after == PackedInt64Array([0, 0]) and reused and hidden == PackedInt64Array([0, 1])
+		and shown == PackedInt64Array([1, 1]))
+
+# Lage eines Knotens im Raum von top
+func _rel(n: Node3D, top: Node3D) -> Transform3D:
+	var xf = Transform3D.IDENTITY
+	var p: Node = n
+	while p != null and p != top:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
 
 # C1a: Effekt-Manager ohne Fenster (Zeichnen prüft native_compare.gd)
 func _check_manager() -> void:

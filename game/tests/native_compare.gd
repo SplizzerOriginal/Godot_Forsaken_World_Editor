@@ -17,6 +17,7 @@ extends SceneTree
 # --bench: BENCH_COUNT Kopien einer GFX - Anlegen (Szene instanzieren / Kompilat laden) und Bildzeit ohne V-Sync (Wanduhr,
 # Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX), nativ (FwGfxPlayer je Kopie) und
 # über den Effekt-Manager (Instanzen ohne Knoten).
+# Warp (G8a): WARP_GFX vor einem Schachbrett, verglichen wird je Bild |Bild - Hintergrund allein|.
 # Ende: "NATIV-BILDVERGLEICH OK" (Exit 0) oder "NATIV-BILDVERGLEICH FEHLER".
 # ====================================================
 
@@ -50,7 +51,14 @@ const GFX_LIST = [
 	"人物/技能/火枪手/灵魂专注.gfx", # 4 x 123
 	"人物/技能/血袭者/定风斩聚气烟子.gfx", # 2 x 124
 	"人物/技能/巨人/巨人_愤怒之力_吟唱.gfx", # 6 x 124
+	# Warp (G8a, Hitzeflimmern): vor einem Schachbrett, verglichen wird, was sich gegenüber dem bloßen Hintergrund ändert
+	"场景/神魔场景特效/苏科莱斯海港路灯.gfx", # Decal 101 mit Warp + Partikel 123
+	"场景/火/篝火.gfx", # Lagerfeuer: Partikel 121 mit Warp
+	# Ringe 140 (G8a)
+	"场景/光束/塔光.gfx", # Turmlicht der Städte
+	"场景/烟雾/烟.gfx", # Rauch: Ring + Partikel mit Warp
 ]
+const WARP_GFX = ["场景/神魔场景特效/苏科莱斯海港路灯.gfx", "场景/火/篝火.gfx", "场景/烟雾/烟.gfx"]
 const FRACTIONS = [0.02, 0.15, 0.3, 0.5, 0.7, 0.9]
 const FLOOR = 3 # 0-255: dunkler gilt als Hintergrund
 const BIG = 24 # 0-255: "große" Abweichung
@@ -210,6 +218,14 @@ func _compare(idx: int, path: String) -> void:
 	root.add_child(node)
 	var length = native.length_ms()
 	_frame_camera(native, length)
+	var bg: Image = null
+	var board = _board(native) if path in WARP_GFX else null
+	if board != null:
+		native.visible = false
+		node.visible = false
+		bg = await _shot()
+		native.visible = true
+		node.visible = true
 	# Effekt-Manager: dieselbe Übersetzung als Paket mit einem Eintrag
 	var mgr: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
 	mgr.add_pack(FwGfx.open_pack(c["data"]))
@@ -235,12 +251,17 @@ func _compare(idx: int, path: String) -> void:
 		node.visible = false
 		native.visible = true
 		var b = await _shot()
+		if bg != null:
+			a = _changed(a, bg)
+			b = _changed(b, bg)
 		if h >= 0:
 			native.visible = false
 			mgr.set_time(h, t)
 			mgr.set_alpha(h, 1.0)
 			mgr.advance(0.0)
 			var m_img = await _shot()
+			if bg != null:
+				m_img = _changed(m_img, bg)
 			mgr.set_alpha(h, 0.0)
 			mgr.advance(0.0)
 			native.visible = true
@@ -263,7 +284,42 @@ func _compare(idx: int, path: String) -> void:
 	native.queue_free()
 	node.queue_free()
 	mgr.queue_free()
+	if board != null:
+		board.queue_free()
 	await _frames(1)
+
+# Schachbrett hinter der GFX (Warp verschiebt das Bild dahinter; vor Schwarz wäre er unsichtbar)
+func _board(native: Node3D) -> Node3D:
+	var img = Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var on = ((x / 8) + (y / 8)) % 2 == 0
+			img.set_pixel(x, y, Color(0.8, 0.5, 0.2) if on else Color(0.1, 0.3, 0.7))
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.uv1_scale = Vector3(8.0, 8.0, 1.0)
+	var mi = MeshInstance3D.new()
+	var q = QuadMesh.new()
+	var d = cam.global_position.distance_to(native.global_position)
+	q.size = Vector2.ONE * d * 4.0
+	mi.mesh = q
+	mi.material_override = mat
+	root.add_child(mi)
+	mi.global_transform = Transform3D(cam.global_basis, cam.global_position - cam.global_basis.z * d * 2.0)
+	return mi
+
+# Was die GFX gegenüber dem Hintergrund ändert: |Bild - Hintergrund| je Kanal (Warp zeigt nur den verschobenen Hintergrund)
+func _changed(img: Image, bg: Image) -> Image:
+	var a = img.get_data()
+	var b = bg.get_data()
+	var out = PackedByteArray()
+	out.resize(a.size())
+	var step = 4 if img.get_format() == Image.FORMAT_RGBA8 else 3
+	for i in a.size():
+		out[i] = 255 if step == 4 and i % 4 == 3 else absi(a[i] - b[i])
+	return Image.create_from_data(img.get_width(), img.get_height(), false, img.get_format(), out)
 
 # Über BENCH_FRAMES Bilder ohne V-Sync: [Bildzeit ms (Wanduhr), Zeichnen CPU ms, Zeichnen GPU ms (letztes Bild)].
 # Die Zeichenzeiten nur einmal am Ende abfragen - die Abfrage wartet auf den Render-Thread.

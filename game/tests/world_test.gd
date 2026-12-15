@@ -487,8 +487,15 @@ func _npcs(w) -> void:
 		elif d > 30.0:
 			l_far += 1
 			l_far_slow += int(l.lod_step > 0.0)
-	_check("je Bild nur das Nötige: %d von %d stehenden NPCs drehen noch; Effekt-Lichter in Reichweite %d (jedes Bild %d), weiter als 30 m %d (seltener %d)" % [
-		turning, standing, l_near, l_near_every, l_far, l_far_slow], turning <= 2 and l_near_every == l_near and l_far_slow == l_far)
+	# G8a: Effekt-Lichter der Karte laufen nativ (RenderingServer-Lichter im Manager), Effekte außerhalb des Bildes rechnet der
+	# Manager nicht (G2)
+	var fx = w.attack_fx.fx
+	var lights = fx.light_count() if fx != null else PackedInt64Array([0, 0])
+	var cull = fx.cull_stats() if fx != null else PackedInt64Array([0, 0])
+	var live = fx.live_count() if fx != null else 0
+	_check("je Bild nur das Nötige: %d von %d stehenden NPCs drehen noch; Knoten-Lichter in Reichweite %d (jedes Bild %d), weiter als 30 m %d (seltener %d); native Lichter %d (an %d), native Effekte %d laufend, %d gerechnet, %d außerhalb des Bildes ausgelassen" % [
+		turning, standing, l_near, l_near_every, l_far, l_far_slow, lights[1], lights[0], live, cull[1], cull[0]],
+		turning <= 2 and l_near_every == l_near and l_far_slow == l_far and lights[0] <= lights[1] and cull[0] + cull[1] <= live)
 
 
 # HUD: Werte, Ziel (Tab, Klick, F1, Esc), Chat, Skin-Wechsel
@@ -4015,9 +4022,11 @@ func _native_fx(w) -> void:
 		typeof(o) == TYPE_INT and o_mid and not fx.attached(o))
 	# C1d: native Karten-GFX als Platzhalter (fw_gfx_slot.gd) - jede spielt bzw. ist zur Tageszeit / im Abstand versteckt, keine
 	# Knoten-GFX mit nativem Pfad mehr in der Karte; native CoGfx der NPC-Modelle in neu gepackten Szenen
-	# C3: feste Shader-Menge im Ladebildschirm vorgewärmt, alles Laufende in wenigen gebündelten Zeichenaufrufen
+	# C3: feste Shader-Menge im Ladebildschirm vorgewärmt (G8a: additiv / Alpha / Warp, je mit und ohne Tiefentest), alles
+	# Laufende in wenigen gebündelten Zeichenaufrufen
 	_check("Native GFX gebündelt (C3): %d Shader-Varianten vorgewärmt, %d Bündel, %d Instanzen in %d Zeichenaufrufen" % [fx.warmed,
-		mgr.batch_count(), mgr.live_count(), mgr.last_draw_count()], fx.warmed == 4 and mgr.batch_count() > 0
+		mgr.batch_count(), mgr.live_count(), mgr.last_draw_count()], fx.warmed == FwGfxRef.warm_materials().size() and fx.warmed == 6
+		and mgr.batch_count() > 0
 		and mgr.last_draw_count() <= mgr.batch_count())
 	var Slot = load("res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd")
 	var slots = 0
