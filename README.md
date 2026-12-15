@@ -150,6 +150,15 @@ an editor plugin that reads the original game data, plus a playable client/serve
   The rest of the node-effect cost, 1–4 ms per view, comes from effects on NPCs and mounts (unbound particles,
   containers). The bench now lists every remaining node effect with the reason it is not native yet, and the F11 monitor
   shows the native effects, how many were computed and the lights that are on.
+- Unbound particles (`IsBind 0`) now run in the native runtime too. Each effect that has them keeps a short history of
+  where it was in the world (up to 64 samples over the particles' lifetime), and every particle starts from where the
+  effect was when it was emitted. So they stay behind in the world when a figure walks or a projectile flies, as in the
+  original engine. This also fixes effects on NPC models: before, only skill effects had this history, so the trails of
+  e.g. the vampire mounts moved along with the NPC.
+- 4,717 of the 17,424 effects in the game data now run fully native (before 2,983), 281 of the 1,730 skill effects (before
+  166). Every map effect of map s9 runs native, and Port Kalaires keeps 51 instead of 135 node effects.
+  Frame times stay about the same (Vulkan 7.2 ms, OpenGL on 4 threads 9.4 ms): the native runtime computes these particles
+  on the CPU, while the node effects did it on the GPU. Moving the particles into a shader is the next big step.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
