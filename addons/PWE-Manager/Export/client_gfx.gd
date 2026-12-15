@@ -10,7 +10,8 @@ extends RefCounted
 #                 GFX_Edit gibt
 # nach OUT_DIR/<Gruppe>.fwgx (Runtime/fw_gfx.gd PACK_DIR). OUT_DIR liegt unter res://ECM_Import und kommt so ins
 # Daten-Paket; der Client öffnet die Pakete mit fw_gfx.gd open_group. Im Paket stehen nur GFX, die ganz nativ laufen - die anderen spielt der Client
-# weiter als Knoten-Szene, bis C2 ihre Element-Arten kann.
+# weiter als Knoten-Szene, bis C2 ihre Element-Arten kann. Container (200) zählen nur, wenn ihre Unter-GFX (über alle Ebenen,
+# in irgendeiner Gruppe) auch im Paket steht (FwGfxPackBuilder.close nach dem Übersetzen aller Gruppen).
 # Bericht REPORT: je Gruppe Anzahlen, die Gründe (je GFX einmal gezählt; "allein" = der einzige Grund dieser GFX, also
 # was C2 als Nächstes freischalten würde) und jede nicht native GFX mit ihren Gründen.
 #   convert(root)                   alles wie oben -> {"text"} oder {"error"}; warnings / written danach
@@ -31,6 +32,8 @@ const GROUP_SKILLS = "fertigkeiten" # Native.GROUPS
 const GROUP_OTHER = "uebrige"
 const REPORT = "res://Export/logs/gfx_pakete_bericht.txt"
 const TOP_REASONS = 6 # Gründe in der Zeile fürs Protokoll
+const CLOSED_PREFIX = "Container: Unter-GFX " # Grund aus FwGfxPackBuilder.close (compile.rs close_programs)
+const CLOSED_REASON = "Container: Unter-GFX nicht nativ"
 
 var warnings: Array = []
 var written: Array = []
@@ -132,9 +135,11 @@ func build(groups: Dictionary, importer, out_dir: String) -> Dictionary:
 		return {"error": "native Laufzeit nicht geladen"}
 	var decoder = Parser._decoder()
 	var out = {}
+	var builders = {}
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	for group in groups:
 		var builder: RefCounted = ClassDB.instantiate(BUILDER)
+		builders[group] = builder
 		var r = {"count": 0, "total": 0, "bytes": 0, "missing": [], "skipped": {}, "reasons": {}, "alone": {}, "doubles": 0}
 		for path in groups[group]:
 			var file: String = importer.gfx_source(str(path))
@@ -149,14 +154,21 @@ func build(groups: Dictionary, importer, out_dir: String) -> Dictionary:
 				r["doubles"] += 1
 				r["total"] -= 1
 				continue
-			r["skipped"][str(path)] = problems
-			var seen = {}
-			for p in problems:
-				seen[_reason(p)] = true
-			for reason in seen:
-				r["reasons"][reason] = int(r["reasons"].get(reason, 0)) + 1
-			if seen.size() == 1:
-				r["alone"][seen.keys()[0]] = int(r["alone"].get(seen.keys()[0], 0)) + 1
+			_skip(r, str(path), problems)
+		out[group] = r
+	# Container 200: eine GFX bleibt nur mit allen Unter-GFX im Paket (über alle Gruppen, der Client öffnet alle)
+	var gone: Dictionary = ClassDB.class_call_static(BUILDER, "close", builders.values())
+	for group in groups:
+		var r: Dictionary = out[group]
+		var keys = {}
+		for path in groups[group]:
+			keys[str(path)] = true
+		for path in gone:
+			if keys.has(str(path)):
+				_skip(r, str(path), PackedStringArray([CLOSED_REASON + " (" + str(gone[path]).trim_prefix(CLOSED_PREFIX).trim_suffix(" nicht nativ") + ")"]))
+	for group in groups:
+		var r: Dictionary = out[group]
+		var builder: RefCounted = builders[group]
 		r["count"] = int(builder.count())
 		var data: PackedByteArray = builder.finish()
 		r["bytes"] = data.size()
@@ -167,11 +179,23 @@ func build(groups: Dictionary, importer, out_dir: String) -> Dictionary:
 		written.append(r["path"])
 		for m in r["missing"]:
 			warnings.append("GFX %s (%s) fehlt in den Spieldaten" % [m, group])
-		out[group] = r
 	return out
+
+# nicht nativ: Gründe merken und zählen (je GFX einmal; "allein" = einziger Grund)
+func _skip(r: Dictionary, path: String, problems: PackedStringArray) -> void:
+	r["skipped"][path] = problems
+	var seen = {}
+	for p in problems:
+		seen[_reason(p)] = true
+	for reason in seen:
+		r["reasons"][reason] = int(r["reasons"].get(reason, 0)) + 1
+	if seen.size() == 1:
+		r["alone"][seen.keys()[0]] = int(r["alone"].get(seen.keys()[0], 0)) + 1
 
 # Grund ohne "Element n (Art, Name): " - gleiche Gründe verschiedener Elemente zählen zusammen
 func _reason(problem: String) -> String:
+	if problem.begins_with(CLOSED_REASON):
+		return CLOSED_REASON # ohne den Pfad der Unter-GFX
 	var m = _reason_re.search(problem)
 	return m.get_string(1) if m != null else problem
 
