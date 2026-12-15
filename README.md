@@ -136,6 +136,20 @@ an editor plugin that reads the original game data, plus a playable client/serve
   52 MB of video memory. Baking takes 0.4 s on the main thread and 1.7–1.9 s in the background, and is done before the
   world has loaded. The F11 monitor shows the GPU figures, the bench compares with `--gpu_anim=aus`, and
   `anim_test.gd` now runs every NPC check on both paths (31 checks with a window, including an image comparison).
+- Map effects now run almost entirely in the native runtime: in Port Kalaires 531 of 550 instead of 184. The runtime learned
+  heat haze (`Warp`, e.g. campfires, fountains, street lamps), lights (`130`, e.g. the candle flames) and rings (`140`, e.g.
+  the tower lights and smoke). Lights become RenderingServer lights, without nodes, and match the node lights exactly in
+  colour, brightness and position. The window lights' camera shake never fires, as in the original engine (end time 0),
+  so it no longer keeps them as nodes. Entering Port Kalaires attaches about 6,000 fewer nodes.
+- Native effects outside the view are no longer computed. For each effect the manager learns how far its quads reach;
+  effects whose sphere lies outside the camera are skipped, and every 0.5 s they are computed once anyway. Particles
+  depend only on the clock, so nothing changes on screen. Of about 400 running effects in Port Kalaires, only 20–73 are
+  computed per frame. Without this step, moving the map effects to the CPU made frames slower, because the node effects
+  had computed their particles on the GPU.
+- Result in Port Kalaires (sight 6, shadow 4, mean of 4 views): Vulkan 7.3 → 6.95 ms, OpenGL on 4 threads 9.9 → 9.5 ms.
+  The rest of the node-effect cost, 1–4 ms per view, comes from effects on NPCs and mounts (unbound particles,
+  containers). The bench now lists every remaining node effect with the reason it is not native yet, and the F11 monitor
+  shows the native effects, how many were computed and the lights that are on.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
