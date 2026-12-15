@@ -20,6 +20,7 @@ extends SceneTree
 #                           einen laufenden mit debug_commands
 #   --out=<Datei>           Ausgabe (Vorgabe user://bildrate_pruefstand.txt), jede Zeile auch als "BILDRATE: ..." im Log
 #   --fx_nativ=aus          native Effekte aus (attack_fx.gd)
+#   --gpu_anim=aus          Figuren-Animation mit Godots AnimationPlayer statt auf der GPU (W5, angelica_gpu_anim.gd)
 #   --gruppen[=gelaende,...] Kostenaufteilung (A2): je Blick jede Gruppe (GROUPS) einmal aus (unsichtbar und angehalten,
 #                           Schatten: Sonne ohne Schatten), --gruppen_frames=300 Bilder; Ausgabe Unterschied zu "alles an".
 #                           Teile der NPCs (W7) nur ausdrücklich: npc_namen, npc_schatten, npc_anim, npc_takt, npc_modelle
@@ -31,6 +32,7 @@ extends SceneTree
 # Physik), Speicher. Letzte Zeile "BILDRATE OK" (Exit 0) bzw. "BILDRATE FEHLER ..." (Exit 1).
 # ====================================================
 
+const GpuAnim = preload("res://addons/PWE-Manager/ECM/angelica_gpu_anim.gd")
 const Settings = preload("../common/settings.gd")
 const Proto = preload("../common/protocol.gd")
 const LoginScreen = preload("../client/login_screen.gd")
@@ -133,6 +135,7 @@ func _vec(key: String, def: Vector3) -> Vector3:
 	return Vector3(float(p[0]), float(p[1]), float(p[2])) if p.size() == 3 else def
 
 func _run(game: Node) -> void:
+	GpuAnim.enabled = str(args.get("gpu_anim", "an")) != "aus"
 	var port = int(args.get("port", str(PORT)))
 	if str(args.get("server", "eigen")) != "extern":
 		server = TestServer.new(SERVER_DIR, port, ["--debug_commands", "--tageszeit=" + str(args.get("zeit", "05:20"))])
@@ -202,14 +205,18 @@ func _run(game: Node) -> void:
 	_out("System: %s, %s, Renderer %s, Render-Thread %s, %d Kerne, erlaubt %s" % [RenderingServer.get_video_adapter_name(),
 		RenderingServer.get_video_adapter_api_version(), RenderingServer.get_current_rendering_method(), _render_thread(),
 		OS.get_processor_count(), _cpus_allowed()])
-	_out("Welt %s betreten in %d ms (%s Knoten eingehängt), Sicht %d, Schatten %d, native GFX %s, Ressourcenmonitor %s" % [
+	var ga = GpuAnim.stats()
+	_out("Welt %s betreten in %d ms (%s Knoten eingehängt), Sicht %d, Schatten %d, native GFX %s, Ressourcenmonitor %s, GPU-Animation %s (%d Figuren, %d Typen, Hauptthread %d Aktionen %.0f ms, Hintergrund %.0f ms, übernommen %.0f ms, noch %d Typen, %d KB)" % [
 		str(args.get("map", "s1")), enter_ms, _int(enter_added), w.sight_level, w.shadow_level, "an" if fx != null else "aus",
-		"an" if bool(cs.value("resmon")) else "aus"])
+		"an" if bool(cs.value("resmon")) else "aus", "an" if GpuAnim.enabled else "aus", ga["figures"], ga["banks"],
+		ga["sync"] + ga["first"], ga["bake_ms"], ga["worker_ms"], ga["drain_ms"], ga["baking"], ga["vram"] / 1024])
 	var settle = float(args.get("settle", "15"))
 	var a_settle = census.added
 	var r_settle = census.removed
 	await create_timer(settle).timeout
-	_out("Einschwingen %.0f s: %s eingehängt, %s ausgehängt" % [settle, _int(census.added - a_settle), _int(census.removed - r_settle)])
+	var gs = GpuAnim.stats()
+	_out("Einschwingen %.0f s: %s eingehängt, %s ausgehängt; GPU-Animation: noch %d Typen im Vorbacken, Hintergrund %.0f ms, übernommen %.0f ms, %d KB" % [
+		settle, _int(census.added - a_settle), _int(census.removed - r_settle), gs["baking"], gs["worker_ms"], gs["drain_ms"], gs["vram"] / 1024])
 	var vp = root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vp, true)
 	var split = FrameSplit.new()
@@ -368,9 +375,9 @@ func _npc_part_off(w, g: String) -> Array:
 					for gi in model.find_children("*", "GeometryInstance3D", true, false):
 						saved.append(["wurf", gi, gi.cast_shadow])
 						gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			"npc_anim":
+			"npc_anim": # nur AnimationPlayer; GPU-Figuren kosten je Bild keinen Prozessor (Vergleich: --gpu_anim=aus)
 				var a = f.get("anim") as Node
-				if a != null:
+				if a != null and f.get("fig") == null:
 					saved.append(["takt", a, a.process_mode])
 					a.process_mode = Node.PROCESS_MODE_DISABLED
 			"npc_takt":

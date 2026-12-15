@@ -1175,7 +1175,7 @@ func _combat(w) -> void:
 				var stands = {}
 				var t_end = Time.get_ticks_msec() + 3000
 				while Time.get_ticks_msec() < t_end and w.npcs.has(bid) and not w.npcs[bid].dead:
-					var ca = str(w.npcs[bid].anim.current_animation) if w.npcs[bid].anim != null else ""
+					var ca = w.npcs[bid].act_now() # GPU-Figur oder AnimationPlayer (W5)
 					if ca in ["站立", "战斗站立"]:
 						stands[ca] = int(stands.get(ca, 0)) + 1
 					await process_frame
@@ -1204,11 +1204,11 @@ func _combat(w) -> void:
 				str(dead_boar != null), str(exp_line), " (erster Schlag tödlich)" if _one_shot(first_hit) else ""],
 				(dead_seen[0] or (dead_boar == null and _one_shot(first_hit))) and exp_line)
 			await _shot("16_dead_boar")
-			# Sterbe-Aktion läuft durch (im Bild jedes Bild, anim_view.gd), danach blendet die Leiche aus
+			# Sterbe-Aktion läuft durch (GPU-Figur bzw. im Bild jedes Bild, anim_view.gd), danach blendet die Leiche aus
 			if dead_boar != null and is_instance_valid(dead_boar) and dead_boar.anim != null:
-				var p0 = dead_boar.anim.current_animation_position
+				var p0 = dead_boar.act_time()
 				await create_timer(0.6).timeout
-				var p1 = dead_boar.anim.current_animation_position if is_instance_valid(dead_boar) else -1.0
+				var p1 = dead_boar.act_time() if is_instance_valid(dead_boar) else -1.0
 				# Rückstoß (V5, gnpc_imp::OnDeath KnockBack 10 m): die Leiche gleitet in ~0,5 s zum Ziel des Servers
 				var kp: Array = deaths.get(bid, {}).get("knock", [])
 				var kv = Vector3(kp[0], kp[1], kp[2]) if kp.size() == 3 else Vector3.INF
