@@ -1,0 +1,229 @@
+// Partikel auf der Grafikkarte (Performance-Fahrplan 4, G1 - G3): der Effekt-Manager rechnet Partikel nicht mehr je Bild auf
+// dem Prozessor (peval.rs bleibt die Vergleichsrechnung und der Weg des Abspielers im Editor), sondern
+//   G1  Programm-Textur: je Partikel-Element einer Vorlage einmal ein Block mit allen Werten (particle_block, RGBA32F,
+//       PROG_W Texel je Zeile), beim Vorbereiten angehängt, ändert sich danach nie
+//   G2  Emitter-Tabelle: Texel 0 = (erster Texel der Lage-Geschichten, 0, 0, 0), dann je Bild eine Zeile (EMIT_ROW Texel)
+//       je sichtbarem, aktivem Emitter, nach Bündeln geordnet (ab Texel 1 + Zeile * EMIT_ROW):
+//         0 (erster Platz im Bündel, Versatz des Programms, Pool, Versatz der Lage-Geschichte oder -1)
+//         1 (Element-Zeit ms, Zeit seit StartTime s, letzte Emission, Alpha der GFX)
+//         2 - 4 Lage der GFX in der Welt (Zeilen der Matrix: Basis + Ort)
+//         5 (Emitter jetzt: Ort, Scale)  6 Drehung  7 (Rad_2D, Alpha, Maßstab der GFX, Proben der Lage-Geschichte)
+//       dahinter je Instanz mit ungebundenen Partikeln ihre Lage-Geschichte (G7, je Probe (Versatz, Alter s), Drehung)
+//   G3  je Material ein MultiMesh aus einem Viereck: sichtbare Anzahl = Summe der Pools der Emitter in diesem Bündel; der
+//       Vertex-Shader (Runtime/fw_gfx.gd PARTICLE_SHADER) sucht aus INSTANCE_ID per Halbieren seinen Emitter und Platz und
+//       rechnet das Partikel wie peval.rs (tote Plätze fallen auf einen Punkt zusammen).
+// Prozessor je Bild: eine Zeile je Emitter statt je Partikel - unabhängig von der Pool-Größe.
+
+use godot::classes::image::Format as ImgFormat;
+use godot::classes::rendering_server::{MultimeshTransformFormat, ShadowCastingSetting};
+use godot::classes::{Image, ImageTexture, Material, RenderingServer};
+use godot::prelude::*;
+
+use crate::program::*;
+
+pub const PROG_W: usize = 256; // Texel je Zeile der Programm-Textur
+pub const EMIT_W: usize = 256; // Texel je Zeile der Emitter-Tabelle
+pub const EMIT_ROW: usize = 8; // Texel je Emitter
+pub const P_HEAD: usize = 18; // Kopf eines Programm-Blocks
+pub const P_CTRL: usize = 10; // je CtrlMethod / Affector
+pub const P_ORBIT: usize = 4; // je Bahn
+const MIN_INSTANCES: usize = 256;
+
+type T4 = [f32; 4];
+
+fn f(v: u32) -> f32 {
+    v as f32 // ganze Zahlen < 2^24 sind in f32 genau
+}
+
+fn ctrl_texels(out: &mut Vec<T4>, c: &CtrlEntry) {
+    out.push([f(c.ty), if c.blocked { 1.0 } else { 0.0 }, c.start, c.end]);
+    out.push([c.base, c.dur, c.vel, c.acc]);
+    out.push(c.a);
+    out.push(c.b);
+    for s in &c.stages {
+        out.push(*s);
+    }
+}
+
+// G1: Block eines Partikel-Elements (Aufbau muss PARTICLE_SHADER in fw_gfx.gd entsprechen)
+pub fn particle_block(p: &Particle) -> Vec<T4> {
+    let mut o: Vec<T4> = Vec::with_capacity(P_HEAD + (p.ctrls.len() + p.affectors.len()) * P_CTRL + p.orbits.len() * P_ORBIT);
+    o.push([f(p.kind), f(p.flags), f(p.pflags), f(p.seed)]); // 0
+    o.push([p.start, p.total, p.repeat, p.delay]); // 1
+    o.push([f(p.pool), p.rate, p.ttl, p.quota]); // 2
+    o.push([p.kp0_pos[0], p.kp0_pos[1], p.kp0_pos[2], p.kp0_scale]); // 3
+    o.push(p.kp0_dir); // 4
+    o.push([p.kp0_rad, p.kp0_alpha, p.speed, p.par_acc]); // 5
+    o.push([p.acc_dir[0], p.acc_dir[1], p.acc_dir[2], p.acc]); // 6
+    o.push([p.axis_pos[0], p.axis_pos[1], p.axis_pos[2], p.angle]); // 7
+    o.push([p.scale_min, p.scale_max, p.rot_min, p.rot_max]); // 8
+    o.push(p.col_min); // 9
+    o.push(p.col_max); // 10
+    o.push(p.par_ini); // 11
+    o.push([p.area[0], p.area[1], p.area[2], p.drag_pow]); // 12
+    o.push([p.alpha_seg, p.beta_seg, p.avg_ring, p.avg_cycle]); // 13
+    o.push([p.width, p.height, p.org1, p.org2]); // 14
+    o.push([p.zoff, p.tex_row, p.tex_col, p.tex_interval]); // 15
+    o.push([p.speed1, p.speed2, f(p.ctrls.len() as u32), f(p.orbits.len() as u32)]); // 16
+    o.push([f(p.affectors.len() as u32), 0.0, 0.0, 0.0]); // 17
+    for c in &p.ctrls {
+        ctrl_texels(&mut o, c);
+    }
+    for b in &p.orbits {
+        o.push([f(b.ty), b.start, b.end, b.base]);
+        o.push([b.dur, b.vel, b.acc, 0.0]);
+        o.push([b.pos[0], b.pos[1], b.pos[2], 0.0]);
+        o.push([b.axis[0], b.axis[1], b.axis[2], 0.0]);
+    }
+    for c in &p.affectors {
+        ctrl_texels(&mut o, c);
+    }
+    o
+}
+
+// Wachsende RGBA32F-Textur aus Texeln (W je Zeile); die ImageTexture behält ihre RID, solange die Größe gleich bleibt
+pub struct DataTex {
+    pub w: usize,
+    pub data: Vec<T4>,
+    pub tex: Option<Gd<ImageTexture>>,
+    rows: usize,
+    pub replaced: bool, // neue Textur (Materialien brauchen den neuen Wert)
+}
+
+impl DataTex {
+    pub fn new(w: usize) -> DataTex {
+        DataTex { w, data: Vec::new(), tex: None, rows: 0, replaced: false }
+    }
+
+    // Inhalt hochladen (rows = so viele Zeilen wie nötig, mindestens min_rows; wächst in Zweierpotenzen)
+    pub fn upload(&mut self, min_rows: usize) {
+        let need = self.data.len().div_ceil(self.w).max(min_rows).max(1);
+        let rows = if need <= self.rows { self.rows } else { need.next_power_of_two() };
+        let mut bytes = PackedByteArray::new();
+        bytes.resize(rows * self.w * 16);
+        {
+            let s = bytes.as_mut_slice();
+            for (i, t) in self.data.iter().enumerate() {
+                for k in 0..4 {
+                    s[i * 16 + k * 4..i * 16 + k * 4 + 4].copy_from_slice(&t[k].to_le_bytes());
+                }
+            }
+        }
+        let Some(img) = Image::create_from_data(self.w as i32, rows as i32, false, ImgFormat::RGBAF, &bytes) else {
+            return;
+        };
+        match &mut self.tex {
+            Some(t) if rows == self.rows => t.update(&img),
+            _ => {
+                self.tex = ImageTexture::create_from_image(&img);
+                self.rows = rows;
+                self.replaced = true;
+            }
+        }
+    }
+
+    pub fn free(&mut self) {
+        self.tex = None;
+        self.data.clear();
+        self.rows = 0;
+    }
+}
+
+// G3: Bündel der GPU-Partikel eines Materials (MultiMesh aus einem Viereck, Instanz im Szenario der Welt)
+pub struct PBatch {
+    pub material: Gd<Material>,
+    pub mm: Rid,
+    pub inst: Rid,
+    pub cap: usize,           // angelegte Instanzen (Plätze)
+    pub rows: Vec<T4>,        // Emitter-Zeilen dieses Bilds
+    pub slots: usize,         // Plätze dieses Bilds
+    pub lo: [f32; 3],
+    pub hi: [f32; 3],
+    pub shown: bool,
+}
+
+impl PBatch {
+    pub fn new(material: Gd<Material>, scenario: Rid, quad: Rid) -> PBatch {
+        let mut rs = RenderingServer::singleton();
+        let mm = rs.multimesh_create();
+        rs.multimesh_set_mesh(mm, quad);
+        let inst = rs.instance_create2(mm, scenario);
+        rs.instance_geometry_set_material_override(inst, material.get_rid());
+        rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
+        rs.instance_set_visible(inst, false);
+        PBatch { material, mm, inst, cap: 0, rows: Vec::new(), slots: 0, lo: [f32::MAX; 3], hi: [f32::MIN; 3], shown: false }
+    }
+
+    pub fn begin(&mut self) {
+        self.rows.clear();
+        self.slots = 0;
+        self.lo = [f32::MAX; 3];
+        self.hi = [f32::MIN; 3];
+    }
+
+    // Hülle um eine Kugel erweitern (Welt)
+    pub fn grow_bounds(&mut self, c: Vector3, r: f32) {
+        let c = [c.x, c.y, c.z];
+        for a in 0..3 {
+            self.lo[a] = self.lo[a].min(c[a] - r);
+            self.hi[a] = self.hi[a].max(c[a] + r);
+        }
+    }
+
+    // Plätze anlegen, Anzahl, Hülle, Bündel-Werte des Materials (erste Zeile, Anzahl Zeilen) -> 1, wenn gezeichnet
+    pub fn flush(&mut self, rs: &mut Gd<RenderingServer>, first_row: usize) -> i64 {
+        let n = self.slots;
+        if n == 0 {
+            if self.shown {
+                rs.instance_set_visible(self.inst, false);
+                rs.multimesh_set_visible_instances(self.mm, 0);
+                self.shown = false;
+            }
+            return 0;
+        }
+        if n > self.cap {
+            let cap = n.next_power_of_two().max(MIN_INSTANCES);
+            rs.multimesh_allocate_data_ex(self.mm, cap as i32, MultimeshTransformFormat::TRANSFORM_3D).done();
+            self.cap = cap;
+        }
+        rs.multimesh_set_visible_instances(self.mm, n as i32);
+        let aabb = Aabb::new(Vector3::new(self.lo[0], self.lo[1], self.lo[2]),
+            Vector3::new(self.hi[0] - self.lo[0], self.hi[1] - self.lo[1], self.hi[2] - self.lo[2]));
+        rs.multimesh_set_custom_aabb(self.mm, aabb);
+        let m = self.material.get_rid();
+        rs.material_set_param(m, "fw_first", &(first_row as i32).to_variant());
+        rs.material_set_param(m, "fw_rows", &((self.rows.len() / EMIT_ROW) as i32).to_variant());
+        if !self.shown {
+            rs.instance_set_visible(self.inst, true);
+            self.shown = true;
+        }
+        1
+    }
+
+    pub fn free(&mut self) {
+        let mut rs = RenderingServer::singleton();
+        rs.free_rid(self.inst);
+        rs.free_rid(self.mm);
+    }
+}
+
+// Viereck des MultiMesh: Ecken über UV (0,0) (1,0) (1,1) (0,1) = oben links, oben rechts, unten rechts, unten links
+pub fn quad_mesh() -> Rid {
+    let mut rs = RenderingServer::singleton();
+    let mesh = rs.mesh_create();
+    let mut verts = PackedVector3Array::new();
+    let mut uvs = PackedVector2Array::new();
+    for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+        verts.push(Vector3::new(x - 0.5, 0.5 - y, 0.0));
+        uvs.push(Vector2::new(x, y));
+    }
+    let idx = PackedInt32Array::from(&[0, 1, 2, 0, 2, 3]);
+    let mut arrays = VarArray::new();
+    use godot::classes::rendering_server::{ArrayType, PrimitiveType};
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &idx.to_variant());
+    rs.mesh_add_surface_from_arrays(mesh, PrimitiveType::TRIANGLES, &arrays);
+    mesh
+}

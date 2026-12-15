@@ -188,11 +188,11 @@ fn stage_value(c: &CtrlEntry, t_ms: f32) -> Option<[f32; 4]> {
 
 #[derive(Clone, Copy)]
 pub struct Emitter {
-    pos: V3,
-    rot: Q,
-    scale: f32,
-    rad: f32,
-    alpha: f32,
+    pub pos: V3,
+    pub rot: Q,
+    pub scale: f32,
+    pub rad: f32,
+    pub alpha: f32,
 }
 
 // GetCurKeyPoint: KeyPoint 0 + CtrlMethods zur Element-Zeit (s)
