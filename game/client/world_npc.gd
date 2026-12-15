@@ -12,7 +12,10 @@ extends Node3D
 #   Jede Aktion so oft, wie ihre .ecm sagt (LoopMinNum / LoopMaxNum, Meta action_loops, ecm_importer.gd): endlose immer
 #   wieder, endliche n-mal, dann bleibt das letzte Bild. Ohne diese Angaben (älterer Import) wie zuvor: Stehen / Gehen
 #   endlos, Leerlauf / Angriff / Treffer einmal.
-#   Abgespielt wird nur im Bild, dort jedes Bild voll (anim_view.gd, wie CECNPC::TickInView; kein Abstands-LOD mehr).
+#   Abgespielt wird jedes Bild voll, ohne Abstands-LOD. Auf der GPU (Performance-Fahrplan 4, W5; angelica_gpu_anim.gd): die
+#   Aktionen des Modell-Typs einmal gebacken, der Vertex-Shader häutet - je Figur und Bild kein Prozessor mehr, nur beim
+#   Wechsel der Aktion. Geht das nicht (Effekt-Modell, Platzhalter, GpuAnim.enabled aus), Godots AnimationPlayer, dann nur im
+#   Bild (anim_view.gd, wie CECNPC::TickInView).
 # Ruhender Takt (W7): wer nur steht (nicht geht, dreht, kämpft, keine Einmal-Aktion), schaltet _process ab und wacht per
 # Zeitgeber zur nächsten Leerlauf-Bewegung bzw. durch move_to / face / Kampf / Tod / neues Modell wieder auf (_wake);
 # der Leerlauf-Zähler zählt die geschlafene Zeit nach.
@@ -69,7 +72,8 @@ const FALLBACK_HEIGHT = 1.8
 const PICK_LAYER = 4 # Ebene 3: Klick-Auswahl (local_player.gd)
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
 const MirrorView = preload("mirror_view.gd")
-const AnimView = preload("anim_view.gd") # Animation nur im Bild, dort jedes Bild (wie das Original)
+const AnimView = preload("anim_view.gd") # AnimationPlayer nur im Bild, dort jedes Bild (wie das Original)
+const GpuAnim = preload("res://addons/PWE-Manager/ECM/angelica_gpu_anim.gd") # Animation auf der GPU (W5)
 const Pate = preload("pate.gd") # Kopf-Texte wie das Original (Schrift, feste Bildschirmgröße)
 const PICK_RADIUS = 0.5
 
@@ -78,6 +82,7 @@ var tid = 0
 var level = 0
 var model: Node3D
 var anim: AnimationPlayer
+var fig = null # GPU-Figur (angelica_gpu_anim.gd Figure) oder null: Godots AnimationPlayer spielt
 var label: Label3D
 var pick: Area3D
 var quest_icon: Sprite3D
@@ -93,6 +98,9 @@ var _idle_c = 0.0 # s Leerlauf-Zähler (m_IdleCnt)
 var _idle_end = 0.0 # s bis die laufende Einmal-Aktion (Leerlauf, Angriff, Treffer) endet
 var _loops = {} # Aktion -> [min, max] Durchläufe aus der .ecm ([-1, -1] endlos); leer = unbekannt
 var _view: Node = null # Schalter der Animation (anim_view.gd)
+var _gpu_key = null # Modell-Typ (Szene) bis zur Übernahme auf die GPU im Baum (_ready)
+var _act = "" # zuletzt gestartete Aktion und ihre Durchläufe (für die Übernahme)
+var _act_n = -1
 var _asleep_ms = -1 # Ticks beim Einschlafen des Takts (-1 = wach)
 var _sleep_gen = 0 # gilt für den Zeitgeber des letzten Einschlafens
 static var loops_of: Callable = Callable() # .ecm -> {Aktion: [min, max]} für Modelle ohne Meta action_loops (world_screen.gd)
@@ -109,7 +117,7 @@ func setup(entry: Array, info: Dictionary, scene: PackedScene, display_name: Str
 	level = int(entry[6])
 	name = "NPC_%d" % id
 	if scene != null:
-		_attach(scene.instantiate(), float(info["scale"]))
+		_attach(scene.instantiate(), float(info["scale"]), scene)
 	elif not pending:
 		_attach(_placeholder(), 1.0)
 	label = Label3D.new()
@@ -143,8 +151,9 @@ func set_model(scene: PackedScene, scale_factor: float) -> void:
 		model.queue_free()
 		model = null
 		anim = null
+		fig = null
 	if scene != null:
-		_attach(scene.instantiate(), scale_factor)
+		_attach(scene.instantiate(), scale_factor, scene)
 	else:
 		_attach(_placeholder(), 1.0)
 	model.rotation.y = _dir
@@ -156,7 +165,8 @@ func set_model(scene: PackedScene, scale_factor: float) -> void:
 	else:
 		_play(_stand())
 
-func _attach(node: Node3D, scale_factor: float) -> void:
+# key: Modell-Typ (Szene) für die GPU-Animation, null = AnimationPlayer
+func _attach(node: Node3D, scale_factor: float, key = null) -> void:
 	model = node
 	# Licht wie Fixed Function, Zusatz-Leuchten der NPCs und Monster (EC_NPC: ObjectUtil::SetExtraEmissive, Licht-Fahrplan L1)
 	ModelLight.prepare(model, ModelLight.EXTRA_EMISSIVE)
@@ -164,6 +174,8 @@ func _attach(node: Node3D, scale_factor: float) -> void:
 	model.scale = Vector3.ONE * scale_factor
 	add_child(model)
 	anim = model.get_node_or_null("AnimationPlayer")
+	fig = null
+	_gpu_key = key
 	if model.has_meta("action_loops"):
 		_loops = model.get_meta("action_loops")
 	elif loops_of.is_valid() and model.has_meta("ecm_path"):
@@ -171,6 +183,8 @@ func _attach(node: Node3D, scale_factor: float) -> void:
 	else:
 		_loops = {}
 	_view = AnimView.attach(self, model, anim, _view)
+	if key != null and is_inside_tree():
+		_adopt()
 	# Effekte des Modells (CoGfx) laufen endlos: Freilauf ohne Takt je Bild (gfx_data_node.gd)
 	for h in model.find_children("*", "Node3D", true, false):
 		if "free_run" in h:
@@ -182,6 +196,24 @@ func _attach(node: Node3D, scale_factor: float) -> void:
 	if aabb.size.y > 0.1:
 		# Knochen-Maßstab der .ecm (B9, angelica_model_builder.gd): die Netze kennen ihn nicht, das Modell schon
 		height = aabb.end.y * scale_factor * float(model.get_meta("bone_scale_height", 1.0))
+
+# erst hier ist auch das Modell im Baum (in _enter_tree der Figur noch nicht)
+func _ready() -> void:
+	if _gpu_key != null and fig == null:
+		_adopt()
+
+# Modell auf die GPU (angelica_gpu_anim.gd; geht es nicht, bleibt der AnimationPlayer), laufende Aktion dort weiter
+func _adopt() -> void:
+	var key = _gpu_key
+	_gpu_key = null
+	if not is_instance_valid(model):
+		return
+	fig = GpuAnim.adopt(model, key)
+	if fig == null:
+		return
+	_view = AnimView.attach(self, model, null, _view) # kein Schalter: je Bild rechnet ohnehin nur die GPU
+	if _act != "":
+		fig.play(_act, 0.0, _act_n)
 
 # Quest-Symbol (null = keins)
 func set_quest_icon(tex: Texture2D) -> void:
@@ -307,9 +339,8 @@ func die(knock_to = null) -> void:
 		pick = null
 	var hold = CORPSE_NO_ACTION
 	if _has(ACT_DIE):
-		anim.get_animation(ACT_DIE).loop_mode = Animation.LOOP_NONE
-		anim.play(ACT_DIE, 0.1)
-		hold = anim.get_animation(ACT_DIE).length + CORPSE_HOLD
+		_start(ACT_DIE, 0.1, 1)
+		hold = _len(ACT_DIE) + CORPSE_HOLD
 	get_tree().create_timer(hold).timeout.connect(_start_fade)
 
 # Leiche ausblenden (Durchsichtigkeit aller Netze, auch der CoGfx-Modelle), dann weg
@@ -324,13 +355,41 @@ func is_fading() -> bool:
 # Einmal-Aktion (Leerlauf, Angriff, Treffer) so oft wie die .ecm sagt (unbekannt: einmal), danach _after_once;
 # endlos laut .ecm: läuft, bis sich etwas ändert (wie im Original, wo das danach eingereihte 站立 nie drankommt)
 func _play_once(act: String, blend: float = 0.1) -> void:
-	var a = anim.get_animation(act)
 	var n = _runs(act, true)
-	a.loop_mode = Animation.LOOP_LINEAR if n < 0 else Animation.LOOP_NONE
+	_start(act, blend, n)
+	_idle_end = INF if n < 0 else _len(act) * n
+
+# Aktion n-mal (n < 0 endlos) mit blend s Überblendung: GPU-Figur bzw. AnimationPlayer (play + n - 1 x queue)
+func _start(act: String, blend: float, n: int) -> void:
+	_act = act
+	_act_n = n
+	if fig != null:
+		fig.play(act, blend, n)
+		return
+	anim.get_animation(act).loop_mode = Animation.LOOP_LINEAR if n < 0 else Animation.LOOP_NONE
 	anim.play(act, blend)
 	for i in n - 1:
 		anim.queue(act)
-	_idle_end = INF if n < 0 else a.length * n
+
+func _len(act: String) -> float:
+	return fig.length(act) if fig != null else anim.get_animation(act).length
+
+# Laufende Aktion ("" = keine) und ob act noch läuft (Tests; endliche sind nach ihren Durchläufen zu Ende)
+func act_now() -> String:
+	if fig != null:
+		return fig.current if fig.is_playing() else ""
+	return str(anim.current_animation) if anim != null else ""
+
+# Sekunden in der laufenden Aktion (Tests)
+func act_time() -> float:
+	if fig != null:
+		return fig.time()
+	return anim.current_animation_position if anim != null else 0.0
+
+func act_playing(act: String) -> bool:
+	if fig != null:
+		return fig.is_playing(act)
+	return anim != null and anim.current_animation == act and anim.is_playing()
 
 # Einmal-Aktion zu Ende: wieder stehen; ohne Stehen-Aktion bleibt wie im Original das letzte Bild
 func _after_once() -> void:
@@ -453,20 +512,18 @@ func _stand() -> String:
 	return s if _has(s) else ACT_REST
 
 func _has(act: String) -> bool:
+	if fig != null:
+		return fig.has(act)
 	return anim != null and anim.has_animation(act)
 
 # Dauer-Aktion (Stehen, Gehen, Kampfhaltung): endlos laut .ecm immer wieder, endlich n-mal und dann das letzte Bild
 func _play(act: String) -> void:
 	_idle_end = 0.0
-	if act == ACT_REST and not _ensure_rest():
+	if act == ACT_REST and fig == null and not _ensure_rest():
 		return
-	if not _has(act) or (anim.current_animation == act and anim.is_playing()):
+	if not _has(act) or act_playing(act):
 		return
-	var n = _runs(act, false)
-	anim.get_animation(act).loop_mode = Animation.LOOP_LINEAR if n < 0 else Animation.LOOP_NONE
-	anim.play(act, 0.2)
-	for i in n - 1:
-		anim.queue(act)
+	_start(act, 0.2, _runs(act, false))
 
 # Ruhelage als Aktion (einmal je Aktions-Bibliothek; Schlüssel = Ruhelage jedes Knochens mit einer Spur): so steht ein
 # Modell ohne Stehen-Aktion im Original da, bevor es etwas gespielt hat. Godot setzt Knochen ohne laufende Aktion nicht

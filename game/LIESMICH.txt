@@ -91,9 +91,10 @@ Aufbau
   client/water_waves.gd   Wellen an der Wasseroberfläche um Figuren im Wasser (人物游动水圈 / 人物游动水波)
   client/npc_data.gd      NPC- / Monster-Vorlagen: Name, Titel, Namensfarbe, Modell (elements.data
                           in der Sprache des Clients, Modelle aus dem Map-Import)
-  client/world_npc.gd     NPC / Monster in der Welt: Modell, Name, Stehen / Leerlauf / Gehen
-  client/anim_view.gd     Animationen der NPCs und fremden Figuren wie das Original: im Bild jedes Bild, außerhalb ruhen sie
-                          (VisibleOnScreenEnabler3D je Figur, kein Abstands-LOD mehr; Performance-Fahrplan 4, W7)
+  client/world_npc.gd     NPC / Monster in der Welt: Modell, Name, Stehen / Leerlauf / Gehen; Animation auf der GPU
+                          (addons/PWE-Manager/ECM/angelica_gpu_anim.gd, Performance-Fahrplan 4 W5), sonst AnimationPlayer
+  client/anim_view.gd     Animationen mit AnimationPlayer (fremde Figuren, NPCs ohne GPU-Animation) wie das Original: im Bild
+                          jedes Bild, außerhalb ruhen sie (VisibleOnScreenEnabler3D je Figur, kein Abstands-LOD; W7)
   client/client.gd        einfaches Anmelde-Fenster, wenn keine Spieldaten da sind
   tests/bot.gd            Test-Bot (189 Prüfungen inkl. Figuren, Welt, NPCs, Ziel, Chat, Quests, Startquest jeder
                           Rasse / Klasse, Inventar, Kampf, Fertigkeiten einsetzen, Tod), auch als Knopf
@@ -102,7 +103,8 @@ Aufbau
   tests/char_test.gd      Test von Figurenauswahl und -erstellung, braucht einen Server
   tests/renderer_test.gd  Test der Renderer-Wahl beim Start (Vulkan-Wächter, gemerkte Wahl, Effekt-Vorrat und RAM), ohne Server
   tests/anim_test.gd      Test der Figuren-Animationen wie im Original (Stehen, Leerlauf, Durchläufe der .ecm, Sicht-Schalter,
-                          ruhender Takt, Schatten unter 30 m), ohne Server
+                          ruhender Takt, Schatten unter 30 m), mit AnimationPlayer und auf der GPU (übernommen, Haken-Lagen,
+                          Uhr, Vorbacken im Hintergrund, mit Fenster Bildvergleich gegen das Skelett), ohne Server
   tests/native_test.gd    Test der nativen Laufzeit (Rust / gdext, Plugin Runtime/): geladen, Daten, Partikel-Rechnung gleich
                           wie in GDScript und schneller; Übersetzer .gfx -> Kompilat (nimmt die Decal-GFX an, lehnt andere mit
                           Grund ab, Zählung über alle Fertigkeits-GFX), Abspieler ohne Fenster; verlustfreies GFX-Modell

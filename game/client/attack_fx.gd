@@ -66,6 +66,7 @@ const CoGfx = preload("res://addons/PWE-Manager/ECM/ecm_cogfx.gd") # Lage am Hak
 const FwGfx = preload("res://addons/PWE-Manager/Runtime/fw_gfx.gd") # native Laufzeit (C1b)
 const NATIVE_RESERVE = 2 # Netze je vorgewärmter nativer GFX im Vorrat des Managers
 const Slot = preload("res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd") # Platzhalter nativer GFX in Szenen (C1d)
+const GpuAnim = preload("res://addons/PWE-Manager/ECM/angelica_gpu_anim.gd") # Knochen-Lagen der GPU-Figuren (W5)
 
 var importer = null # ecm_importer.gd (runtime)
 var _att_script: Script = null
@@ -386,6 +387,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 			var ba = BoneAttachment3D.new()
 			ba.bone_name = sk.get_bone_name(bone)
 			sk.add_child(ba)
+			GpuAnim.follow(model, bone) # GPU-Figur: Skelett an diesem Knochen mitführen
 			ba.add_child(node)
 			ba.set_meta("bound", true) # beim Ausblenden in der Welt stehen lassen (fade_out)
 			node.transform = local
@@ -395,7 +397,7 @@ func _event(e: Dictionary, fig, model, left: float, gen: int = -1) -> void:
 			_track(fig, ba)
 			return
 		add_child(node) # BindParent 0: einmal an den Haken gesetzt, dann bleibt es in der Welt
-		node.global_transform = sk.global_transform * sk.get_bone_global_pose(bone) * local
+		node.global_transform = sk.global_transform * GpuAnim.bone_pose(model, sk, bone) * local
 	elif bind and model is Node3D:
 		(model as Node3D).add_child(node) # ohne Haken am Modell (CECModel GetAbsTM), folgt ihm
 		node.set_meta("bound", true)
@@ -423,9 +425,10 @@ func _event_native(e: Dictionary, fig, model, file: String, left: float) -> void
 		if not is_equal_approx(k, 1.0):
 			local = Transform3D(Basis.from_scale(Vector3.ONE / k) * local.basis, local.origin)
 		if bind:
+			GpuAnim.follow(model, bone)
 			h = fx.play_on_bone(file, sk, bone, local)
 		else: # BindParent 0: einmal an den Haken gesetzt, dann bleibt es in der Welt
-			h = fx.play(file, sk.global_transform * sk.get_bone_global_pose(bone) * local)
+			h = fx.play(file, sk.global_transform * GpuAnim.bone_pose(model, sk, bone) * local)
 	elif bind and model is Node3D:
 		h = fx.play_on_node(file, model, local)
 	else:
@@ -545,6 +548,7 @@ func attach(fig: Node3D, model: Node, gfx_path: String, hook: String) -> Variant
 		var ba = BoneAttachment3D.new()
 		ba.bone_name = sk.get_bone_name(bone)
 		sk.add_child(ba)
+		GpuAnim.follow(model, bone)
 		ba.add_child(node)
 		var k = CoGfx.bone_scale_at(model, sk, bone) if model is Node3D else 1.0
 		if not is_equal_approx(k, 1.0):
@@ -565,6 +569,7 @@ func _attach_native(fig: Node3D, model: Node, file: String, hook: String, sk: Sk
 	var h = -1
 	if bone >= 0:
 		var k = CoGfx.bone_scale_at(model, sk, bone) if model is Node3D else 1.0
+		GpuAnim.follow(model, bone)
 		h = fx.play_on_bone(file, sk, bone, Transform3D(Basis.from_scale(Vector3.ONE * size / maxf(0.0001, k)), Vector3.ZERO))
 	else:
 		var parent: Node3D = model if is_instance_valid(model) and model is Node3D else fig
@@ -916,7 +921,7 @@ func _pos_of(fig, model, pos: Dictionary) -> Vector3:
 		var want = hook.to_lower()
 		for i in sk.get_bone_count():
 			if sk.get_bone_name(i).to_lower() == want:
-				return sk.global_transform * sk.get_bone_global_pose(i).origin + pos.get("offset", Vector3.ZERO)
+				return sk.global_transform * GpuAnim.bone_pose(model, sk, i).origin + pos.get("offset", Vector3.ZERO)
 	var p = fig.global_position
 	if not pos.get("bottom", false):
 		p.y += _height(fig) * 0.5

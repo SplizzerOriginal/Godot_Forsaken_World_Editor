@@ -15,8 +15,8 @@ extends CanvasLayer
 #   Szene    Draw-Calls, Objekte, Dreiecke im Bild
 #   Speicher Texturen / Puffer auf der Grafikkarte, Godots statischer Speicher; Effekte: GFX-Köpfe im Baum und wie viele davon
 #            je Bild takten (gfx_data_node.gd, die übrigen schlafen im Freilauf); Kopien an Partikeln: Treiber auf der GPU /
-#            CPU je Bild (gfx_dummy_particles.gd); Animationen: Figuren im Bild / alle (anim_view.gd: nur
-#            diese laufen, dann jedes Bild)
+#            CPU je Bild (gfx_dummy_particles.gd); Animationen: Figuren mit AnimationPlayer im Bild / alle (anim_view.gd: nur
+#            diese laufen, dann jedes Bild); GPU-Figuren (angelica_gpu_anim.gd, W5), ihre Modell-Typen und deren Knochen-Texturen
 #   Knoten   gesamt (im Baum), mit Skript, davon mit _process / _physics_process an, ein- / ausgehängt je Sekunde
 #            (node_census.gd, Performance-Fahrplan 4 A1: was die alte Technik - Knoten mit GDScript - kostet)
 #   Skripte  die Skript-Dateien mit den meisten taktenden Knoten: Name Anzahl (takten)
@@ -30,6 +30,7 @@ extends CanvasLayer
 
 const Settings = preload("res://game/common/settings.gd")
 const AnimView = preload("anim_view.gd")
+const GpuAnim = preload("res://addons/PWE-Manager/ECM/angelica_gpu_anim.gd") # Figuren-Animation auf der GPU (W5)
 const GFX_HEADER = "res://addons/PWE-Manager/GFX/gfx_data_node.gd"
 const GFX_DUMMIES = "res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd"
 const NodeCensus = preload("node_census.gd")
@@ -242,6 +243,8 @@ func _detail_text(now: int) -> String:
 		l3 += "%sKopien GPU %s / CPU %s" % [SEP, _num((c["gpu"] - _counts.get("gpu", 0)) / frames, 0), _num((c["cpu"] - _counts.get("cpu", 0)) / frames, 0)]
 	var av = AnimView.count(get_tree())
 	l3 += "%sAnimationen im Bild %s von %s" % [SEP, _int(av[1]), _int(av[0])]
+	var ga = GpuAnim.stats()
+	l3 += "%sGPU-Figuren %s (%s Typen, %s)" % [SEP, _int(ga["figures"]), _int(ga["banks"]), _bytes(ga["vram"])]
 	return l1 + "\n" + l2 + "\n" + l3 + "\n" + _census_text(now)
 
 # Zwei Zeilen der Knoten- und Skript-Zähler (node_census.gd)

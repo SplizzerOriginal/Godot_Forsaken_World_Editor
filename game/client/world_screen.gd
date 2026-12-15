@@ -95,6 +95,7 @@ const BUILDINGS = "res://addons/PWE-Manager/MAP/angelica_buildings.gd"
 const SPAWNS = "res://addons/PWE-Manager/Server/spawn_builder.gd"
 const WORLD = "res://addons/PWE-Manager/MAP/angelica_world.gd"
 const ModelLight = preload("res://addons/PWE-Manager/ECM/angelica_model_light.gd")
+const GpuAnim = preload("res://addons/PWE-Manager/ECM/angelica_gpu_anim.gd") # Figuren-Animation auf der GPU (W5)
 const FILES = "res://addons/PWE-Manager/Data/angelica_files.gd"
 const MOVEMAP = "res://addons/PWE-Manager/MAP/angelica_movemap.gd"
 const SKILL_DATA = "res://addons/PWE-Manager/Data/angelica_skills.gd"
@@ -4184,6 +4185,7 @@ func stop_sounds() -> void:
 
 func _exit_tree() -> void:
 	stop_sounds()
+	GpuAnim.clear_banks() # Knochen-Texturen der Modell-Typen dieser Welt, laufendes Vorbacken abbrechen (W5)
 	var c = login.get("cursor") if login != null else null
 	if c != null:
 		c.set_kind(GameCursor.NORMAL) # Figurenauswahl / Login: normaler Zeiger

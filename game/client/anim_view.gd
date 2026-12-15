@@ -19,7 +19,7 @@ const FALLBACK = AABB(Vector3(-1.0, 0.0, -1.0), Vector3(2.0, 2.5, 2.0)) # ohne N
 
 
 # Schalter für die Animation von model (Kind von owner) anlegen; old = der bisherige (wird ersetzt) -> neuer oder null
-static func attach(owner: Node3D, model: Node3D, anim: AnimationPlayer, old: Node = null) -> Node:
+static func attach(owner: Node3D, model: Node3D, anim: Node, old: Node = null) -> Node:
 	if old != null and is_instance_valid(old):
 		old.queue_free()
 	if anim == null or model == null or DisplayServer.get_name() == "headless":
