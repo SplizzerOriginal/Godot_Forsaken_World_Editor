@@ -2191,9 +2191,19 @@ func _gfx_order(w) -> void:
 	var others = prio.values().filter(func(v): return v != warp_prio)
 	# Lage-Geschichte (B10): das Überfall-GFX 加速 am Rücken bekommt sie für seine ungebundenen Partikel
 	var wind = w.attack_fx.attach(w.player, w.player.model, "策划联入/加速.gfx", "HH_Spine")
-	var drivers = wind.find_children("Lage_Geschichte", "", true, false).size() if wind != null else 0
+	var wind_ok = false
+	var wind_txt = "nicht angehängt"
+	if typeof(wind) == TYPE_INT: # nativ (Bänder 110 / Partikel mit IsBind 0): der Manager führt die Lage-Geschichte
+		w.attack_fx.fx.advance(0.0)
+		var samples = int(w.attack_fx.fx.trail_samples(wind))
+		wind_txt = "nativ, %d Proben der Lage-Geschichte" % samples
+		wind_ok = samples >= 1
+	elif wind != null:
+		var drivers = wind.find_children("Lage_Geschichte", "", true, false).size()
+		wind_txt = "Knoten, %d ungebundene Partikel-Netze mit Lage-Geschichte" % drivers
+		wind_ok = drivers >= 3
 	w.attack_fx.detach(wind)
-	_check("Überfall-GFX 加速 an der Figur: %d ungebundene Partikel-Netze mit Lage-Geschichte" % drivers, drivers >= 3)
+	_check("Überfall-GFX 加速 an der Figur: %s" % wind_txt, wind_ok)
 	_check("Feuerball: Warp zeichnet zuerst (%d), Kern 101 zuletzt (%d von %s), Warp zeigt nur das verschobene Bild, Partikel mit GFX-Maßstab (%s)" % [
 		warp_prio, core, str(prio.values()), scaled], sc != null and warp_prio == Material.RENDER_PRIORITY_MIN and not others.is_empty()
 		and core == others.max() and "textureLod(screen_texture" in warp_code and not "normal_map" in warp_code and scaled)
