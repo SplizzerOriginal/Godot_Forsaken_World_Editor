@@ -281,6 +281,34 @@ impl Ring {
     }
 }
 
+// Container 200 (A3DGFXContainer wie gfx_container_200.gd): spielt die GFX path (relativ zu gfx\, im Paket) als Unter-GFX an
+// der Lage seines Keypoints ab - im Manager eine Kind-Instanz, deren Lage, Zeit und Alpha die Eltern-Instanz je Bild setzt.
+// Dummy-Container (nur an Partikeln, DummyEle) und Container ohne Pfad übersetzt compile.rs nicht (zeichnen nichts).
+pub const CO_LOOP: u32 = 1; // LoopFlag: Unter-GFX bei jeder Wiederholung neu starten
+pub const CO_OUT_COLOR: u32 = 2; // OutColor (Tönung durch die Keypoint-Farbe; wie bei den Knoten nicht umgesetzt)
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Container {
+    pub flags: u32,  // EL_ENDLESS, EL_ZERO_SPAN, EL_NO_FADE (beim Ausblenden samt Unter-GFX sofort weg)
+    pub cflags: u32, // CO_*
+    pub start: f32,
+    pub total: f32,
+    pub repeat: f32,
+    pub delay: f32,
+    pub play_speed: f32, // PlaySpeed des Containers (mal PlaySpeed der Unter-GFX)
+    pub path: String,    // GfxPath wie in der Datei
+    pub keypoints: Vec<KeyPoint>,
+}
+
+impl Container {
+    pub fn has(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+    pub fn end_ms(&self) -> f32 {
+        el_end_ms(self.flags, self.start, self.total, self.repeat, self.delay)
+    }
+}
+
 impl Light {
     pub fn has(&self, bit: u32) -> bool {
         self.flags & bit != 0
@@ -302,6 +330,7 @@ pub struct Program {
     pub particles: Vec<Particle>,
     pub rings: Vec<Ring>,   // G8a: Elemente nach Decals und Partikeln (Materialien), dann die Lichter
     pub lights: Vec<Light>, // G8a: ohne Material
+    pub containers: Vec<Container>, // Container 200: Kind-Instanzen (ohne Material)
 }
 
 impl Program {
@@ -318,6 +347,9 @@ impl Program {
             end = end.max(d.end_ms());
         }
         for d in &self.lights {
+            end = end.max(d.end_ms());
+        }
+        for d in &self.containers {
             end = end.max(d.end_ms());
         }
         if end >= 0.0 {
@@ -346,6 +378,11 @@ impl Program {
             }
         }
         for d in &self.lights {
+            if !d.has(EL_ENDLESS) {
+                end = end.max(d.total);
+            }
+        }
+        for d in &self.containers {
             if !d.has(EL_ENDLESS) {
                 end = end.max(d.total);
             }

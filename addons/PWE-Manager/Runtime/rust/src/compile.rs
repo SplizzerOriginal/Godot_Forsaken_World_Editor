@@ -123,6 +123,12 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             }
             continue;
         }
+        if e.id == 200 {
+            if let Some(c) = compile_container(e, &label, &mut problems, &mut notes) {
+                p.containers.push(c);
+            }
+            continue;
+        }
         if !(100..=102).contains(&e.id) {
             problems.push(format!("{}: Element-Art {} noch nicht nativ", label, e.id));
             continue;
@@ -497,6 +503,88 @@ fn compile_light(e: &Element, label: &str, problems: &mut Vec<String>, notes: &m
         spot_att: spot_att as f32,
         keypoints: kps,
     })
+}
+
+// ----------------------------------------------------------------------------------------------------------- Container
+
+// Container 200 wie create_id_200.gd / gfx_container_200.gd: Zeiten wie die Lichter (_apply_time_settings), Keypoints mit
+// CtrlMethods (kpeval.rs), PlaySpeed, LoopFlag, GfxPath. Ob die Unter-GFX nativ läuft, weiß erst der Paketbau
+// (close_programs: sonst fällt die ganze GFX heraus).
+fn compile_container(e: &Element, label: &str, problems: &mut Vec<String>, notes: &mut Vec<String>) -> Option<Container> {
+    let d0 = &e.data;
+    let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
+    if truthy("IsDummy") {
+        // zeichnet Angelica nur als Kopien an den Partikeln eines anderen Elements (DummyEle - dort ein Problem)
+        notes.push(format!("{}: Dummy-Container - selbst unsichtbar", label));
+        return None;
+    }
+    let n_before = problems.len();
+    if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
+        problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
+    }
+    if !e.loose_ctrls.is_empty() {
+        problems.push(format!("{}: CtrlMethods ohne Keypoint noch nicht nativ", label));
+    }
+    if e.all_ctrls().iter().any(|c| c.ctype == 110) {
+        problems.push(format!("{}: CtrlType 110 (Pfad) noch nicht nativ", label));
+    }
+    if problems.len() > n_before {
+        return None;
+    }
+    let path = d0.get("GfxPath").unwrap_or("").trim().to_string();
+    if path.is_empty() {
+        notes.push(format!("{}: Container ohne GfxPath - zeigt nichts", label));
+        return None;
+    }
+    if e.keypoints.is_empty() {
+        notes.push(format!("{}: Container ohne Keypoints - zeigt nichts", label));
+        return None;
+    }
+    if truthy("OutColor") {
+        notes.push(format!("{}: OutColor (Tönung der Unter-GFX) wie bei den Knoten nicht umgesetzt", label));
+    }
+    let (start, mut total, endless) = element_times(e);
+    let zero = total <= start && !endless;
+    if zero {
+        total = start + 3000.0;
+    }
+    Some(Container {
+        flags: bit(endless, EL_ENDLESS) | bit(zero, EL_ZERO_SPAN)
+            | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE),
+        cflags: bit(truthy("LoopFlag"), CO_LOOP) | bit(truthy("OutColor"), CO_OUT_COLOR),
+        start,
+        total,
+        repeat: d0.get("RepeatCount").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        delay: f(d0, "RepeatDelay", 0.0),
+        play_speed: f(d0, "PlaySpeed", 1.0),
+        path,
+        keypoints: keypoints_of(e),
+    })
+}
+
+// Container-Verweise schließen (Paketbau über alle Gruppen): eine GFX bleibt nur, wenn jede Unter-GFX ihrer Container (über
+// alle Ebenen) auch bleibt - sonst spielte der Manager sie ohne Teile. Wiederholt, bis sich nichts mehr ändert (Ketten, Kreise
+// fallen ganz heraus). keep: je GFX (an = im Paket) -> je entfernter GFX (Index, Grund)
+pub fn close_programs(progs: &[(&str, &Program)], keep: &mut [bool]) -> Vec<(usize, String)> {
+    let mut removed: Vec<(usize, String)> = Vec::new();
+    loop {
+        let here: std::collections::HashSet<u64> = progs.iter().zip(keep.iter()).filter(|(_, k)| **k)
+            .map(|((p, _), _)| crate::pack::path_hash(p)).collect();
+        let mut changed = false;
+        for (i, (_, prog)) in progs.iter().enumerate() {
+            if !keep[i] {
+                continue;
+            }
+            if let Some(c) = prog.containers.iter().find(|c| !here.contains(&crate::pack::path_hash(&c.path))) {
+                keep[i] = false;
+                removed.push((i, format!("Container: Unter-GFX {} nicht nativ", c.path)));
+                changed = true;
+            }
+        }
+        if !changed {
+            return removed;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Ring

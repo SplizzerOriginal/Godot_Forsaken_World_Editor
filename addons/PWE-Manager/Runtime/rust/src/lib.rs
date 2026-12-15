@@ -148,6 +148,41 @@ pub struct FwGfxPackBuilder {
     seen: std::collections::HashSet<u64>,
 }
 
+// Container-Verweise aller Bauer schließen (compile.rs close_programs) und die herausgefallenen GFX entfernen -> {Pfad: Grund}
+pub fn close_builders(builders: &mut [Gd<FwGfxPackBuilder>]) -> VarDictionary {
+    let mut owner: Vec<(usize, usize)> = Vec::new(); // je GFX (Bauer, Index)
+    let removed = {
+        let guards: Vec<_> = builders.iter().map(|b| b.bind()).collect();
+        let mut refs: Vec<(&str, &program::Program)> = Vec::new();
+        for (k, g) in guards.iter().enumerate() {
+            for (i, (p, prog)) in g.progs.iter().enumerate() {
+                refs.push((p.as_str(), prog));
+                owner.push((k, i));
+            }
+        }
+        let mut keep = vec![true; refs.len()];
+        compile::close_programs(&refs, &mut keep)
+            .into_iter().map(|(i, why)| (owner[i], refs[i].0.to_string(), why)).collect::<Vec<_>>()
+    };
+    let mut out = VarDictionary::new();
+    let mut drop: Vec<Vec<usize>> = vec![Vec::new(); builders.len()];
+    for ((k, i), path, why) in removed {
+        drop[k].push(i);
+        player::put(&mut out, &path, GString::from(&why));
+    }
+    for (k, b) in builders.iter_mut().enumerate() {
+        if drop[k].is_empty() {
+            continue;
+        }
+        let mut g = b.bind_mut();
+        let set: std::collections::HashSet<usize> = drop[k].iter().copied().collect();
+        let old = std::mem::take(&mut g.progs);
+        g.progs = old.into_iter().enumerate().filter(|(i, _)| !set.contains(i)).map(|(_, x)| x).collect();
+        g.seen = g.progs.iter().map(|(p, _)| pack::path_hash(p)).collect();
+    }
+    out
+}
+
 #[godot_api]
 impl FwGfxPackBuilder {
     /// .gfx-Text übersetzen und aufnehmen -> leer = im Paket; sonst die Gründe, warum die GFX (noch) nicht nativ läuft.
@@ -173,6 +208,15 @@ impl FwGfxPackBuilder {
     #[func]
     fn count(&self) -> i64 {
         self.progs.len() as i64
+    }
+
+    /// Container-Verweise über diese Bauer schließen (alle Gruppen eines Exports, vor finish): GFX, deren Unter-GFX in
+    /// keinem der Bauer steht (nicht nativ oder fehlt), fallen heraus -> {Pfad: Grund}
+    #[func]
+    fn close(builders: VarArray) -> VarDictionary {
+        let mut list: Vec<Gd<FwGfxPackBuilder>> =
+            builders.iter_shared().filter_map(|v| v.try_to::<Gd<FwGfxPackBuilder>>().ok()).collect();
+        close_builders(&mut list)
     }
 
     /// Paket schreiben (Bauer bleibt gefüllt)
@@ -295,6 +339,17 @@ impl FwGfxRuntime {
                 player::put(&mut skipped, &path, c.problems.iter().map(GString::from).collect::<PackedStringArray>());
             }
         }
+        // Container: nur mit ihren Unter-GFX im selben Paket
+        let mut keep = vec![true; progs.len()];
+        {
+            let refs: Vec<(&str, &program::Program)> = progs.iter().map(|(p, g)| (p.as_str(), g)).collect();
+            for (i, why) in compile::close_programs(&refs, &mut keep) {
+                let mut l = PackedStringArray::new();
+                l.push(&GString::from(&why));
+                player::put(&mut skipped, refs[i].0, l);
+            }
+        }
+        let progs: Vec<(String, program::Program)> = progs.into_iter().zip(keep).filter(|(_, k)| *k).map(|(x, _)| x).collect();
         let refs: Vec<(&str, &program::Program)> = progs.iter().map(|(p, g)| (p.as_str(), g)).collect();
         let mut d = VarDictionary::new();
         player::put(&mut d, "data", PackedByteArray::from(pack::write(&refs)));
@@ -396,6 +451,8 @@ fn compiled_dict(c: compile::Compiled) -> VarDictionary {
     player::put(&mut d, "problems", c.problems.iter().map(GString::from).collect::<PackedStringArray>());
     player::put(&mut d, "notes", c.notes.iter().map(GString::from).collect::<PackedStringArray>());
     player::put(&mut d, "elements", (c.program.decals.len() + c.program.particles.len()) as i64);
+    // Container 200: Unter-GFX (laufen nur im Manager, als Kind-Instanzen; FwGfxPlayer zeigt sie nicht)
+    player::put(&mut d, "subs", c.program.containers.iter().map(|x| GString::from(&x.path)).collect::<PackedStringArray>());
     d
 }
 

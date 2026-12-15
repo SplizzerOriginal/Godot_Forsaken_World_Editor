@@ -275,7 +275,7 @@ fn dump_all() {
         return;
     };
     let mut files = Vec::new();
-    let mut stack = vec![std::path::PathBuf::from(dir)];
+    let mut stack = vec![std::path::PathBuf::from(&dir)];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();
@@ -324,6 +324,16 @@ fn dump_all() {
         }
     }
     println!("FWGX_DUMP: {} Dateien, {} Zeilen verlustfrei zurück, {} ganz nativ ({} mit Decals)", files.len(), lines, ok, decal_ok);
+    // Container: Pfade relativ zum Ordner (wie GfxPath unter gfx\), Verweise schließen
+    let root = std::path::PathBuf::from(&dir);
+    let rel: Vec<String> = native.iter().map(|(p, _)| std::path::Path::new(p).strip_prefix(&root).map(|r| r.to_string_lossy()
+        .into_owned()).unwrap_or_else(|_| p.clone())).collect();
+    let refs: Vec<(&str, &Program)> = rel.iter().zip(native.iter()).map(|(r, (_, g))| (r.as_str(), g)).collect();
+    let mut keep = vec![true; refs.len()];
+    let gone = crate::compile::close_programs(&refs, &mut keep);
+    let with_c = refs.iter().zip(keep.iter()).filter(|((_, g), k)| **k && !g.containers.is_empty()).count();
+    println!("Container: {} ohne native Unter-GFX heraus, {} ganz nativ bleiben (davon {} mit Containern)", gone.len(),
+        keep.iter().filter(|k| **k).count(), with_c);
     // alle nativen GFX in ein Paket: öffnen, jede per Pfad finden, gleich zurück
     let refs: Vec<(&str, &Program)> = native.iter().map(|(p, g)| (p.as_str(), g)).collect();
     let t0 = std::time::Instant::now();
@@ -566,6 +576,110 @@ fn lights_and_rings() {
         let _ = pack::read_single(&x);
         let _ = pack::read_single(&bytes[..i]);
     }
+}
+
+// Container 200: zwei Container (einer mit LoopFlag, Wiederholung und PlaySpeed), ein Dummy, ein Container ohne Pfad
+const CONTAINER: &str = "MOXTVersion: 60
+DedaultScale: 1.000000
+PlaySpeed: 1.000000
+DefaultAlpha: 1.000000
+GFXELEMENTCOUNT: 4
+GFXELEMENTID: 200
+Name: A
+RepeatCount: 2
+RepeatDelay: 500
+BindEle: 
+IsDummy: 0
+GfxPath: 场景\\水\\B.gfx
+OutColor: 1
+LoopFlag: 1
+PlaySpeed: 2.000000
+StartTime: 100
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: 1000
+Position: 1.000000, 2.000000, 3.000000
+Color: 2147483647
+Scale: 3.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.500000
+CtrlMethodCount: 0
+GFXELEMENTID: 200
+Name: B
+RepeatCount: 1
+RepeatDelay: 0
+IsDummy: 0
+GfxPath: 场景\\C.gfx
+LoopFlag: 0
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: -1
+Position: 0.000000, 0.000000, 0.000000
+Color: -1
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 0
+GFXELEMENTID: 200
+Name: D
+IsDummy: 1
+GfxPath: x.gfx
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: -1
+Color: -1
+Scale: 1.000000
+CtrlMethodCount: 0
+GFXELEMENTID: 200
+Name: E
+IsDummy: 0
+GfxPath: 
+StartTime: 0
+KEYPOINTCOUNT: 1
+InterpolateMode: 0
+TimeSpan: -1
+Color: -1
+Scale: 1.000000
+CtrlMethodCount: 0
+";
+
+#[test]
+fn containers() {
+    let c = compile(CONTAINER);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    assert_eq!(p.containers.len(), 2, "Dummy und leerer Pfad zeichnen nichts");
+    assert!(c.notes.iter().any(|n| n.contains("Dummy")) && c.notes.iter().any(|n| n.contains("ohne GfxPath")), "{:?}", c.notes);
+    assert!(c.notes.iter().any(|n| n.contains("OutColor")));
+    let a = &p.containers[0];
+    assert_eq!(a.path, "场景\\水\\B.gfx");
+    assert!(a.cflags & CO_LOOP != 0 && a.cflags & CO_OUT_COLOR != 0);
+    assert_eq!((a.start, a.total, a.repeat, a.delay, a.play_speed), (100.0, 1100.0, 2.0, 500.0, 2.0));
+    assert!(p.containers[1].has(EL_ENDLESS));
+    assert_eq!(p.end_ms(), f32::INFINITY);
+    let back = pack::read_single(&pack::single(p)).expect("lesbar");
+    assert_eq!(&back, p);
+    // BindEle / Pfad (110) bleiben Knoten
+    assert!(!compile(&CONTAINER.replace("BindEle: \n", "BindEle: X\n")).problems.is_empty());
+    // Schließen: B und C fehlen -> heraus; mit B (das C braucht) und C bleiben alle
+    let sub = compile(&CONTAINER.replace("GfxPath: 场景\\C.gfx", "GfxPath: ")).program; // nur A -> B
+    let leaf = compile(SAMPLE).program;
+    let list = [("top.gfx", p), ("场景/水/b.GFX", &sub), ("场景\\C.gfx", &leaf)];
+    let mut keep = vec![true; 3];
+    assert!(crate::compile::close_programs(&list, &mut keep).is_empty());
+    // B braucht sich selbst (Kreis, bleibt - der Manager bricht ihn wie der Knoten-Weg ab); ohne C fällt top heraus
+    let mut keep = vec![true, true, false];
+    let gone = crate::compile::close_programs(&list, &mut keep);
+    assert_eq!(gone.len(), 1);
+    assert_eq!(gone[0].0, 0);
+    assert!(gone[0].1.contains("C.gfx"));
+    // Kette: ohne C fällt erst das, was C braucht, dann was jenes braucht
+    let mid = compile(&CONTAINER.replace("GfxPath: 场景\\水\\B.gfx", "GfxPath: 场景\\C.gfx").replace("GfxPath: 场景\\C.gfx\nLoopFlag: 0", "GfxPath: \nLoopFlag: 0")).program;
+    let chain = [("top.gfx", &sub), ("场景\\水\\B.gfx", &mid)];
+    let mut keep = vec![true, true];
+    assert_eq!(crate::compile::close_programs(&chain, &mut keep).len(), 2);
 }
 
 // Zeit je Partikel ohne Godot (nur mit FWGX_DUMP): Auswerten allein und mit Vierecken, für einige Partikel-GFX

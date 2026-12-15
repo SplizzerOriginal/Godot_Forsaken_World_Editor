@@ -17,7 +17,8 @@
 //                      (ORBIT_WORDS) als Typ + Zahlen. Partikel 120 - 124 (Format 3, C2a): eigener Kopf (P_HEAD), Werte
 //                      (P_BODY), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS). Lichter 130 (Format 4,
 //                      G8a): Kopf L_HEAD, je Keypoint KP_WORDS und seine CtrlMethods (CTRL_WORDS). Ringe 140 (Format 4):
-//                      Kopf R_HEAD, dann die Keypoints wie bei den Lichtern.
+//                      Kopf R_HEAD, dann die Keypoints wie bei den Lichtern. Container 200 (Format 5): Kopf C_HEAD mit dem
+//                      GfxPath der Unter-GFX als Text (TEXT_GFX), dann die Keypoints.
 // Die Laufzeit liest die Datei einmal ein; open() prüft nur Kopf und Verzeichnisse (keine GFX), eine GFX wird erst beim
 // ersten Abspielen aus ihrem festen Block gelesen (program(), kein Text, keine Suche). Eine andere Formatversion lehnt
 // open() mit klarer Meldung ab (kein Umbau zur Laufzeit); eine andere Prüfsumme des Übersetzers lädt, meldet aber, dass
@@ -28,10 +29,12 @@ use std::collections::HashMap;
 use crate::program::*;
 
 pub const MAGIC: &[u8; 4] = b"FWGX";
-pub const FORMAT: u32 = 4; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a); nicht mehr gelesen
+pub const FORMAT: u32 = 5; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
+                           // (G8a); nicht mehr gelesen
 
 pub const TEXT_PATH: u32 = 0; // Pfad eines Eintrags
 pub const TEXT_TEXTURE: u32 = 1;
+pub const TEXT_GFX: u32 = 2; // GfxPath eines Containers
 
 const HEAD_WORDS: usize = 12;
 const TOC_WORDS: usize = 6;
@@ -46,6 +49,7 @@ const L_HEAD: usize = 15; // Licht (G8a): Art 130, Länge, Bits, Lichtart, Zeite
 const KP_WORDS: usize = 16; // Keypoint: TimeSpan, Interp, Pos 3, Richtung 4, Farbe 4, Scale, Rad_2D, Anzahl CtrlMethods
 const R_HEAD: usize = 20; // Ring (G8a): Art 140, Länge, Bits, Zeichenrang, Textur, Form-Bits, Zeiten 4, Radius, Height, Pitch,
                           // Sects, Bildfolge 3, TexSpeed 2, Keypoints
+const C_HEAD: usize = 11; // Container: Art 200, Länge, Bits, Container-Bits, GfxPath (Text), Zeiten 4, PlaySpeed, Keypoints
 
 // Prüfsumme des Übersetzers: aus dem Quelltext von Leser, Übersetzer und Format beim Bau errechnet - ändert sich mit jeder
 // Änderung daran von selbst
@@ -237,8 +241,21 @@ fn write_light(w: &mut W, d: &Light) {
     w.set_u(start + 4, words as u32);
 }
 
+fn write_container(w: &mut W, d: &Container, strings: &mut Strings) {
+    let start = w.0.len();
+    w.u(200);
+    w.u(0); // Länge, unten gesetzt
+    w.u(d.flags);
+    w.u(d.cflags);
+    w.u(strings.add(&d.path, TEXT_GFX));
+    w.fs(&[d.start, d.total, d.repeat, d.delay, d.play_speed]);
+    write_keypoints(w, &d.keypoints);
+    let words = (w.0.len() - start) / 4;
+    w.set_u(start + 4, words as u32);
+}
+
 fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
-    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len()) as u32);
+    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len() + p.containers.len()) as u32);
     w.u(p.head_flags);
     w.fs(&[p.global_loop, p.play_speed, p.default_alpha, p.default_scale, p.length_ms(), 0.0]);
     for d in &p.decals {
@@ -280,6 +297,9 @@ fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
     }
     for d in &p.lights {
         write_light(w, d);
+    }
+    for d in &p.containers {
+        write_container(w, d, strings);
     }
 }
 
@@ -522,6 +542,11 @@ impl Pack {
                 p.rings.push(d);
                 continue;
             }
+            if kind == 200 {
+                let d = self.read_container(&mut r, words)?;
+                p.containers.push(d);
+                continue;
+            }
             if !(100..=102).contains(&kind) || words < EL_HEAD {
                 return Err(format!("Element-Art {} kennt diese Laufzeit nicht", kind));
             }
@@ -695,6 +720,26 @@ impl Pack {
         d.speed1 = t[3];
         d.speed2 = t[4];
         d.keypoints = read_keypoints(r, words, R_HEAD)?;
+        Ok(d)
+    }
+
+    fn read_container(&self, r: &mut R, words: usize) -> Result<Container, String> {
+        if words < C_HEAD {
+            return Err("Container-Block zu kurz".to_string());
+        }
+        let mut d = Container { flags: r.u()?, cflags: r.u()?, ..Default::default() };
+        let path = r.u()? as usize;
+        if path >= self.text_count {
+            return Err(format!("GfxPath {} gibt es nicht", path));
+        }
+        d.path = self.text(path).0.to_string();
+        let v: [f32; 5] = r.fa()?;
+        d.start = v[0];
+        d.total = v[1];
+        d.repeat = v[2];
+        d.delay = v[3];
+        d.play_speed = v[4];
+        d.keypoints = read_keypoints(r, words, C_HEAD)?;
         Ok(d)
     }
 
