@@ -223,7 +223,7 @@ impl FwGfxManager {
         let mut out = VarArray::new();
         if let Some(t) = self.template(&path.to_string()) {
             let p = &self.templates[t].prog;
-            for i in 0..p.decals.len() + p.particles.len() + p.rings.len() + p.ribbons.len() {
+            for i in 0..p.decals.len() + p.particles.len() + p.rings.len() + p.ribbons.len() + p.grids.len() {
                 out.push(&element_info(p, i).to_variant());
             }
         }
@@ -940,7 +940,8 @@ impl FwGfxManager {
     fn ensure_batches(&mut self, t: usize) -> bool {
         let prog = &self.templates[t].prog;
         if !self.templates[t].elem_batch.is_empty()
-            || (prog.decals.is_empty() && prog.particles.is_empty() && prog.rings.is_empty() && prog.ribbons.is_empty()) {
+            || (prog.decals.is_empty() && prog.particles.is_empty() && prog.rings.is_empty() && prog.ribbons.is_empty()
+                && prog.grids.is_empty()) {
             return !self.templates[t].elem_batch.is_empty();
         }
         let Some(scenario) = self.scenario() else {
@@ -979,6 +980,7 @@ impl FwGfxManager {
             .chain(self.templates[t].prog.particles.iter().map(|q| if gpu { 0 } else { q.pool as usize }))
             .chain(self.templates[t].prog.rings.iter().map(|r| if r.sects == 0 { ring::DEFAULT_SECTS } else { r.sects } as usize))
             .chain(self.templates[t].prog.ribbons.iter().map(crate::ribbon::max_quads))
+            .chain(self.templates[t].prog.grids.iter().map(crate::grid::max_quads))
             .collect();
         for (i, q) in per.into_iter().enumerate() {
             if gpu && i >= nd && i < nd + np {
@@ -1598,6 +1600,23 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
         }
         let batch = &mut batches[*b];
         crate::ribbon::ribbon_quads(rb, time_ms as f32, global_loop, gfx_alpha, trail, quad, &mut |q: &Quad| {
+            for k in 0..4 {
+                ext = ext.max(local(&q.pos[k]));
+            }
+            batch.push(q, &world);
+        });
+    }
+    // Gitter 210: Vierecke im Raum der GFX
+    let ng = nb + tpl.prog.ribbons.len();
+    for (j, gd) in tpl.prog.grids.iter().enumerate() {
+        let Some(Some(b)) = tpl.elem_batch.get(ng + j) else {
+            continue;
+        };
+        if fading && gd.has(EL_NO_FADE) {
+            continue;
+        }
+        let batch = &mut batches[*b];
+        crate::grid::grid_quads(gd, time_ms as f32, global_loop, cam_local, gfx_alpha, quad, &mut |q: &Quad| {
             for k in 0..4 {
                 ext = ext.max(local(&q.pos[k]));
             }

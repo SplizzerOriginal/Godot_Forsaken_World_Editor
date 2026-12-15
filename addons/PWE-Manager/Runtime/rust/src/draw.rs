@@ -41,6 +41,7 @@ pub fn build_mesh(p: &Program) -> (Gd<ArrayMesh>, Vec<Layout>, String) {
         .chain(p.particles.iter().map(|q| (q.pool.max(1) as usize) * 4))
         .chain(p.rings.iter().map(|r| (if r.sects == 0 { crate::ring::DEFAULT_SECTS } else { r.sects }) as usize * 4))
         .chain(p.ribbons.iter().map(|r| crate::ribbon::max_quads(r) * 4))
+        .chain(p.grids.iter().map(|g| crate::grid::max_quads(g).max(1) * 4))
         .collect();
     for corners in sizes {
         let mut verts = PackedVector3Array::new();
@@ -317,6 +318,53 @@ impl Writer {
             rs.mesh_surface_update_vertex_region(rid, (nb + j) as i32, 0, &PackedByteArray::from(self.vbuf.as_slice()));
             rs.mesh_surface_update_attribute_region(rid, (nb + j) as i32, 0, &PackedByteArray::from(self.abuf.as_slice()));
             layouts[nb + j].shown = n > 0;
+        }
+        // Gitter 210: Vierecke im Raum der GFX, Farbe je Ecke
+        let ng = nr + p.rings.len() + p.ribbons.len();
+        for (j, gd) in p.grids.iter().enumerate() {
+            let l = layouts[ng + j].clone();
+            if !l.ok {
+                continue;
+            }
+            let cap = l.corners / 4;
+            self.vbuf.clear();
+            self.vbuf.resize(l.v_stride * l.corners, 0);
+            self.abuf.clear();
+            self.abuf.resize(l.a_stride * l.corners, 0);
+            let mut n = 0usize;
+            if !hidden && !(f.fading && gd.has(EL_NO_FADE)) {
+                let (vbuf, abuf) = (&mut self.vbuf, &mut self.abuf);
+                let mut q = Quad::default();
+                crate::grid::grid_quads(gd, f.active, f.global_loop, f.cam, f.gfx_alpha, &mut q, &mut |qd: &Quad| {
+                    if n >= cap {
+                        return;
+                    }
+                    for k in 0..4 {
+                        let (rgba, bright) = corner_rgba(if qd.per_corner { qd.ccol[k] } else { qd.color });
+                        let v = qd.pos[k];
+                        for a in 0..3 {
+                            lo[a] = lo[a].min(v[a]);
+                            hi[a] = hi[a].max(v[a]);
+                        }
+                        let vo = (n * 4 + k) * l.v_stride + l.v_off;
+                        for a in 0..3 {
+                            vbuf[vo + a * 4..vo + a * 4 + 4].copy_from_slice(&v[a].to_le_bytes());
+                        }
+                        let ao = (n * 4 + k) * l.a_stride;
+                        abuf[ao + l.color_off..ao + l.color_off + 4].copy_from_slice(&rgba);
+                        abuf[ao + l.uv_off..ao + l.uv_off + 4].copy_from_slice(&qd.uv[k][0].to_le_bytes());
+                        abuf[ao + l.uv_off + 4..ao + l.uv_off + 8].copy_from_slice(&qd.uv[k][1].to_le_bytes());
+                        abuf[ao + l.uv2_off..ao + l.uv2_off + 4].copy_from_slice(&bright.to_le_bytes());
+                    }
+                    n += 1;
+                });
+            }
+            if n == 0 && !l.shown {
+                continue;
+            }
+            rs.mesh_surface_update_vertex_region(rid, (ng + j) as i32, 0, &PackedByteArray::from(self.vbuf.as_slice()));
+            rs.mesh_surface_update_attribute_region(rid, (ng + j) as i32, 0, &PackedByteArray::from(self.abuf.as_slice()));
+            layouts[ng + j].shown = n > 0;
         }
         if lo[0] <= hi[0] {
             Aabb::new(Vector3::new(lo[0], lo[1], lo[2]), Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])).grow(0.01)

@@ -112,7 +112,8 @@ impl FwGfxPlayer {
 
     #[func]
     fn element_count(&self) -> i32 {
-        self.prog.as_ref().map(|p| (p.decals.len() + p.particles.len() + p.rings.len() + p.ribbons.len()) as i32).unwrap_or(0)
+        self.prog.as_ref().map(|p| (p.decals.len() + p.particles.len() + p.rings.len() + p.ribbons.len() + p.grids.len()) as i32)
+            .unwrap_or(0)
     }
 
     /// Ende eines Durchlaufs in GFX-ms
@@ -171,6 +172,15 @@ impl FwGfxPlayer {
                         out.push(Vector3::new(q.pos[k][0], q.pos[k][1], q.pos[k][2]));
                     }
                 }
+            } else if let Some(g) = (i as usize).checked_sub(p.decals.len() + p.particles.len() + p.rings.len() + p.ribbons.len())
+                .and_then(|k| p.grids.get(k)) {
+                // Gitter 210: Ecken aller Felder im Raum der GFX
+                let mut q = Quad::default();
+                crate::grid::grid_quads(g, self.time_ms as f32, p.global_loop, cam, 1.0, &mut q, &mut |qd: &Quad| {
+                    for k in 0..4 {
+                        out.push(Vector3::new(qd.pos[k][0], qd.pos[k][1], qd.pos[k][2]));
+                    }
+                });
             } else if let Some(r) = (i as usize).checked_sub(p.decals.len() + p.particles.len() + p.rings.len())
                 .and_then(|k| p.ribbons.get(k)) {
                 // Band 110: Ecken des gezeigten Stücks im Raum der GFX (ohne Lage-Geschichte)
@@ -215,6 +225,18 @@ pub fn element_info(p: &Program, i: usize) -> VarDictionary {
     let np = p.decals.len() + p.particles.len();
     if i >= np {
         // Ringe 140 (G8a, Elemente nach den Partikeln)
+        if let Some(e) = p.grids.get((i - np).wrapping_sub(p.rings.len() + p.ribbons.len())) {
+            // Gitter 210 (nach den Bändern)
+            let tex = if e.tex >= 0 { p.textures.get(e.tex as usize).cloned().unwrap_or_default() } else { String::new() };
+            put(&mut d, "kind", 210i64);
+            put(&mut d, "texture", GString::from(&tex));
+            put(&mut d, "blend_add", e.has(EL_BLEND_ADD));
+            put(&mut d, "src_one", e.has(EL_SRC_ONE));
+            put(&mut d, "z_off", e.has(EL_NO_ZTEST));
+            put(&mut d, "warp", e.has(EL_WARP));
+            put(&mut d, "priority", e.priority as i64);
+            return d;
+        }
         if let Some(e) = p.ribbons.get((i - np).wrapping_sub(p.rings.len())) {
             // Bänder 110 (nach den Ringen)
             let tex = if e.tex >= 0 { p.textures.get(e.tex as usize).cloned().unwrap_or_default() } else { String::new() };
