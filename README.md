@@ -190,6 +190,14 @@ an editor plugin that reads the original game data, plus a playable client/serve
   NPC models. Heat-haze ribbons stay node effects for now. 6,923 effects now run fully native, 589 of the skill effects.
   Port Kalaires keeps 38 instead of 43 node effects: Vulkan 6.1 → 5.8 ms, OpenGL on 4 threads unchanged at 8.3 ms.
 - Fixed: every figure without GPU animation logged an error when an effect looked up its bones (about 40 per world test).
+- Grid decals (`210`, freely deformed meshes with a colour per point, e.g. weapon glows, flowing water, heat haze) now run
+  native: every point is placed from the keypoint state like the node shader (or turned to the camera with `RotFromView`),
+  coloured (point × keypoint) and textured with frames or scrolling tiles; grid animations (up to 5 keys) are decoded at
+  export. On screen they match the node effects within 0–1.3/255. 8,265 effects now run fully native, 660 of the skill
+  effects. Port Kalaires keeps 35 instead of 38 node effects (Vulkan 5.7 ms, OpenGL on 4 threads 8.3 ms per frame).
+- The game data lacks the heat-haze texture `normalmap\气连续03.dds` (304 elements); effects using it stay node effects.
+- Laptop diagnosis: the client now prints every loading step when entering the world (duration, time since start,
+  memory), and `Docs/Laptop-Ladediagnose.sh` records memory, swap, disk reads, CPU and thread states while you play.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
