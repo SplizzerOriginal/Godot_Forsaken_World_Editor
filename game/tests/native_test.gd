@@ -37,6 +37,8 @@ extends SceneTree
 # Container 200: für vier GFX mit Containern (verschachtelt, CtrlMethods, PlaySpeed, LoopFlag) stimmen Sichtbarkeit, Lage, Zeit
 # und Alpha jeder Unter-GFX (Kind-Instanz des Managers) zu 120 Zeiten mit dem Knoten-Container (gfx_container_200.gd) überein;
 # GFX, deren Unter-GFX fehlt, nimmt der Paketbau nicht auf; Ende der Eltern-Instanz beendet die Kinder.
+# DummyEle: für vier GFX stimmen Sichtbarkeit, Lage, Zeit und Alpha jeder Kopie (Kind-Instanz je Pool-Platz) zu 60 Zeiten mit
+# der Rechnung des Knoten-Treibers (gfx_dummy_particles.gd, Partikel aus gfx_particle_eval.gd) überein.
 # G3 (Partikel im Shader): das Lagerfeuer 20 Mal über den Manager - ein GPU-Bündel je Partikel-Material, Plätze = Summe der
 # Pools der aktiven Emitter, jedes Programm einmal in der Programm-Textur; mit gpu_particles aus wieder auf dem Prozessor.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
@@ -65,6 +67,10 @@ const UNBOUND_GFX = "怪物/通用/眼光红_上升.gfx" # G7: rote Augen der Mo
 # Container 200: verschachtelt (4 Ebenen), Keypoints mit CtrlMethods, PlaySpeed 1,5 / 1,6 bei 20 Containern, LoopFlag endlos
 const CONTAINER_GFX = ["人物/技能/牧师/神族_冷若冰霜大冰块整体运动3.gfx", "人物/通用/精灵双人舞光束组_血魔.gfx",
 	"场景/神魔场景特效/新主城水喷水组.gfx", "怪物/通用/火龙间隙喷火组.gfx"]
+# DummyEle: Kopien an den Partikeln (Facing, gebunden, ungebunden)
+const DUMMY_GFX = ["怪物/怪物身上效果/npc牧琳风舞蝴蝶.gfx", "怪物/怪物身上效果/npc精灵新手村祭祀师.gfx",
+	"人物/技能/牧师/冰封世界吟唱手上效果.gfx", "怪物/通用/睡觉z.gfx"]
+const DummyDriver = preload("res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd")
 
 var checks = 0
 var failures = 0
@@ -100,6 +106,7 @@ func _run() -> void:
 		_check_g7()
 		_check_g3()
 		_check_containers()
+		_check_dummies()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -624,6 +631,97 @@ func _check_containers() -> void:
 	var why = PackedStringArray(r["skipped"].get(top, PackedStringArray()))
 	_check("Container ohne Unter-GFX im Paket: %d GFX, Grund %s" % [r["count"], " | ".join(why)],
 		int(r["count"]) == 0 and " ".join(why).contains("Container: Unter-GFX"))
+
+# DummyEle: Kopien an den Partikeln gegen die Rechnung des Knoten-Treibers (CPU-Weg von gfx_dummy_particles.gd tick)
+func _check_dummies() -> void:
+	var texts = _texts_with_subs(DUMMY_GFX)
+	var built: Dictionary = ClassDB.class_call_static(CLASS, "build_pack", texts)
+	var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	m.add_pack(FwGfx.open_pack(built["data"]))
+	root.add_child(m)
+	m.set_process(false)
+	for path in DUMMY_GFX:
+		var key = path.to_lower()
+		var prepared = FwGfx.prepare(m, key)
+		var node: Node3D = Parser.new().build_file_node(Sources.gfx_file(path), "GFX", [])
+		var b = Builder.new()
+		b.build_elements(node)
+		b.free()
+		root.add_child(node)
+		node._read_cfg()
+		var drivers = []
+		for el in node.get_children():
+			for d in el.find_children("*", "", true, false):
+				if d.get_script() == DummyDriver:
+					d._build()
+					if d._eval != null:
+						drivers.append(d)
+		var h = m.play(key, node.transform)
+		var worst = [0.0, 0.0, 0.0]
+		var mism = 0
+		var on = 0
+		var slots = 0
+		var length = maxf(3000.0, float(m.loop_length_ms(key)) * float(m.file_speed(key)))
+		var gfx_alpha = float(node.actual_alpha(null))
+		for k in 60:
+			var t = k * length * 2.0 / 60.0 + 0.37
+			m.set_time(h, t)
+			m.advance(0.0)
+			for n in drivers.size():
+				var drv = drivers[n]
+				var kids: PackedInt64Array = m.dummy_kids(h, n)
+				slots = maxi(slots, kids.size())
+				var parts: Array = drv._eval.particles(t)
+				var facing = bool(drv._eval._val("Facing", false))
+				var parent_scale = (drv.get_parent() as Node3D).global_basis.get_scale().x
+				for i in kids.size():
+					var p = parts[i] if i < parts.size() else null
+					var a = 0.0
+					if p != null:
+						a = clampf((p["col"] as Vector4).w * p["k_alpha"] * gfx_alpha, 0.0, 1.0) * drv._sub_alpha
+					var want = p != null and a > Parser.HIDE_ALPHA
+					if want != bool(m.is_shown(kids[i])):
+						mism += 1
+						continue
+					if not want:
+						continue
+					on += 1
+					var rot: Basis
+					if facing:
+						rot = DummyDriver._build_matrix(p["move_dir"])
+					else:
+						var q: Quaternion = p["rot"]
+						rot = Basis(q.normalized() if q.length() > 0.000001 else Quaternion.IDENTITY)
+					var sc = float(p["size"]) * drv._sub_scale
+					if not drv._use_gscale and absf(parent_scale) > 0.000001:
+						sc /= parent_scale
+					var xf = (drv.get_parent() as Node3D).global_transform * Transform3D(rot.scaled(Vector3.ONE * sc), p["pos"])
+					worst[0] = maxf(worst[0], _xf_diff(xf, m.placement(kids[i])))
+					worst[1] = maxf(worst[1], absf(float(p["age"]) * 1000.0 * drv._speed - float(m.get_time(kids[i]))))
+					worst[2] = maxf(worst[2], absf(a - float(m.gfx_alpha(kids[i]))))
+		var live = m.live_count()
+		m.stop(h)
+		var after = m.live_count()
+		node.free()
+		_check("DummyEle %s: vorbereitet %s, %d Emitter, %d Plätze, %d Kopien gezeigt, sichtbar verschieden %d, Lage bis %.5f, Zeit bis %.3f ms, Alpha bis %.5f; laufend %d -> nach stop %d" % [
+			path, prepared, drivers.size(), slots, on, mism, worst[0], worst[1], worst[2], live, after],
+			prepared and drivers.size() > 0 and on > 0 and mism == 0 and worst[0] <= 2e-3 and worst[1] <= 0.05
+			and worst[2] <= 1e-4 and after == 0)
+	m.release()
+	m.free()
+
+# Texte der GFX samt aller Unter-GFX (Container, Dummies) über alle Ebenen: {Pfad klein: Text}
+func _texts_with_subs(paths: Array) -> Dictionary:
+	var texts = {}
+	var todo: Array = paths.duplicate()
+	while not todo.is_empty():
+		var p = str(todo.pop_back())
+		var key = p.replace("\\", "/").to_lower()
+		if texts.has(key) or Sources.gfx_file(p) == "":
+			continue
+		texts[key] = "\n".join(Parser._decoder().read_lines(Sources.gfx_file(p)))
+		todo.append_array(Array(ClassDB.class_call_static(CLASS, "compile_gfx", texts[key])["subs"]))
+	return texts
 
 # Knoten-Container (nicht Dummy, mit Unter-GFX und Keypoints) und Kind-Instanzen paaren: [Container, Griff, Ebene], Ebene für
 # Ebene (so rechnet auch der Manager: oben zuerst)

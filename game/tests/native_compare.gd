@@ -19,8 +19,8 @@ extends SceneTree
 # Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX), nativ (FwGfxPlayer je Kopie) und
 # über den Effekt-Manager (Instanzen ohne Knoten).
 # Warp (G8a): WARP_GFX vor einem Schachbrett, verglichen wird je Bild |Bild - Hintergrund allein|.
-# Container 200 (CONTAINER_LIST): Knoten-GFX wie der Importer gegen den Manager mit allen Unter-GFX im Paket (Grenzen wie
-# Knoten <-> Abspieler); die Kamera umfasst die Kind-Instanzen mit der gelernten Reichweite ihrer Vorlagen.
+# Container 200 und DummyEle (CONTAINER_LIST): Knoten-GFX wie der Importer gegen den Manager mit allen Unter-GFX im Paket
+# (Grenzen wie Knoten <-> Abspieler); die Kamera umfasst die Kind-Instanzen mit der gelernten Reichweite ihrer Vorlagen.
 # Ende: "NATIV-BILDVERGLEICH OK" (Exit 0) oder "NATIV-BILDVERGLEICH FEHLER".
 # ====================================================
 
@@ -68,6 +68,12 @@ const CONTAINER_LIST = [
 	"人物/技能/牧师/神族_冷若冰霜大冰块整体运动3.gfx", # Eisblock: 125 Unter-GFX über 4 Ebenen
 	"场景/神魔场景特效/新主城水喷水组.gfx", # Springbrunnen: 20 Container, PlaySpeed 1,5 / 1,6
 	"怪物/通用/火龙间隙喷火组.gfx", # Feuerstoß mit LoopFlag
+	# DummyEle: Kopien der Unter-GFX an den Partikeln
+	"怪物/技能/绿毒总.gfx", # Giftwolke (Facing); nicht die Schmetterlinge npc牧琳风舞蝴蝶: deren Unter-GFX hat ungebundene
+	# Partikel - nativ bleiben sie hinter jeder Kopie in der Welt zurück (Lage-Geschichte wie im Original), die Knoten-Kopien
+	# führen keine (gfx_dummy_particles.gd), und mit springender Zeit wäre die Geschichte ohnehin lückenhaft
+	"怪物/怪物身上效果/npc精灵新手村祭祀师.gfx", # NPC in Port Kalaires
+	"怪物/通用/睡觉z.gfx", # Schlaf-Zs
 ]
 const FRACTIONS = [0.02, 0.15, 0.3, 0.5, 0.7, 0.9]
 const FLOOR = 3 # 0-255: dunkler gilt als Hintergrund
@@ -352,7 +358,7 @@ func _compare_container(idx: int, path: String) -> void:
 	for s in 48:
 		mgr.set_time(h, length * s / 47.0)
 		mgr.advance(0.0)
-		_collect_spheres(mgr, h, key, spheres)
+		_collect_spheres(mgr, h, spheres)
 	var box = AABB()
 	for k in spheres.size():
 		var sp: Array = spheres[k]
@@ -396,18 +402,25 @@ func _compare_container(idx: int, path: String) -> void:
 	mgr.queue_free()
 	await _frames(1)
 
-# Kugeln (Mitte, Radius in der Welt) der gezeigten Instanz h und ihrer Kinder mit der gelernten Reichweite ihrer Vorlagen
-func _collect_spheres(mgr: Node3D, h: int, path: String, out: Array) -> void:
+# Kugeln (Mitte, Radius in der Welt) der gezeigten Instanz h und ihrer Kinder (Container, Kopien an Partikeln) mit der
+# gelernten Reichweite ihrer Vorlagen
+func _collect_spheres(mgr: Node3D, h: int, out: Array) -> void:
 	var xf: Transform3D = mgr.placement(h)
-	var reach: Dictionary = mgr.template_reach(path)
+	var r = float(mgr.instance_reach(h))
 	var s = maxf(xf.basis.x.length(), maxf(xf.basis.y.length(), xf.basis.z.length()))
-	if mgr.is_shown(h) and float(reach.get("radius", 0.0)) > 0.0:
-		out.append([xf.origin, float(reach["radius"]) * s])
-	var subs: PackedStringArray = mgr.sub_paths(path)
-	var kids: PackedInt64Array = mgr.kids(h)
-	for j in mini(subs.size(), kids.size()):
-		if kids[j] >= 0:
-			_collect_spheres(mgr, kids[j], subs[j], out)
+	if mgr.is_shown(h) and r > 0.0:
+		out.append([xf.origin, r * s])
+	for k in mgr.kids(h):
+		if k >= 0:
+			_collect_spheres(mgr, k, out)
+	var n = 0
+	while true:
+		var dk: PackedInt64Array = mgr.dummy_kids(h, n)
+		if dk.is_empty():
+			break
+		for k in dk:
+			_collect_spheres(mgr, k, out)
+		n += 1
 
 # Schachbrett hinter der GFX (Warp verschiebt das Bild dahinter; vor Schwarz wäre er unsichtbar)
 func _board(native: Node3D) -> Node3D:
