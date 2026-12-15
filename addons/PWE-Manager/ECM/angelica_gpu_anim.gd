@@ -242,7 +242,8 @@ static func variant(sh: Shader) -> Shader:
 
 # GPU-Figur eines Modells (Meta, adopt) oder null
 static func figure_of(model: Node) -> Figure:
-	return model.get_meta(META, null) if is_instance_valid(model) else null
+	# has_meta zuerst: get_meta mit Standard null meldet bei fehlendem Meta einen Fehler
+	return model.get_meta(META) if is_instance_valid(model) and model.has_meta(META) else null
 
 # Lage eines Knochens jetzt wie Skeleton3D.get_bone_global_pose - bei GPU-Figuren aus der Bank (das Skelett steht still)
 static func bone_pose(model: Node, sk: Skeleton3D, bone: int) -> Transform3D:
