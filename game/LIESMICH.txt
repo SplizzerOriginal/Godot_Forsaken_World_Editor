@@ -122,10 +122,11 @@ Aufbau
                           (Bündel, Plätze, Programm-Textur, Schalter gpu_particles); Container 200: Sichtbarkeit, Lage,
                           Zeit und Alpha jeder Unter-GFX (Kind-Instanz) zu 120 Zeiten wie der Knoten-Container, 4 GFX bis
                           4 Ebenen tief, ohne Unter-GFX nicht im Paket; DummyEle: jede Kopie an den Partikeln wie die
-                          Rechnung des Knoten-Treibers (gfx_dummy_particles.gd), 4 GFX zu 60 Zeiten; ohne Server
+                          Rechnung des Knoten-Treibers (gfx_dummy_particles.gd), 4 GFX zu 60 Zeiten; Band 110: Klingen-
+                          Spur an einem bewegten Knoten bleibt zurück, Warp-Band bleibt Knoten; ohne Server
   tests/native_compare.gd Bildvergleich Knoten-GFX <-> native Laufzeit (Performance-Fahrplan-3 N2), mit Fenster: 14 Decal-GFX
                           (dazu ein Zielring mit MatchSurface), 7 Partikel-GFX (C2a), 3 Warp-GFX vor einem Schachbrett und
-                          2 Ring-GFX (G8a) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager (Partikel dort
+                          2 Ring-GFX (G8a), 7 Band-GFX (110) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager (Partikel dort
                           auf der GPU, G3: Grenze GPU_MAX_MEAN gegen den Abspieler auf dem Prozessor); 4 Container-GFX
                           (200) und 3 DummyEle-GFX nur über den Manager gegen die Knoten-GFX (Unter-GFX als Kind-Instanzen)
                           = Abspieler; --bench: 300 Kopien (gebündelt gezeichnet = 300 Abspieler, C3)

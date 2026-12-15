@@ -182,6 +182,14 @@ an editor plugin that reads the original game data, plus a playable client/serve
   is learned. Unbound particles inside a copy now stay behind in the world, as in the original engine. 5,340 effects now
   run fully native, 376 of the skill effects. In Port Kalaires the largest remaining NPC effect and the butterflies run
   native (43 instead of 50 node effects): Vulkan 6.3 → 6.1 ms, OpenGL on 4 threads 8.9 → 8.4 ms per frame.
+- Ribbons (`110`, the trails behind blades, spells and wings) now run native. The native runtime computes them on the CPU
+  exactly like the node shader: 98 cross sections over the element's active time, each placed from keypoint 0 and its
+  controllers (including path controllers), the last `SegLife` milliseconds shown with soft ends and the texture moving
+  along. Each segment is drawn as three strips with the same triangle diagonal as the node mesh, otherwise the texture
+  warps differently on twisted segments. Ribbons with `Bind 0` stay behind in the world when the effect moves, now also on
+  NPC models. Heat-haze ribbons stay node effects for now. 6,923 effects now run fully native, 589 of the skill effects.
+  Port Kalaires keeps 38 instead of 43 node effects: Vulkan 6.1 → 5.8 ms, OpenGL on 4 threads unchanged at 8.3 ms.
+- Fixed: every figure without GPU animation logged an error when an effect looked up its bones (about 40 per world test).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
