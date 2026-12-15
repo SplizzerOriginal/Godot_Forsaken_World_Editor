@@ -39,6 +39,8 @@ extends SceneTree
 # GFX, deren Unter-GFX fehlt, nimmt der Paketbau nicht auf; Ende der Eltern-Instanz beendet die Kinder.
 # DummyEle: für vier GFX stimmen Sichtbarkeit, Lage, Zeit und Alpha jeder Kopie (Kind-Instanz je Pool-Platz) zu 60 Zeiten mit
 # der Rechnung des Knoten-Treibers (gfx_dummy_particles.gd, Partikel aus gfx_particle_eval.gd) überein.
+# Bänder 110: eine Klingen-Spur (Bind 0) an einem bewegten Knoten bleibt über SegLife in der Welt zurück, an einem stehenden
+# nicht; Warp-Bänder bleiben Knoten (Grund im Übersetzer).
 # G3 (Partikel im Shader): das Lagerfeuer 20 Mal über den Manager - ein GPU-Bündel je Partikel-Material, Plätze = Summe der
 # Pools der aktiven Emitter, jedes Programm einmal in der Programm-Textur; mit gpu_particles aus wieder auf dem Prozessor.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
@@ -71,6 +73,7 @@ const CONTAINER_GFX = ["人物/技能/牧师/神族_冷若冰霜大冰块整体�
 const DUMMY_GFX = ["怪物/怪物身上效果/npc牧琳风舞蝴蝶.gfx", "怪物/怪物身上效果/npc精灵新手村祭祀师.gfx",
 	"人物/技能/牧师/冰封世界吟唱手上效果.gfx", "怪物/通用/睡觉z.gfx"]
 const DummyDriver = preload("res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd")
+const RIBBON_GFX = "怪物/怪物身上效果/npc威尼斯卫兵刀光1.gfx" # Band 110: Klingen-Spur (Bind 0, SegLife 500, ohne eigene Bewegung)
 
 var checks = 0
 var failures = 0
@@ -107,6 +110,7 @@ func _run() -> void:
 		_check_g3()
 		_check_containers()
 		_check_dummies()
+		_check_ribbons()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -709,6 +713,48 @@ func _check_dummies() -> void:
 			and worst[2] <= 1e-4 and after == 0)
 	m.release()
 	m.free()
+
+# Bänder 110: Spur an einem bewegten Knoten (Lage-Geschichte), Warp-Band bleibt Knoten
+func _check_ribbons() -> void:
+	var c = FwGfx.compile_path(RIBBON_GFX)
+	var text = "\n".join(Parser._decoder().read_lines(Sources.gfx_file(RIBBON_GFX)))
+	var warp = FwGfx.compile_text(text.replace("Warp: 0", "Warp: 1"))
+	if not c["ok"]:
+		_check("Band %s übersetzbar %s" % [RIBBON_GFX, str(c["problems"])], false)
+		return
+	var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	m.add_pack(FwGfx.open_pack(ClassDB.class_call_static(CLASS, "build_pack", {RIBBON_GFX: text})["data"]))
+	root.add_child(m)
+	m.set_process(false)
+	var prepared = FwGfx.prepare(m, RIBBON_GFX)
+	var moving = Node3D.new()
+	var still = Node3D.new()
+	still.position = Vector3(0, 0, 30)
+	root.add_child(moving)
+	root.add_child(still)
+	var hm = m.play_on_node(RIBBON_GFX, moving, Transform3D.IDENTITY)
+	var hs = m.play_on_node(RIBBON_GFX, still, Transform3D.IDENTITY)
+	for k in 20:
+		moving.position.x += 5.0 * 0.02
+		m.advance(0.02)
+	var spread = func(pts: PackedVector3Array, ref: float) -> Array:
+		var lo = INF
+		var hi = -INF
+		for p in pts:
+			lo = minf(lo, p.x - ref)
+			hi = maxf(hi, p.x - ref)
+		return [lo, hi]
+	var pm: PackedVector3Array = m.instance_points(hm)
+	var ps: PackedVector3Array = m.instance_points(hs)
+	var sm = spread.call(pm, moving.position.x)
+	var ss = spread.call(ps, still.position.x)
+	m.release()
+	m.free()
+	moving.free()
+	still.free()
+	_check("Band %s: vorbereitet %s, bewegt (2 m in 0,4 s) %d Ecken von %.2f bis %.2f m zur GFX, stehend %d Ecken %.2f bis %.2f m; Warp-Band: %s" % [
+		RIBBON_GFX, prepared, pm.size(), sm[0], sm[1], ps.size(), ss[0], ss[1], " | ".join(warp["problems"])],
+		prepared and pm.size() > 0 and ps.size() > 0 and sm[0] < ss[0] - 1.5 and " ".join(warp["problems"]).contains("Warp am Band"))
 
 # Texte der GFX samt aller Unter-GFX (Container, Dummies) über alle Ebenen: {Pfad klein: Text}
 func _texts_with_subs(paths: Array) -> Dictionary:

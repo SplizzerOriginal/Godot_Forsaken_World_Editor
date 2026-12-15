@@ -60,7 +60,16 @@ const GFX_LIST = [
 	# Ringe 140 (G8a)
 	"场景/光束/塔光.gfx", # Turmlicht der Städte
 	"场景/烟雾/烟.gfx", # Rauch: Ring + Partikel mit Warp
+	# Bänder 110
+	"人物/武器效果/怪物_人类女战士巨剑怪物_03_光.gfx", # Pfad 110, Farbe 105, Kacheln, Bind 1
+	"人物/技能/诗人/诗人_水纹回旋曲_五线谱轨迹子效果.gfx", # Bahnen 102 / 103, Drehung 101, Farbstufen 108, Tausch
+	"人物/技能/诗人/神族水之乐章地面风子效果.gfx", # Bildfolge, Kacheln, Tausch, Drehung 101, 108
+	"人物/技能/诗人/诗人_光痕幻想曲地面子效果2.gfx", # Bahn 102, Tausch (111-Bänder mit Bewegung haben Breite 0)
+	"人物/飞行/诗人_风之狂想曲轨迹子效果.gfx", # Breite 106, Drehung 101
+	"人物/技能/火枪手/火枪-虚弱打击蓄力地面zi.gfx", # Bewegung 100 / 104, Bahn 102, Bind 1
+	"人物/通用/射击子效果.gfx", # sehr schnelle Bahn 102 (125 rad/s)
 ]
+# Waffen-Spuren ohne eigene Bewegung (z.B. 狼人刺客_轨迹) zeigen erst mit bewegter Waffe etwas (Lage-Geschichte) - hier nicht
 const WARP_GFX = ["场景/神魔场景特效/苏科莱斯海港路灯.gfx", "场景/火/篝火.gfx", "场景/烟雾/烟.gfx"]
 # Container 200: Unter-GFX als Kind-Instanzen - nur über den Manager (der Abspieler zeigt keine Container), Nummern nach GFX_LIST
 const CONTAINER_LIST = [
