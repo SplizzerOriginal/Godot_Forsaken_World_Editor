@@ -176,6 +176,12 @@ an editor plugin that reads the original game data, plus a playable client/serve
   4,717), 343 of the 1,730 skill effects (before 281). On screen the containers match the node effects within 0.19/255 on
   average. Port Kalaires does not get faster: the effects on its NPCs are held back by other element types, mostly
   particles that carry copies of a sub-effect (`DummyEle`).
+- Particles that carry copies of a sub-effect (`DummyEle` with a container) now run native too. Every particle slot gets a
+  child instance of the sub-effect, shown while its particle lives, with the particle's position, rotation or flight
+  direction, size, age and alpha, like the node effects. Copies outside the view are skipped together once their reach
+  is learned. Unbound particles inside a copy now stay behind in the world, as in the original engine. 5,340 effects now
+  run fully native, 376 of the skill effects. In Port Kalaires the largest remaining NPC effect and the butterflies run
+  native (43 instead of 50 node effects): Vulkan 6.3 → 6.1 ms, OpenGL on 4 threads 8.9 → 8.4 ms per frame.
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
