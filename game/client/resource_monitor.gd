@@ -16,7 +16,9 @@ extends CanvasLayer
 #   Speicher Texturen / Puffer auf der Grafikkarte, Godots statischer Speicher; Effekte: GFX-Köpfe im Baum und wie viele davon
 #            je Bild takten (gfx_data_node.gd, die übrigen schlafen im Freilauf); Kopien an Partikeln: Treiber auf der GPU /
 #            CPU je Bild (gfx_dummy_particles.gd); Animationen: Figuren mit AnimationPlayer im Bild / alle (anim_view.gd: nur
-#            diese laufen, dann jedes Bild); GPU-Figuren (angelica_gpu_anim.gd, W5), ihre Modell-Typen und deren Knochen-Texturen
+#            diese laufen, dann jedes Bild); GPU-Figuren (angelica_gpu_anim.gd, W5), ihre Modell-Typen und deren Knochen-Texturen;
+#            native Effekte (Effekt-Manager, Runtime/fw_gfx_slot.gd manager): laufend, im letzten Bild gerechnet (die übrigen
+#            liegen außerhalb des Bildes, G2) und Lichter an (G8a)
 #   Knoten   gesamt (im Baum), mit Skript, davon mit _process / _physics_process an, ein- / ausgehängt je Sekunde
 #            (node_census.gd, Performance-Fahrplan 4 A1: was die alte Technik - Knoten mit GDScript - kostet)
 #   Skripte  die Skript-Dateien mit den meisten taktenden Knoten: Name Anzahl (takten)
@@ -33,6 +35,7 @@ const AnimView = preload("anim_view.gd")
 const GpuAnim = preload("res://addons/PWE-Manager/ECM/angelica_gpu_anim.gd") # Figuren-Animation auf der GPU (W5)
 const GFX_HEADER = "res://addons/PWE-Manager/GFX/gfx_data_node.gd"
 const GFX_DUMMIES = "res://addons/PWE-Manager/GFX/gfx_dummy_particles.gd"
+const GFX_SLOT = "res://addons/PWE-Manager/Runtime/fw_gfx_slot.gd" # static manager: Effekt-Manager der Welt
 const NodeCensus = preload("node_census.gd")
 const Renderer = preload("renderer.gd")
 const FrameSplit = preload("frame_split.gd")
@@ -60,6 +63,7 @@ var _detail = false # ausführlich (Einstellung resmon_detail)
 var _frames: Array = [] # [Zeitpunkt µs, Bildzeit ms] der letzten WINDOW_SEC
 var _last_us = 0
 var _header = null # gfx_data_node.gd (Zähler), null ohne PWE-Manager
+var _slot = null # fw_gfx_slot.gd (Effekt-Manager der Welt), null ohne PWE-Manager
 var _dummies = null # gfx_dummy_particles.gd
 var _counts = {} # Zählerstände beim letzten Aktualisieren
 var _count_frames = 0 # Bilder seit dem letzten Aktualisieren
@@ -135,6 +139,8 @@ func _ready() -> void:
 		_header = load(GFX_HEADER)
 	if ResourceLoader.exists(GFX_DUMMIES):
 		_dummies = load(GFX_DUMMIES)
+	if ResourceLoader.exists(GFX_SLOT):
+		_slot = load(GFX_SLOT)
 	var s = Settings.new("client")
 	_resmon = bool(s.value("resmon"))
 	_detail = bool(s.value("resmon_detail"))
@@ -245,6 +251,10 @@ func _detail_text(now: int) -> String:
 	l3 += "%sAnimationen im Bild %s von %s" % [SEP, _int(av[1]), _int(av[0])]
 	var ga = GpuAnim.stats()
 	l3 += "%sGPU-Figuren %s (%s Typen, %s)" % [SEP, _int(ga["figures"]), _int(ga["banks"]), _bytes(ga["vram"])]
+	var fx = _slot.manager if _slot != null else null
+	if fx != null and is_instance_valid(fx) and fx.has_method("cull_stats"):
+		l3 += "%sNative Effekte %s (gerechnet %s, Lichter an %s)" % [SEP, _int(fx.live_count()), _int(fx.cull_stats()[1]),
+			_int(fx.light_count()[0])]
 	return l1 + "\n" + l2 + "\n" + l3 + "\n" + _census_text(now)
 
 # Zwei Zeilen der Knoten- und Skript-Zähler (node_census.gd)
