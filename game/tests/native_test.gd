@@ -34,6 +34,9 @@ extends SceneTree
 # G7 (ungebundene Partikel): die roten Augen (眼光红_上升, Partikel 123 mit IsBind 0) laufen nativ; an einem Knoten, der sich
 # 2 s mit 2 m/s bewegt, bleiben ihre Partikel in der Welt zurück (Lage-Geschichte des Managers), an einem stehenden nicht;
 # GFX ohne ungebundene Partikel führen keine Geschichte.
+# Container 200: für vier GFX mit Containern (verschachtelt, CtrlMethods, PlaySpeed, LoopFlag) stimmen Sichtbarkeit, Lage, Zeit
+# und Alpha jeder Unter-GFX (Kind-Instanz des Managers) zu 120 Zeiten mit dem Knoten-Container (gfx_container_200.gd) überein;
+# GFX, deren Unter-GFX fehlt, nimmt der Paketbau nicht auf; Ende der Eltern-Instanz beendet die Kinder.
 # G3 (Partikel im Shader): das Lagerfeuer 20 Mal über den Manager - ein GPU-Bündel je Partikel-Material, Plätze = Summe der
 # Pools der aktiven Emitter, jedes Programm einmal in der Programm-Textur; mit gpu_particles aus wieder auf dem Prozessor.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
@@ -59,6 +62,9 @@ const LIGHT_GFX = "场景/火/蜡烛火苗.gfx" # G8a: Kerzenflamme der Städte,
 const WARP_GFX = "场景/火/篝火.gfx" # G8a: Lagerfeuer, Partikel 121 mit Warp
 const SHAKE_GFX = "场景/点光源/窗户框子光.gfx" # G8a: Fensterlicht, ShakeCam mit EndTime 0
 const UNBOUND_GFX = "怪物/通用/眼光红_上升.gfx" # G7: rote Augen der Monster, 2 x Partikel 123 mit IsBind 0, TTL 2 s
+# Container 200: verschachtelt (4 Ebenen), Keypoints mit CtrlMethods, PlaySpeed 1,5 / 1,6 bei 20 Containern, LoopFlag endlos
+const CONTAINER_GFX = ["人物/技能/牧师/神族_冷若冰霜大冰块整体运动3.gfx", "人物/通用/精灵双人舞光束组_血魔.gfx",
+	"场景/神魔场景特效/新主城水喷水组.gfx", "怪物/通用/火龙间隙喷火组.gfx"]
 
 var checks = 0
 var failures = 0
@@ -93,6 +99,7 @@ func _run() -> void:
 		_check_g8a()
 		_check_g7()
 		_check_g3()
+		_check_containers()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -538,6 +545,116 @@ func _check_g3() -> void:
 	_check("GPU-Partikel (G3) %s x 20: %d GPU-Bündel, %d Plätze, Programm %d Texel, %d Zeichenaufrufe; aus: %d GPU-Bündel, %d Bündel auf dem Prozessor" % [
 		WARP_GFX, g[0], g[1], g[2], stats[0][3], c[0], stats[1][2]], stats[0][0] and stats[1][0] and g[0] >= 1 and g[1] > 20
 		and g[2] > 0 and c[0] == 0 and c[1] == 0 and stats[1][2] > 0)
+
+# Container 200: Kind-Instanzen des Managers gegen die Knoten-Container
+func _check_containers() -> void:
+	# Texte aller beteiligten GFX (mit den Unter-GFX über alle Ebenen)
+	var texts = {}
+	var todo: Array = CONTAINER_GFX.duplicate()
+	while not todo.is_empty():
+		var p = str(todo.pop_back())
+		var key = p.replace("\\", "/").to_lower()
+		if texts.has(key):
+			continue
+		var file = Sources.gfx_file(p)
+		if file == "":
+			continue
+		texts[key] = "\n".join(Parser._decoder().read_lines(file))
+		todo.append_array(Array(ClassDB.class_call_static(CLASS, "compile_gfx", texts[key])["subs"]))
+	var built: Dictionary = ClassDB.class_call_static(CLASS, "build_pack", texts)
+	var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	m.add_pack(FwGfx.open_pack(built["data"]))
+	root.add_child(m)
+	m.set_process(false)
+	for path in CONTAINER_GFX:
+		var key = path.to_lower()
+		var prepared = FwGfx.prepare(m, key)
+		# Knoten wie der Importer (ecm_importer.gd build_gfx: oberste GFX nicht in der Verschachtelung)
+		var skipped = []
+		var node: Node3D = Parser.new().build_file_node(Sources.gfx_file(path), "GFX", skipped)
+		var b = Builder.new()
+		b.build_elements(node)
+		b.free()
+		root.add_child(node)
+		node._read_cfg()
+		node._apply_alpha(null)
+		var h = m.play(key, Transform3D.IDENTITY)
+		var pairs = []
+		_pair_containers(m, h, node, pairs)
+		var worst = [0.0, 0.0, 0.0]
+		var mism = 0
+		var on = 0
+		var length = maxf(3000.0, float(m.loop_length_ms(key)) * float(m.file_speed(key)))
+		for k in 120:
+			var t = k * length * 2.0 / 120.0 + 0.37
+			for pr in pairs: # oberste zuerst (Reihenfolge des Paarens), Container darunter mit der Zeit von oben
+				var c: Node3D = pr[0]
+				c.apply_time(t if pr[2] == 0 else c._clock_ms())
+			m.set_time(h, t)
+			m.advance(0.0)
+			for pr in pairs:
+				var c: Node3D = pr[0]
+				var kid: int = pr[1]
+				var vis = c.is_visible_in_tree()
+				if vis != bool(m.is_shown(kid)):
+					mism += 1
+					continue
+				if not vis:
+					continue
+				on += 1
+				var nt = c.sub_gfx_ms(c._clock_ms() if pr[2] > 0 else t) * c.Play_Speed * c.Sub_Gfx_Speed
+				var na = c._last_alpha * Parser.outer_alpha(c.get_parent())
+				worst[0] = maxf(worst[0], _xf_diff(_rel(c, node), m.placement(kid)))
+				worst[1] = maxf(worst[1], absf(nt - float(m.get_time(kid))))
+				worst[2] = maxf(worst[2], absf(na - float(m.gfx_alpha(kid))))
+		var kids_before = m.live_count()
+		m.stop(h)
+		var after = m.live_count()
+		node.free()
+		_check("Container %s: vorbereitet %s, %d Unter-GFX (%d Ebenen), %d Mal gezeigt, sichtbar verschieden %d, Lage bis %.6f, Zeit bis %.4f ms, Alpha bis %.6f; laufend %d -> nach stop %d" % [
+			path, prepared, pairs.size(), _max_level(pairs), on, mism, worst[0], worst[1], worst[2], kids_before, after],
+			prepared and pairs.size() > 0 and on > 0 and mism == 0 and worst[0] <= 1e-4 and worst[1] <= 0.01 and worst[2] <= 1e-5
+			and kids_before == 1 + pairs.size() and after == 0)
+	m.release()
+	m.free()
+	# fehlt eine Unter-GFX, kommt die GFX nicht ins Paket (sonst spielte der Manager sie ohne Teile)
+	var top = CONTAINER_GFX[0].to_lower()
+	var cut = {top: texts[top]}
+	var r: Dictionary = ClassDB.class_call_static(CLASS, "build_pack", cut)
+	var why = PackedStringArray(r["skipped"].get(top, PackedStringArray()))
+	_check("Container ohne Unter-GFX im Paket: %d GFX, Grund %s" % [r["count"], " | ".join(why)],
+		int(r["count"]) == 0 and " ".join(why).contains("Container: Unter-GFX"))
+
+# Knoten-Container (nicht Dummy, mit Unter-GFX und Keypoints) und Kind-Instanzen paaren: [Container, Griff, Ebene], Ebene für
+# Ebene (so rechnet auch der Manager: oben zuerst)
+func _pair_containers(m: Node3D, h: int, header: Node, out: Array) -> void:
+	var queue = [[h, header, 0]]
+	while not queue.is_empty():
+		var q = queue.pop_front()
+		var kids: PackedInt64Array = m.kids(q[0])
+		var j = 0
+		for el in (q[1] as Node).get_children():
+			var c = el.get_node_or_null(Builder.CONTAINER_NODE_NAME)
+			if c == null or c.Is_Dummy or c.Gfx_Path == "" or c.keypoints.is_empty():
+				continue
+			var kid = kids[j] if j < kids.size() else -1
+			j += 1
+			var sub = c.get_node_or_null(Builder.SUB_GFX_NODE_NAME)
+			if kid < 0 and sub == null:
+				continue # beide ohne Unter-GFX (fehlt, zu tief, Kreis)
+			out.append([c, kid, q[2]]) # nur einer mit: fällt als sichtbar verschieden auf
+			if kid >= 0 and sub != null:
+				queue.append([kid, sub, q[2] + 1])
+
+func _max_level(pairs: Array) -> int:
+	var l = 0
+	for pr in pairs:
+		l = maxi(l, int(pr[2]) + 1)
+	return l
+
+func _xf_diff(a: Transform3D, b: Transform3D) -> float:
+	return maxf(a.origin.distance_to(b.origin), maxf((a.basis.x - b.basis.x).length(), maxf((a.basis.y - b.basis.y).length(),
+		(a.basis.z - b.basis.z).length())))
 
 # Lage eines Knotens im Raum von top
 func _rel(n: Node3D, top: Node3D) -> Transform3D:

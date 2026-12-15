@@ -19,6 +19,8 @@ extends SceneTree
 # Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX), nativ (FwGfxPlayer je Kopie) und
 # über den Effekt-Manager (Instanzen ohne Knoten).
 # Warp (G8a): WARP_GFX vor einem Schachbrett, verglichen wird je Bild |Bild - Hintergrund allein|.
+# Container 200 (CONTAINER_LIST): Knoten-GFX wie der Importer gegen den Manager mit allen Unter-GFX im Paket (Grenzen wie
+# Knoten <-> Abspieler); die Kamera umfasst die Kind-Instanzen mit der gelernten Reichweite ihrer Vorlagen.
 # Ende: "NATIV-BILDVERGLEICH OK" (Exit 0) oder "NATIV-BILDVERGLEICH FEHLER".
 # ====================================================
 
@@ -60,6 +62,13 @@ const GFX_LIST = [
 	"场景/烟雾/烟.gfx", # Rauch: Ring + Partikel mit Warp
 ]
 const WARP_GFX = ["场景/神魔场景特效/苏科莱斯海港路灯.gfx", "场景/火/篝火.gfx", "场景/烟雾/烟.gfx"]
+# Container 200: Unter-GFX als Kind-Instanzen - nur über den Manager (der Abspieler zeigt keine Container), Nummern nach GFX_LIST
+const CONTAINER_LIST = [
+	"人物/通用/精灵双人舞光束组_血魔.gfx", # Tanz-Lichtstrahlen: Container mit Keypoint-Bewegung, Ringe, Partikel
+	"人物/技能/牧师/神族_冷若冰霜大冰块整体运动3.gfx", # Eisblock: 125 Unter-GFX über 4 Ebenen
+	"场景/神魔场景特效/新主城水喷水组.gfx", # Springbrunnen: 20 Container, PlaySpeed 1,5 / 1,6
+	"怪物/通用/火龙间隙喷火组.gfx", # Feuerstoß mit LoopFlag
+]
 const FRACTIONS = [0.02, 0.15, 0.3, 0.5, 0.7, 0.9]
 const FLOOR = 3 # 0-255: dunkler gilt als Hintergrund
 const BIG = 24 # 0-255: "große" Abweichung
@@ -120,6 +129,10 @@ func _run() -> void:
 		if only >= 0 and i != only:
 			continue
 		await _compare(i, GFX_LIST[i])
+	for j in CONTAINER_LIST.size():
+		if only >= 0 and GFX_LIST.size() + j != only:
+			continue
+		await _compare_container(GFX_LIST.size() + j, CONTAINER_LIST[j])
 	if bench:
 		await _bench(GFX_LIST[BENCH_GFX])
 	await _finish()
@@ -298,6 +311,103 @@ func _compare(idx: int, path: String) -> void:
 	if board != null:
 		board.queue_free()
 	await _frames(1)
+
+# Container: Knoten (wie der Importer: oberste GFX nicht in der Verschachtelung) gegen den Manager
+func _compare_container(idx: int, path: String) -> void:
+	var texts = {}
+	var todo = [path]
+	while not todo.is_empty():
+		var p = str(todo.pop_back())
+		var key = p.replace("\\", "/").to_lower()
+		if texts.has(key) or Sources.gfx_file(p) == "":
+			continue
+		texts[key] = "\n".join(Parser._decoder().read_lines(Sources.gfx_file(p)))
+		todo.append_array(Array(ClassDB.class_call_static("FwGfxRuntime", "compile_gfx", texts[key])["subs"]))
+	var built: Dictionary = ClassDB.class_call_static("FwGfxRuntime", "build_pack", texts)
+	var node = _build_node_file(Sources.gfx_file(path))
+	var mgr: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	mgr.add_pack(FwGfx.open_pack(built["data"]))
+	root.add_child(mgr)
+	mgr.set_process(false)
+	var key = path.to_lower()
+	var ok = FwGfx.prepare(mgr, key)
+	if node == null or not ok:
+		_check("%d %s: angelegt (Knoten %s, Manager vorbereitet %s, %d GFX im Paket)" % [idx, path, node != null, ok,
+			built["count"]], false)
+		if node != null:
+			node.free()
+		mgr.queue_free()
+		return
+	node.Time_Manual = true
+	root.add_child(node)
+	var h = mgr.play(key, node.transform)
+	var length = maxf(1000.0, float(mgr.loop_length_ms(key)) * float(mgr.file_speed(key)))
+	# Kamera: erst weit weg, die Reichweiten lernen (jede Zeit einmal gerechnet), dann alle Kind-Instanzen umfassen
+	cam.position = Vector3(0.0, 2.0, 30.0)
+	cam.look_at(Vector3.ZERO)
+	var spheres = []
+	for s in 48:
+		mgr.set_time(h, length * s / 47.0)
+		mgr.advance(0.0)
+	for s in 48:
+		mgr.set_time(h, length * s / 47.0)
+		mgr.advance(0.0)
+		_collect_spheres(mgr, h, key, spheres)
+	var box = AABB()
+	for k in spheres.size():
+		var sp: Array = spheres[k]
+		var b = AABB(sp[0] - Vector3.ONE * sp[1], Vector3.ONE * sp[1] * 2.0)
+		box = b if k == 0 else box.merge(b)
+	var c = box.get_center()
+	var r = maxf(0.5, box.size.length() * 0.5)
+	var dist = r / tan(deg_to_rad(cam.fov * 0.5)) * 1.1
+	cam.position = c + Vector3(0.0, 0.35, 1.0).normalized() * dist
+	cam.look_at(c)
+	var worst_mean = 0.0
+	var worst_share = 0.0
+	var pixels = 0
+	for f in FRACTIONS:
+		var t = length * f
+		node.Time_Ms = t
+		node.tick(0.0)
+		node.visible = true
+		mgr.set_time(h, t)
+		mgr.set_alpha(h, 0.0)
+		mgr.advance(0.0)
+		var a = await _shot()
+		node.visible = false
+		mgr.set_alpha(h, 1.0)
+		mgr.advance(0.0)
+		var b = await _shot()
+		var d: PackedFloat64Array = ClassDB.class_call_static("FwGfxRuntime", "image_diff", a.get_data(), b.get_data(), FLOOR, BIG)
+		worst_mean = maxf(worst_mean, d[0])
+		worst_share = maxf(worst_share, d[1])
+		pixels += int(d[3])
+		if shots != "":
+			var stem = shots.path_join("%s_%02d_%03d" % [tag, idx, int(f * 100)])
+			a.save_png(stem + "_knoten.png")
+			b.save_png(stem + "_manager.png")
+		if d[0] > MAX_MEAN or d[1] > MAX_SHARE:
+			print("    t = %.0f ms: Mittel %.2f, große Abweichung %.1f %%, größte %d, Effekt-Pixel %d" % [t, d[0], d[1] * 100.0, int(d[2]), int(d[3])])
+	_check("%d %s (Container, %d GFX im Paket, %.0f ms): Knoten <-> Manager Abweichung Mittel bis %.2f, groß bis %.2f %%, Effekt-Pixel %d" % [
+		idx, path, built["count"], length, worst_mean, worst_share * 100.0, pixels],
+		worst_mean <= MAX_MEAN and worst_share <= MAX_SHARE and pixels > 0)
+	node.queue_free()
+	mgr.queue_free()
+	await _frames(1)
+
+# Kugeln (Mitte, Radius in der Welt) der gezeigten Instanz h und ihrer Kinder mit der gelernten Reichweite ihrer Vorlagen
+func _collect_spheres(mgr: Node3D, h: int, path: String, out: Array) -> void:
+	var xf: Transform3D = mgr.placement(h)
+	var reach: Dictionary = mgr.template_reach(path)
+	var s = maxf(xf.basis.x.length(), maxf(xf.basis.y.length(), xf.basis.z.length()))
+	if mgr.is_shown(h) and float(reach.get("radius", 0.0)) > 0.0:
+		out.append([xf.origin, float(reach["radius"]) * s])
+	var subs: PackedStringArray = mgr.sub_paths(path)
+	var kids: PackedInt64Array = mgr.kids(h)
+	for j in mini(subs.size(), kids.size()):
+		if kids[j] >= 0:
+			_collect_spheres(mgr, kids[j], subs[j], out)
 
 # Schachbrett hinter der GFX (Warp verschiebt das Bild dahinter; vor Schwarz wäre er unsichtbar)
 func _board(native: Node3D) -> Node3D:
