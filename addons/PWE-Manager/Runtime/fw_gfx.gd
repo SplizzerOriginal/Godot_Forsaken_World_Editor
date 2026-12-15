@@ -53,6 +53,7 @@ static var _shaders = {} # "add|z" -> Shader
 static var _materials = {} # Hash des Kompilats -> [ShaderMaterial je Element]
 static var _mat_cache = {} # "add|z|one|Rang|Textur" -> ShaderMaterial: gleiche Materialien über alle GFX (C3: ein Bündel je Material)
 static var _warm = [] # je Shader-Variante ein Material mit weißer Textur (warm_materials)
+static var _pwarm = [] # dasselbe für den GPU-Partikel-Shader (warm_particle_materials)
 static var _groups = {} # Gruppe -> FwGfxPack oder Text (warum nicht)
 
 const SHADER = """shader_type spatial;
@@ -66,6 +67,606 @@ void fragment() {
 %s}
 """
 const COLOR_OUT = "\ttex_color *= vec4(COLOR.rgb * UV2.x, COLOR.a);\n\tALBEDO = tex_color.rgb;\n\tALPHA = tex_color.a;\n"
+
+# GPU-Partikel des Effekt-Managers (Performance-Fahrplan 4, G3): Marken {BLEND} {ZOFF} {WARP} {OUT} (GLSL nutzt selbst %)
+const PARTICLE_SHADER = """shader_type spatial;
+render_mode {BLEND}, depth_draw_opaque, cull_disabled, unshaded, skip_vertex_transform{ZOFF};
+
+// GPU-Partikel des Effekt-Managers (Performance-Fahrplan 4, G3; Runtime/rust/src/gpu.rs): ein MultiMesh je Material, je
+// Instanz ein Platz eines Emitters. Dieselbe Rechnung wie peval.rs (CPU, Vergleich / Abspieler) und der Universal-Shader
+// der Knoten-Partikel (create_id_120.gd). Daten: fw_prog (G1, Programme), fw_emit (G2, Emitter dieses Bilds).
+uniform sampler2D TexFile;
+uniform sampler2D fw_prog : filter_nearest;
+uniform sampler2D fw_emit : filter_nearest;
+uniform int fw_first = 0;
+uniform int fw_rows = 0;
+{WARP}
+varying vec2 v_uv;
+varying vec4 v_color;
+varying float v_alive;
+
+const int PW = 256;
+const int EW = 256;
+const int EROW = 8;
+const int PHEAD = 18;
+const int PCTRL = 10;
+const int PORBIT = 4;
+const float TAU_ = 6.28318530718;
+const float PI_ = 3.14159265359;
+
+vec4 pg(int i) { return texelFetch(fw_prog, ivec2(i % PW, i / PW), 0); }
+vec4 em(int i) { return texelFetch(fw_emit, ivec2(i % EW, i / EW), 0); }
+bool bit(float flags, int b) { return (int(flags) & b) != 0; }
+
+vec4 qmul(vec4 a, vec4 b) {
+	return vec4(b.xyz * a.w + a.xyz * b.w + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+vec4 qaxis(vec3 axis, float angle) {
+	float l = length(axis);
+	if (l < 0.000001) return vec4(0.0, 0.0, 0.0, 1.0);
+	return vec4(axis * (sin(angle * 0.5) / l), cos(angle * 0.5));
+}
+vec3 qrot(vec4 q, vec3 v) {
+	return v + cross(q.xyz, cross(q.xyz, v) + v * q.w) * 2.0;
+}
+vec3 nrm(vec3 a) {
+	float l = length(a);
+	return l > 0.0 ? a / l : a;
+}
+
+float rnd(uint seed, float idx, float k) {
+	uint h = uint(idx) * 747796405u + uint(k) * 2891336453u + seed * 277803737u;
+	h ^= h >> 16u;
+	h *= 2246822519u;
+	h ^= h >> 13u;
+	h *= 3266489917u;
+	h ^= h >> 16u;
+	return float(h) / 4294967295.0;
+}
+float srnd(uint seed, float idx, float k) { return rnd(seed, idx, k) * 2.0 - 1.0; }
+
+float hash12(float p) { return fract(sin(p * 12.9898) * 43758.5453); }
+float noise1d(float p) {
+	float i = floor(p);
+	float f = fract(p);
+	float s = f * f * (3.0 - 2.0 * f);
+	return hash12(i) * (1.0 - s) + hash12(i + 1.0) * s;
+}
+float fbm1d(float x, int octaves, float persistence) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 8; i++) {
+		if (i >= octaves) break;
+		v += a * noise1d(x);
+		x *= 2.0;
+		a *= persistence;
+	}
+	return v;
+}
+
+vec3 rgb2hsv(vec3 c) {
+	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+	vec4 p = mix(vec4(c.b, c.g, K.w, K.z), vec4(c.g, c.b, K.x, K.y), c.b <= c.g ? 1.0 : 0.0);
+	vec4 q = mix(vec4(p.x, p.y, p.w, c.r), vec4(c.r, p.y, p.z, p.x), p.x <= c.r ? 1.0 : 0.0);
+	float d = q.x - min(q.w, q.y);
+	return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1.0e-10)), d / (q.x + 1.0e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+	vec3 p = abs(fract(vec3(c.x + 1.0, c.x + 2.0 / 3.0, c.x + 1.0 / 3.0)) * 6.0 - 3.0);
+	return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+// Laufzeit einer CtrlMethod in ihrem KeyPoint
+float ctrl_run(vec4 c0, vec4 c1, float t) {
+	float kp = max(t - c1.x, 0.0);
+	float r = max(kp - c0.z, 0.0);
+	if (c0.w >= 0.0) {
+		r = min(r, max(c0.w - c0.z, 0.0));
+	} else if (c1.y != -1.0) {
+		r = min(r, max(c1.y - c0.z, 0.0));
+	}
+	return r;
+}
+
+// mehrstufiger Übergang (108 / 111); false = Count 0
+bool stage_value(int cb, vec4 A, vec4 B, float t_ms, out vec4 v) {
+	int stages = int(B.z);
+	int cnt = int(B.y);
+	v = pg(cb + 4);
+	float st = 0.0;
+	bool done = false;
+	for (int s = 0; s < 5; s++) {
+		if (s >= stages) break;
+		if (!done && cnt >= s + 1) {
+			float ts = max(s == 0 ? A.x : (s == 1 ? A.y : (s == 2 ? A.z : (s == 3 ? A.w : B.x))), 0.0001);
+			if (t_ms <= st + ts) {
+				v = mix(pg(cb + 4 + s), pg(cb + 5 + s), clamp((t_ms - st) / ts, 0.0, 1.0));
+				done = true;
+			}
+			st += ts;
+		}
+	}
+	if (!done && stages > 0) {
+		if (cnt >= 1 && cnt <= stages) v = pg(cb + 4 + cnt);
+		if (cnt > stages) v = pg(cb + 4 + stages);
+	}
+	return cnt > 0;
+}
+
+// GetCurKeyPoint: KeyPoint 0 + CtrlMethods zur Element-Zeit t (s) (peval.rs emitter_state)
+void emitter_state(int P, float t, out vec3 e_pos, out vec4 e_rot, out float e_scale, out float e_rad, out float e_alpha) {
+	vec4 h0 = pg(P);
+	vec4 kp = pg(P + 3);
+	vec3 origin = bit(h0.z, 1024) ? kp.xyz : vec3(0.0);
+	e_pos = origin;
+	e_rot = pg(P + 4);
+	e_scale = kp.w;
+	vec4 h5 = pg(P + 5);
+	e_rad = h5.x;
+	e_alpha = h5.y;
+	vec3 offset = vec3(0.0);
+	vec4 h16 = pg(P + 16);
+	int nc = int(h16.z);
+	int no = int(h16.w);
+	for (int i = 0; i < nc; i++) {
+		int cb = P + PHEAD + i * PCTRL;
+		vec4 c0 = pg(cb);
+		vec4 c1 = pg(cb + 1);
+		vec4 A = pg(cb + 2);
+		vec4 B = pg(cb + 3);
+		float tr = ctrl_run(c0, c1, t);
+		float dist = c1.z * tr + 0.5 * c1.w * tr * tr;
+		int ty = int(c0.x);
+		if (ty == 100) {
+			vec3 dir = length(A.xyz) > 0.0001 ? normalize(A.xyz) : vec3(0.0);
+			if (c0.y < 0.5) offset += dir * dist;
+		} else if (ty == 101) {
+			e_rad += dist;
+		} else if (ty == 104) {
+			vec3 diff = origin - A.xyz;
+			vec3 dir = length(diff) > 0.0001 ? normalize(diff) : vec3(0.0);
+			if (c0.y < 0.5) offset += dir * dist;
+		} else if (ty == 105) {
+			e_alpha = clamp(e_alpha + A.w * tr, 0.0, 1.0);
+		} else if (ty == 106) {
+			e_scale = clamp(e_scale + A.x * tr, A.y, A.z);
+		} else if (ty == 107) {
+			float n = fbm1d(tr * max(B.y, 0.001), int(B.w), B.z);
+			float flicker = max(1.0 + (n - 0.5) * B.x * 0.001 * 2.0, 0.0);
+			e_alpha = clamp(A.w * flicker, 0.0, 1.0);
+		} else if (ty == 108 || ty == 111) {
+			vec4 v;
+			if (stage_value(cb, A, B, tr * 1000.0, v)) {
+				if (ty == 108) e_alpha = clamp(v.w, 0.0, 1.0);
+				else e_scale = v.x;
+			}
+		} else if (ty == 109) {
+			e_scale += fbm1d(tr * 1000.0 / max(B.y, 0.001), int(B.w), B.z) * B.x;
+		}
+	}
+	for (int i = 0; i < no; i++) {
+		int ob = P + PHEAD + nc * PCTRL + i * PORBIT;
+		vec4 o0 = pg(ob);
+		vec4 o1 = pg(ob + 1);
+		vec3 opos = pg(ob + 2).xyz;
+		vec3 oaxis = pg(ob + 3).xyz;
+		float tr = ctrl_run(vec4(0.0, 0.0, o0.y, o0.z), vec4(o0.w, o1.x, 0.0, 0.0), t);
+		float ang = o1.y * tr + 0.5 * o1.z * tr * tr;
+		vec4 q = qaxis(oaxis, ang);
+		e_pos = qrot(q, e_pos - opos) + opos;
+		if (int(o0.x) == 102) e_rot = qmul(q, e_rot);
+	}
+	e_pos += offset;
+}
+
+// A3DParticleEmitter::GenDirection
+vec3 gen_direction(int P, uint seed, float e_idx, bool is_bind, vec4 parent_rot) {
+	vec3 d = vec3(0.0, 0.0, 1.0);
+	float angle = pg(P + 7).w;
+	if (angle != 0.0) {
+		float az = rnd(seed, e_idx, 1.0) * TAU_;
+		d = qrot(qaxis(vec3(cos(az), sin(az), 0.0), rnd(seed, e_idx, 2.0) * angle), d);
+	}
+	return is_bind ? d : qrot(parent_rot, d);
+}
+
+vec3 area_of(vec3 u, vec3 area, bool is_bind, vec4 ee_rot, float ee_scale) {
+	vec3 local = u * area * 0.5;
+	return is_bind ? local : qrot(ee_rot, local * ee_scale);
+}
+
+// InitParticle der Emitter -> p_rel, move_dir, p_rot
+void emitter_init(int P, int kind, float pf, uint seed, float e_idx, bool is_bind, vec4 ee_rot, float ee_scale, vec4 par_dir,
+		out vec3 p_rel, out vec3 move_dir, out vec4 p_rot) {
+	vec3 area = pg(P + 12).xyz;
+	vec4 seg = pg(P + 13);
+	vec4 rot0 = is_bind ? vec4(0.0, 0.0, 0.0, 1.0) : par_dir;
+	p_rot = rot0;
+	if (kind == 121) {
+		vec3 u;
+		if (bit(pf, 16)) {
+			float s1 = area.x * area.y;
+			float s2 = area.y * area.z;
+			float s_sum = max(s1 + s2 + area.z * area.x, 0.000001);
+			s1 /= s_sum;
+			s2 /= s_sum;
+			float side = rnd(seed, e_idx, 14.0) < 0.5 ? -1.0 : 1.0;
+			float fr = rnd(seed, e_idx, 11.0);
+			if (fr < s1) u = vec3(srnd(seed, e_idx, 12.0), srnd(seed, e_idx, 13.0), side);
+			else if (fr < s2) u = vec3(side, srnd(seed, e_idx, 12.0), srnd(seed, e_idx, 13.0));
+			else u = vec3(srnd(seed, e_idx, 12.0), side, srnd(seed, e_idx, 13.0));
+		} else {
+			u = vec3(srnd(seed, e_idx, 11.0), srnd(seed, e_idx, 12.0), srnd(seed, e_idx, 13.0));
+		}
+		p_rel = area_of(u, area, is_bind, ee_rot, ee_scale);
+		move_dir = gen_direction(P, seed, e_idx, is_bind, ee_rot);
+	} else if (kind == 123) {
+		bool surface = bit(pf, 16);
+		bool gen_dir = true;
+		vec3 u;
+		move_dir = vec3(0.0);
+		if (bit(pf, 128)) {
+			float a_delta = TAU_ / max(seg.x, 1.0);
+			float b_delta = PI_ / max(seg.y, 1.0);
+			float cycle = seg.w;
+			float k = mod(e_idx, cycle);
+			float alpha = 0.0;
+			float beta = 0.0;
+			if (k > cycle - 1.5) {
+				beta = PI_;
+			} else if (k > 0.5) {
+				float m = k - 1.0;
+				float n = seg.z;
+				beta = (1.0 + floor(m / n)) * b_delta;
+				alpha = mod(m, n) * a_delta;
+			}
+			vec3 v = qrot(qaxis(vec3(0.0, 1.0, 0.0), alpha), qrot(qaxis(vec3(1.0, 0.0, 0.0), beta), vec3(0.0, 1.0, 0.0)));
+			u = v * (surface ? 1.0 : rnd(seed, e_idx, 13.0));
+		} else if (surface) {
+			vec3 v = qrot(qaxis(vec3(0.0, 1.0, 0.0), rnd(seed, e_idx, 11.0) * TAU_), vec3(1.0, 0.0, 0.0));
+			v = qrot(qaxis(v, rnd(seed, e_idx, 12.0) * TAU_), vec3(0.0, 1.0, 0.0));
+			move_dir = -v;
+			gen_dir = false;
+			u = v;
+		} else {
+			float z = srnd(seed, e_idx, 11.0);
+			float phi = rnd(seed, e_idx, 12.0) * TAU_;
+			float rxy = sqrt(max(1.0 - z * z, 0.0));
+			u = vec3(rxy * cos(phi), rxy * sin(phi), z) * pow(rnd(seed, e_idx, 13.0), 1.0 / 3.0);
+		}
+		if (gen_dir) move_dir = gen_direction(P, seed, e_idx, is_bind, ee_rot);
+		p_rel = area_of(u, area, is_bind, ee_rot, ee_scale);
+	} else if (kind == 124) {
+		vec3 u;
+		if (bit(pf, 128)) {
+			float a_delta = TAU_ / max(seg.x, 1.0);
+			float b_seg = max(seg.y, 1.0);
+			float n = seg.z;
+			float k = mod(e_idx, seg.w);
+			float ring = floor(k / n);
+			vec3 v = qrot(qaxis(vec3(0.0, 0.0, 1.0), mod(k, n) * a_delta), vec3(0.0, 1.0, 1.0 - 2.0 * ring / b_seg));
+			u = v * (bit(pf, 16) ? 1.0 : rnd(seed, e_idx, 13.0));
+		} else if (bit(pf, 16)) {
+			float phi = rnd(seed, e_idx, 11.0) * TAU_;
+			u = vec3(cos(phi), sin(phi), srnd(seed, e_idx, 12.0));
+		} else {
+			float r = sqrt(rnd(seed, e_idx, 11.0));
+			float phi = rnd(seed, e_idx, 12.0) * TAU_;
+			u = vec3(r * cos(phi), r * sin(phi), srnd(seed, e_idx, 13.0));
+		}
+		p_rel = area_of(u, area, is_bind, ee_rot, ee_scale);
+		move_dir = gen_direction(P, seed, e_idx, is_bind, ee_rot);
+	} else {
+		// 120: A3DPointEmitter
+		if (bit(pf, 16)) {
+			float r_az = rnd(seed, e_idx, 1.0) * TAU_;
+			vec3 up = vec3(cos(r_az), sin(r_az), 0.0);
+			vec4 q = qmul(qaxis(up, PI_ * 0.5 - pg(P + 7).w), qaxis(vec3(0.0, 0.0, 1.0), r_az));
+			p_rot = is_bind ? q : qmul(par_dir, q);
+			move_dir = qrot(p_rot, vec3(0.0, 1.0, 0.0));
+		} else {
+			move_dir = gen_direction(P, seed, e_idx, is_bind, ee_rot);
+		}
+		p_rel = move_dir * 0.001;
+	}
+}
+
+// Lage der GFX vor age s (Lage-Geschichte G7, wie peval.rs Trail::at) im Raum von jetzt
+void trail_at(int tb, int tn, float age, out vec4 rot, out vec3 off) {
+	rot = vec4(0.0, 0.0, 0.0, 1.0);
+	off = vec3(0.0);
+	if (tb < 0 || tn <= 1 || age <= 0.0) return;
+	float a_prev = 0.0;
+	vec3 o_prev = vec3(0.0);
+	vec4 q_prev = vec4(0.0, 0.0, 0.0, 1.0);
+	for (int k = 1; k < 64; k++) {
+		if (k >= tn) break;
+		vec4 s0 = em(tb + (k - 1) * 2);
+		vec4 s1 = em(tb + (k - 1) * 2 + 1);
+		if (age <= s0.w) {
+			float f = (age - a_prev) / max(s0.w - a_prev, 0.0001);
+			vec4 q1 = s1;
+			if (dot(q_prev, q1) < 0.0) q1 = -q1;
+			off = mix(o_prev, s0.xyz, f);
+			rot = normalize(mix(q_prev, q1, f));
+			return;
+		}
+		a_prev = s0.w;
+		o_prev = s0.xyz;
+		q_prev = s1;
+	}
+	off = o_prev;
+	rot = q_prev;
+}
+
+// Ein Partikel (peval.rs eval_particle): Lage im Raum der GFX, Flugrichtung, Achsen, Größe, Drehung, Farbe
+void eval_particle(int P, float e_idx, float age, float t_emit, vec3 en_pos, vec4 en_rot, float en_scale, float en_rad,
+		bool pos_only, int tb, int tn,
+		out vec3 pos, out vec3 w_move, out vec3 ax_x, out vec3 ax_y, out float size, out float prad, out vec4 col) {
+	vec4 h0 = pg(P);
+	int kind = int(h0.x);
+	float pf = h0.z;
+	uint seed = uint(h0.w);
+	bool is_bind = bit(pf, 1);
+	bool sno = bit(pf, 2);
+	vec3 ee_pos; vec4 ee_rot; float ee_scale; float ee_rad; float ee_alpha;
+	emitter_state(P, t_emit, ee_pos, ee_rot, ee_scale, ee_rad, ee_alpha);
+	vec3 ee_world = sno ? ee_pos : ee_pos * ee_scale;
+	vec4 par_dir = qmul(ee_rot, pg(P + 11));
+	vec3 p_rel; vec3 move_dir; vec4 p_rot;
+	emitter_init(P, kind, pf, seed, e_idx, is_bind, ee_rot, ee_scale, par_dir, p_rel, move_dir, p_rot);
+	vec4 sr = pg(P + 8);
+	float p_size = mix(sr.x, sr.y, rnd(seed, e_idx, 3.0));
+	float p_rad = mix(sr.z, sr.w, rnd(seed, e_idx, 4.0));
+	vec4 cmin = pg(P + 9);
+	vec4 cmax = pg(P + 10);
+	vec4 p_col;
+	if (bit(pf, 64)) {
+		float f = rnd(seed, e_idx, 5.0);
+		vec3 hmin = rgb2hsv(cmin.rgb);
+		vec3 hmax = rgb2hsv(cmax.rgb);
+		float hue;
+		if (hmin.x > hmax.x) {
+			float x = hmin.x * f + (1.0 + hmax.x) * (1.0 - f);
+			hue = x - floor(x);
+		} else {
+			hue = hmin.x * f + hmax.x * (1.0 - f);
+		}
+		vec3 rgb = hsv2rgb(vec3(hue, hmin.y * f + hmax.y * (1.0 - f), hmin.z * f + hmax.z * (1.0 - f)));
+		p_col = vec4(rgb, cmin.a * f + cmax.a * (1.0 - f));
+	} else {
+		p_col = vec4(mix(cmin.r, cmax.r, rnd(seed, e_idx, 5.0)), mix(cmin.g, cmax.g, rnd(seed, e_idx, 6.0)),
+			mix(cmin.b, cmax.b, rnd(seed, e_idx, 7.0)), mix(cmin.a, cmax.a, rnd(seed, e_idx, 8.0)));
+		p_col.a *= ee_alpha;
+	}
+	float p_noise = 0.0;
+	vec4 h5 = pg(P + 5);
+	vec4 h6 = pg(P + 6);
+	vec3 lin = move_dir * (h5.z * age + 0.5 * h5.w * age * age);
+	lin += h6.xyz * (0.5 * h6.w * age * age);
+	vec3 axis_off = (bit(pf, 2048) && !is_bind) ? qrot(ee_rot, pg(P + 7).xyz) - pg(P + 7).xyz : vec3(0.0);
+	vec4 h16 = pg(P + 16);
+	int ab = P + PHEAD + int(h16.z) * PCTRL + int(h16.w) * PORBIT;
+	int na = int(pg(P + 17).x);
+	for (int i = 0; i < na; i++) {
+		int cb = ab + i * PCTRL;
+		vec4 c0 = pg(cb);
+		if (!(age >= c0.z && (c0.w < 0.0 || c0.z <= c0.w))) continue;
+		int ty = int(c0.x);
+		if (pos_only && !(ty == 100 || ty == 102 || ty == 103 || ty == 104 || ty == 110)) continue;
+		vec4 c1 = pg(cb + 1);
+		vec4 A = pg(cb + 2);
+		vec4 B = pg(cb + 3);
+		float a0 = c0.z;
+		float a1 = c0.w < 0.0 ? age : min(age, c0.w);
+		float dist = c1.z * (a1 - a0) + 0.5 * c1.w * (a1 * a1 - a0 * a0);
+		if (ty == 100) {
+			lin += A.xyz * dist;
+		} else if (ty == 101) {
+			p_rad += dist;
+		} else if (ty == 102 || ty == 103) {
+			vec3 ctr = A.xyz + axis_off;
+			vec4 q = qaxis(B.xyz, dist);
+			p_rel = qrot(q, p_rel - ctr) + ctr;
+			if (ty == 102) p_rot = qmul(q, p_rot);
+		} else if (ty == 104) {
+			if (c1.z != 0.0) {
+				vec3 ctr = A.xyz + axis_off;
+				vec3 r = p_rel - ctr;
+				float rl = length(r);
+				if (rl > 0.000001) p_rel = ctr + r * (max(rl + dist, 0.0) / rl);
+			}
+		} else if (ty == 105) {
+			p_col = clamp(p_col + A * (a1 - a0), 0.0, 1.0);
+		} else if (ty == 106) {
+			p_size = clamp(p_size + A.x * (a1 - a0), A.y, A.z);
+		} else if (ty == 107) {
+			float n = fbm1d(a1 * 1000.0 / max(B.y, 1.0), int(B.w), B.z);
+			p_col = vec4(A.rgb, clamp(A.a + (n * 2.0 - 1.0) * B.x / 255.0, 0.0, 1.0));
+		} else if (ty == 108 || ty == 111) {
+			vec4 v;
+			if (stage_value(cb, A, B, a1 * 1000.0, v)) {
+				if (ty == 111) p_size = v.x;
+				else if (B.w > 0.5) p_col.a = v.a;
+				else p_col = v;
+			}
+		} else if (ty == 109) {
+			p_noise = fbm1d(a1 * 1000.0 / max(B.y, 0.001), int(B.w), B.z) * B.x;
+		}
+	}
+	vec3 p_local = p_rel + lin;
+	vec4 q3 = qmul(p_rot, qaxis(vec3(0.0, 0.0, 1.0), p_rad));
+	ax_x = qrot(q3, vec3(1.0, 0.0, 0.0));
+	ax_y = qrot(q3, vec3(0.0, 1.0, 0.0));
+	if (is_bind) {
+		vec4 bind_rot = qmul(en_rot, qaxis(vec3(0.0, 0.0, 1.0), en_rad));
+		pos = sno ? qrot(bind_rot, p_local * en_scale) + en_pos : (qrot(bind_rot, p_local) + en_pos) * en_scale;
+		ax_x = qrot(bind_rot, ax_x) * en_scale;
+		ax_y = qrot(bind_rot, ax_y) * en_scale;
+		w_move = qrot(bind_rot, move_dir);
+	} else {
+		vec4 t_rot; vec3 t_off;
+		trail_at(tb, tn, age, t_rot, t_off);
+		vec3 emit_now = qrot(t_rot, ee_world) + t_off;
+		pos = qrot(t_rot, ee_world + p_local) + t_off;
+		if (bit(pf, 32)) {
+			vec3 en_world = sno ? en_pos : en_pos * en_scale;
+			float portion = pow(max(clamp(age / max(pg(P + 2).z, 0.0001), 0.0, 1.0), 0.00001), pg(P + 12).w);
+			pos += (en_world - emit_now) * (1.0 - portion);
+		}
+		ax_x = qrot(t_rot, ax_x);
+		ax_y = qrot(t_rot, ax_y);
+		w_move = qrot(t_rot, move_dir);
+	}
+	size = p_size + p_noise;
+	prad = p_rad;
+	col = p_col;
+}
+
+vec3 xfp(vec4 r0, vec4 r1, vec4 r2, vec3 p) {
+	return vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+}
+vec3 xfd(vec4 r0, vec4 r1, vec4 r2, vec3 d) {
+	return vec3(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d));
+}
+
+void vertex() {
+	v_alive = 0.0;
+	v_uv = vec2(0.0);
+	v_color = vec4(0.0);
+	vec3 world = vec3(0.0);
+	int inst = INSTANCE_ID;
+	// Emitter dieses Platzes: letzte Zeile mit erstem Platz <= inst (Halbieren)
+	int lo = 0;
+	int hi = fw_rows - 1;
+	while (lo < hi) {
+		int mid = (lo + hi + 1) / 2;
+		if (int(em(1 + (fw_first + mid) * EROW).x) <= inst) lo = mid;
+		else hi = mid - 1;
+	}
+	int R = 1 + (fw_first + lo) * EROW;
+	vec4 r0 = em(R);
+	vec4 r1 = em(R + 1);
+	float slot = float(inst - int(r0.x));
+	int P = int(r0.y);
+	float pool = r0.z;
+	vec4 h2 = pg(P + 2);
+	float e_last = r1.z;
+	if (fw_rows > 0 && slot >= 0.0 && slot < pool && e_last >= slot) {
+		// + 0,5 / pool wie create_id_120.gd: die Grafikkarte teilt z.B. 3 / 3 zu 0,99999994 (Partikel im falschen Durchlauf)
+		float e_idx = slot + pool * floor((e_last - slot) / pool + 0.5 / pool);
+		float t_emit = (e_idx + 1.0) / h2.y;
+		float age = r1.y - t_emit;
+		if (age >= 0.0 && age < h2.z) {
+			vec4 w0 = em(R + 2);
+			vec4 w1 = em(R + 3);
+			vec4 w2 = em(R + 4);
+			vec4 e5 = em(R + 5);
+			vec4 e6 = em(R + 6);
+			vec4 e7 = em(R + 7);
+			int tb = r0.w < 0.0 ? -1 : int(em(0).x) + int(r0.w);
+			int tn = int(e7.w);
+			vec3 pos; vec3 mv; vec3 axx; vec3 axy; float size; float prad; vec4 col;
+			eval_particle(P, e_idx, age, t_emit, e5.xyz, e6, e5.w, e7.x, false, tb, tn, pos, mv, axx, axy, size, prad, col);
+			float alpha = col.a * e7.y;
+			if (alpha * 255.0 >= 5.0) {
+				vec4 h0 = pg(P);
+				vec4 h14 = pg(P + 14);
+				vec4 h15 = pg(P + 15);
+				vec4 h16 = pg(P + 16);
+				float pf = h0.z;
+				float g_scale = e7.z;
+				float w_co = 1.0 - 2.0 * h14.z;
+				float h_co = 1.0 - 2.0 * h14.w;
+				bool ns1 = bit(h0.y, 64);
+				bool ns2 = bit(h0.y, 128);
+				vec2 cn = vec2(UV.x * 2.0 - 1.0, 1.0 - UV.y * 2.0);
+				vec2 cell;
+				vec3 cam_right = normalize(INV_VIEW_MATRIX[0].xyz);
+				vec3 cam_up = normalize(INV_VIEW_MATRIX[1].xyz);
+				vec3 cam_back = normalize(INV_VIEW_MATRIX[2].xyz);
+				vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
+				if (!bit(pf, 4)) {
+					// 2D: Billboard zur Kamera, Drehung in der Bildebene, ZOffset zur Kamera hin
+					float fw = ns1 ? h14.x : h14.x * size * e5.w * g_scale;
+					float fh = ns2 ? h14.y : h14.y * size * e5.w * g_scale;
+					vec3 c = xfp(w0, w1, w2, pos) + cam_back * h15.x;
+					float sn = sin(prad);
+					float cs = cos(prad);
+					float ox = (cn.x + w_co) * fw;
+					float oy = (cn.y - h_co) * fh;
+					world = c + cam_right * (ox * cs - oy * sn) + cam_up * (ox * sn + oy * cs);
+					cell = vec2(0.5 + 0.5 * cn.x, 0.5 - 0.5 * cn.y);
+				} else if (bit(pf, 8)) {
+					// 3D entlang der Flugrichtung, zur Kamera gedreht
+					float age_prev = max(age - 0.02, 0.0);
+					vec3 ep; vec4 er; float es; float erad; float ea;
+					emitter_state(P, t_emit + age_prev, ep, er, es, erad, ea);
+					vec3 o_pos; vec3 o_mv; vec3 o_x; vec3 o_y; float o_s; float o_r; vec4 o_c;
+					eval_particle(P, e_idx, age_prev, t_emit, ep, er, es, erad, true, tb, tn, o_pos, o_mv, o_x, o_y, o_s, o_r, o_c);
+					vec3 md = o_pos - pos;
+					if (length(md) < 0.000001) md = -mv;
+					float fw = (ns1 ? h14.x : h14.x * size) * e5.w * g_scale;
+					float fh = (ns2 ? h14.y : h14.y * size) * e5.w * g_scale;
+					vec3 c = xfp(w0, w1, w2, pos);
+					vec3 md_w = nrm(xfd(w0, w1, w2, md));
+					vec3 up = cross(c - cam_pos, md_w);
+					up = length(up) > 0.000001 ? normalize(up) : cam_up;
+					world = c + md_w * fw * (cn.x + w_co) + up * fh * (cn.y + h_co);
+					cell = vec2(0.5 - 0.5 * cn.y, 0.5 - 0.5 * cn.x);
+				} else {
+					// 3D-Fläche in der Ausrichtung des Partikels
+					float fw = ns1 ? h14.x : h14.x * size;
+					float fh = ns2 ? h14.y : h14.y * size;
+					vec3 ax = axx * fw;
+					vec3 ay = axy * fh;
+					vec3 center = pos + ax * w_co + ay * h_co;
+					world = xfp(w0, w1, w2, center + ax * cn.x + ay * cn.y);
+					cell = vec2(0.5 - 0.5 * cn.y, 0.5 - 0.5 * cn.x);
+				}
+				// Bildkoordinaten: Spiegeln, Bildfolge (global oder je Partikel), Kacheln, Tausch
+				float rows_ = max(h15.y, 1.0);
+				float cols = max(h15.z, 1.0);
+				float interval = max(h15.w, 1.0);
+				float total_frames = cols * rows_;
+				float frame = 0.0;
+				uint seed = uint(h0.w);
+				float v_time = r1.x;
+				if (bit(pf, 256) || bit(pf, 512)) {
+					if (bit(pf, 512)) {
+						frame = min(floor(rnd(seed, e_idx, 9.0) * rows_), rows_ - 1.0) * cols
+							+ min(floor(rnd(seed, e_idx, 10.0) * cols), cols - 1.0);
+					}
+					if (bit(pf, 256)) frame = mod(frame + floor(age * 1000.0 / interval), total_frames);
+				} else {
+					frame = mod(floor(max(v_time - pg(P + 1).x, 0.0) / interval), total_frames);
+				}
+				if (bit(h0.y, 512)) cell.x = 1.0 - cell.x;
+				if (bit(h0.y, 1024)) cell.y = 1.0 - cell.y;
+				vec2 uv = vec2((mod(frame, cols) + cell.x) / cols, (floor(frame / cols) + cell.y) / rows_);
+				if (bit(h0.y, 256)) {
+					float t = max(v_time - pg(P + 1).x, 0.0) / 1000.0;
+					uv = vec2(cell.x * cols + t * h16.x, cell.y * rows_ + t * h16.y);
+				}
+				if (bit(h0.y, 2048)) uv = uv.yx;
+				v_uv = uv;
+				v_color = vec4(col.rgb, alpha * r1.w);
+				v_alive = 1.0;
+			}
+		}
+	}
+	// tote Plätze fallen auf einen Punkt zusammen (keine Fläche)
+	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+}
+
+void fragment() {
+	if (v_alive < 0.5) {
+		discard;
+	}
+	vec4 tex_color = texture(TexFile, v_uv);
+{OUT}}
+"""
+const PARTICLE_OUT = "\ttex_color *= v_color;\n\tALBEDO = tex_color.rgb;\n\tALPHA = tex_color.a;\n"
 
 
 static func available() -> bool:
@@ -96,11 +697,22 @@ static func shader(blend_add: bool, z_off: bool, warp: bool = false) -> Shader:
 		_shaders[key] = Parser.shared_shader(Parser.add_gfx_alpha(code))
 	return _shaders[key]
 
+# GPU-Partikel-Shader (G3) je Mischmodus / Tiefentest / Warp, durch dieselben Nachbearbeitungen wie die übrigen GFX-Shader
+static func particle_shader(blend_add: bool, z_off: bool, warp: bool = false) -> Shader:
+	var key = "p|%s|%s|%s" % [blend_add and not warp, z_off, warp]
+	if not _shaders.has(key):
+		var code = PARTICLE_SHADER.replace("{BLEND}", "blend_add" if blend_add and not warp else "blend_mix") \
+			.replace("{ZOFF}", ", depth_test_disabled" if z_off else "").replace("{WARP}", Parser.WARP_UNIFORM if warp else "") \
+			.replace("{OUT}", Parser.warp_fragment("tex_color", "v_color.a") if warp else PARTICLE_OUT)
+		_shaders[key] = Parser.shared_shader(Parser.add_gfx_alpha(code))
+	return _shaders[key]
+
 static func release() -> void:
 	_shaders.clear()
 	_materials.clear()
 	_mat_cache.clear()
 	_warm.clear()
+	_pwarm.clear()
 
 static func spawn(data: PackedByteArray, textures: Callable = Callable()) -> Node3D:
 	if not available():
@@ -172,19 +784,22 @@ static func _dress(player: Node3D, key: String, textures: Callable) -> Node3D:
 # Ein Material je Element (element_info: Textur, Mischmodus, Tiefentest, SrcBlend ONE, Zeichenrang); gleiche Werte = dasselbe
 # Material über alle GFX (C3: der Manager zeichnet je Material ein Bündel). strict: fehlt eine Textur, [] (der Manager spielt
 # die GFX dann nicht)
-static func element_materials(infos: Array, textures: Callable = Callable(), strict: bool = false) -> Array:
+# gpu_particles (G3, Effekt-Manager): Partikel-Elemente (120 - 124) bekommen den GPU-Partikel-Shader (PARTICLE_SHADER)
+static func element_materials(infos: Array, textures: Callable = Callable(), strict: bool = false,
+		gpu_particles: bool = false) -> Array:
 	var mats = []
 	var cache = {}
 	for info in infos:
 		var tex_path = str(info["texture"])
 		var warp = bool(info.get("warp", false))
-		var key = "%s|%s|%s|%d|%s|%s" % [info["blend_add"], info["z_off"], info["src_one"], int(info["priority"]),
-			tex_path.replace("\\", "/").to_lower(), warp]
+		var gpu = gpu_particles and int(info.get("kind", 0)) in [120, 121, 122, 123, 124]
+		var key = "%s|%s|%s|%d|%s|%s%s" % [info["blend_add"], info["z_off"], info["src_one"], int(info["priority"]),
+			tex_path.replace("\\", "/").to_lower(), warp, "|gpu" if gpu else ""]
 		if _mat_cache.has(key):
 			mats.append(_mat_cache[key])
 			continue
 		var mat = ShaderMaterial.new()
-		mat.shader = shader(info["blend_add"], info["z_off"], warp)
+		mat.shader = particle_shader(info["blend_add"], info["z_off"], warp) if gpu else shader(info["blend_add"], info["z_off"], warp)
 		if info["src_one"]:
 			mat.set_shader_parameter(Parser.SRC_ONE, true)
 		mat.render_priority = int(info["priority"])
@@ -216,6 +831,20 @@ static func warm_materials() -> Array:
 				_warm.append(mat)
 	return _warm
 
+# GPU-Partikel (G3): je Shader-Variante ein Material mit weißer Textur zum Vorwärmen (FwGfxManager.warm_particles)
+static func warm_particle_materials() -> Array:
+	if _pwarm.is_empty():
+		var img = Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		img.fill(Color.WHITE)
+		var tex = ImageTexture.create_from_image(img)
+		for v in [[false, false], [true, false], [false, true]]: # [additiv, Warp]
+			for z in [false, true]:
+				var mat = ShaderMaterial.new()
+				mat.shader = particle_shader(v[0], z, v[1])
+				mat.set_shader_parameter("TexFile", tex)
+				_pwarm.append(mat)
+	return _pwarm
+
 static func new_manager() -> Node3D:
 	if not ClassDB.class_exists(MANAGER):
 		return null
@@ -234,7 +863,7 @@ static func prepare(manager: Node3D, gfx_path: String, count: int = 0, textures:
 		if not manager.has(gfx_path):
 			return false
 		var infos: Array = manager.element_infos(gfx_path) # leer: nur Lichter (G8a), keine Materialien nötig
-		var mats = element_materials(infos, textures, true)
+		var mats = element_materials(infos, textures, true, bool(manager.get("gpu_particles")))
 		if mats.is_empty() and not infos.is_empty():
 			return false
 		manager.set_materials(gfx_path, mats)

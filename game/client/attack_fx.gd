@@ -119,7 +119,10 @@ func _exit_tree() -> void:
 func warm_shaders(cam: Camera3D) -> int:
 	if fx == null or cam == null:
 		return 0
-	warmed = fx.warm(FwGfx.warm_materials(), cam.global_transform * Transform3D(Basis(), Vector3(0.0, 0.0, -2.0)))
+	var at = cam.global_transform * Transform3D(Basis(), Vector3(0.0, 0.0, -2.0))
+	warmed = fx.warm(FwGfx.warm_materials(), at)
+	if fx.has_method("warm_particles") and fx.gpu_particles:
+		warmed += fx.warm_particles(FwGfx.warm_particle_materials(), at) # G3: GPU-Partikel-Shader
 	return warmed
 
 # Native GFX einer Szene (CoGfx eines Modells / einer Waffe) gegen Platzhalter -> neue Szene (ohne native dieselbe)
