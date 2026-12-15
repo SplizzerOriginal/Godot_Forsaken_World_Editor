@@ -34,6 +34,8 @@ extends SceneTree
 # G7 (ungebundene Partikel): die roten Augen (眼光红_上升, Partikel 123 mit IsBind 0) laufen nativ; an einem Knoten, der sich
 # 2 s mit 2 m/s bewegt, bleiben ihre Partikel in der Welt zurück (Lage-Geschichte des Managers), an einem stehenden nicht;
 # GFX ohne ungebundene Partikel führen keine Geschichte.
+# G3 (Partikel im Shader): das Lagerfeuer 20 Mal über den Manager - ein GPU-Bündel je Partikel-Material, Plätze = Summe der
+# Pools der aktiven Emitter, jedes Programm einmal in der Programm-Textur; mit gpu_particles aus wieder auf dem Prozessor.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -90,6 +92,7 @@ func _run() -> void:
 		_check_manager()
 		_check_g8a()
 		_check_g7()
+		_check_g3()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -509,6 +512,32 @@ func _check_g7() -> void:
 	_check("Ungebundene Partikel (G7) %s: bewegt %d Partikel von %.2f bis %.2f m zur GFX (bleiben zurück), stehend %d Partikel bis %.2f m, Geschichte %d Proben, ohne ungebundene %d" % [
 		UNBOUND_GFX, pm.size(), behind, ahead, ps.size(), spread_still, samples, none],
 		pm.size() > 5 and ps.size() > 5 and behind < -1.5 and ahead > -0.5 and spread_still < 0.6 and samples > 10 and none == 0)
+
+# G3: GPU-Partikel im Manager (ohne Fenster: nur Buchführung - Bilder prüft native_compare.gd)
+func _check_g3() -> void:
+	var stats = []
+	for gpu in [true, false]:
+		FwGfx.release()
+		var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+		m.gpu_particles = gpu
+		m.add_pack(FwGfx.open_pack(FwGfx.compile_path(WARP_GFX)["data"]))
+		root.add_child(m)
+		m.set_process(false)
+		var key = str(FwGfx.open_pack(FwGfx.compile_path(WARP_GFX)["data"]).paths()[0])
+		var ok = FwGfx.prepare(m, key)
+		for i in 20:
+			m.play(key, Transform3D(Basis(), Vector3(i, 0, 0)))
+		for k in 30:
+			m.advance(0.05)
+		stats.append([ok, m.gpu_stats(), m.batch_count(), m.last_draw_count()])
+		m.release()
+		m.free()
+	FwGfx.release()
+	var g: PackedInt64Array = stats[0][1]
+	var c: PackedInt64Array = stats[1][1]
+	_check("GPU-Partikel (G3) %s x 20: %d GPU-Bündel, %d Plätze, Programm %d Texel, %d Zeichenaufrufe; aus: %d GPU-Bündel, %d Bündel auf dem Prozessor" % [
+		WARP_GFX, g[0], g[1], g[2], stats[0][3], c[0], stats[1][2]], stats[0][0] and stats[1][0] and g[0] >= 1 and g[1] > 20
+		and g[2] > 0 and c[0] == 0 and c[1] == 0 and stats[1][2] > 0)
 
 # Lage eines Knotens im Raum von top
 func _rel(n: Node3D, top: Node3D) -> Transform3D:

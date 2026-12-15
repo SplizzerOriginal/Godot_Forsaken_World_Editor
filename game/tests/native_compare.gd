@@ -13,7 +13,8 @@ extends SceneTree
 # Zufall gleich), der Text dafür liegt in user://native_compare/. Vergleich in den Effekt-Pixeln (FwGfxRuntime.image_diff): Mittel der Abweichung und
 # Anteil der Pixel mit großer Abweichung müssen unter den Grenzen bleiben. --shots: beide Bilder je Zeitpunkt als PNG.
 # C1a: dieselbe GFX zusätzlich über den Effekt-Manager (FwGfxManager, fw_gfx.gd prepare) - muss dem Abspieler gleichen
-# (MANAGER_MAX_MEAN), beide schreiben ihre Flächen mit draw.rs.
+# (MANAGER_MAX_MEAN), beide schreiben ihre Flächen mit draw.rs. G3: Partikel rechnet der Manager im Shader (gpu.rs,
+# fw_gfx.gd PARTICLE_SHADER), der Abspieler auf dem Prozessor (peval.rs) - Grenze GPU_MAX_MEAN.
 # --bench: BENCH_COUNT Kopien einer GFX - Anlegen (Szene instanzieren / Kompilat laden) und Bildzeit ohne V-Sync (Wanduhr,
 # Zeichnen CPU / GPU) für Knoten (Kopf schiebt die Zeit je Bild wie bei Fertigkeits-GFX), nativ (FwGfxPlayer je Kopie) und
 # über den Effekt-Manager (Instanzen ohne Knoten).
@@ -66,6 +67,7 @@ const BIG = 24 # 0-255: "große" Abweichung
 const MAX_MEAN = 4.0
 const MAX_SHARE = 0.03
 const MANAGER_MAX_MEAN = 0.01
+const GPU_MAX_MEAN = 1.0 # G3: Partikel im Shader des Managers gegen dieselbe Rechnung auf dem Prozessor (Abspieler; Warp-Partikel ~0,7: der Prozessor-Weg verschiebt mit 8-Bit-Farbe)
 const BENCH_GFX = 7 # 冲击_曝光 (6 Decals)
 const BENCH_COUNT = 300
 const BENCH_FRAMES = 120
@@ -251,6 +253,7 @@ func _compare(idx: int, path: String) -> void:
 		node.visible = false
 		native.visible = true
 		var b = await _shot()
+		var m_shot: Image = null
 		if bg != null:
 			a = _changed(a, bg)
 			b = _changed(b, bg)
@@ -260,6 +263,7 @@ func _compare(idx: int, path: String) -> void:
 			mgr.set_alpha(h, 1.0)
 			mgr.advance(0.0)
 			var m_img = await _shot()
+			m_shot = m_img
 			if bg != null:
 				m_img = _changed(m_img, bg)
 			mgr.set_alpha(h, 0.0)
@@ -275,12 +279,19 @@ func _compare(idx: int, path: String) -> void:
 			var stem = shots.path_join("%s_%02d_%03d" % [tag, idx, int(f * 100)])
 			a.save_png(stem + "_knoten.png")
 			b.save_png(stem + "_nativ.png")
+			if m_shot != null:
+				m_shot.save_png(stem + "_manager.png")
 		if d[0] > MAX_MEAN or d[1] > MAX_SHARE:
 			print("    t = %.0f ms: Mittel %.2f, große Abweichung %.1f %%, größte %d, Effekt-Pixel %d" % [t, d[0], d[1] * 100.0, int(d[2]), int(d[3])])
 	_check("%d %s (%d Elemente, %.0f ms%s): Abweichung Mittel bis %.2f, groß bis %.2f %%, Effekt-Pixel %d" % [idx, path,
 		native.element_count(), length, ", ohne Rauschen" if src[1] else "", worst_mean, worst_share * 100.0, pixels],
 		worst_mean <= MAX_MEAN and worst_share <= MAX_SHARE and pixels > 0)
-	_check("%d Effekt-Manager = Abspieler: Abweichung Mittel bis %.3f" % [idx, mgr_mean], mgr_mean <= MANAGER_MAX_MEAN)
+	var gpu_parts = false
+	for e in native.element_count():
+		gpu_parts = gpu_parts or int(native.element_info(e).get("kind", 0)) in [120, 121, 122, 123, 124]
+	gpu_parts = gpu_parts and bool(mgr.gpu_particles)
+	_check("%d Effekt-Manager = Abspieler%s: Abweichung Mittel bis %.3f" % [idx, " (Partikel auf der GPU)" if gpu_parts else "",
+		mgr_mean], mgr_mean <= (GPU_MAX_MEAN if gpu_parts else MANAGER_MAX_MEAN))
 	native.queue_free()
 	node.queue_free()
 	mgr.queue_free()

@@ -118,10 +118,12 @@ Aufbau
                           Knochen, Ausblenden, Lebensdauer, Durchlauf-Länge, unsichtbarer Knoten); Platzhalter nativer
                           GFX in Baum und Szene (fw_gfx.gd nativize_tree / nativize_scene, fw_gfx_slot.gd); G8a: Warp,
                           Kamerawackeln ohne Dauer, Licht 130 wie das Knoten-Licht (200 Zeiten) und im Manager; G7: ungebundene
-                          Partikel an einer bewegten GFX bleiben zurück (Lage-Geschichte des Managers); ohne Server
+                          Partikel an einer bewegten GFX bleiben zurück (Lage-Geschichte des Managers); G3: GPU-Partikel
+                          (Bündel, Plätze, Programm-Textur, Schalter gpu_particles); ohne Server
   tests/native_compare.gd Bildvergleich Knoten-GFX <-> native Laufzeit (Performance-Fahrplan-3 N2), mit Fenster: 14 Decal-GFX
                           (dazu ein Zielring mit MatchSurface), 7 Partikel-GFX (C2a), 3 Warp-GFX vor einem Schachbrett und
-                          2 Ring-GFX (G8a) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager
+                          2 Ring-GFX (G8a) je 6 Zeitpunkte, Rauschen mit Amplitude 0, dazu Effekt-Manager (Partikel dort
+                          auf der GPU, G3: Grenze GPU_MAX_MEAN gegen den Abspieler auf dem Prozessor)
                           = Abspieler; --bench: 300 Kopien (gebündelt gezeichnet = 300 Abspieler, C3)
                           (Knoten, Abspieler, Manager), Bildzeit und Anlegen; in run_all
                           als "nativbild" (nur mit Fenster: --full oder --variant=)
