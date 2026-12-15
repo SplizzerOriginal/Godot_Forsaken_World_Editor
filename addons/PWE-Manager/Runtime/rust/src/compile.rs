@@ -143,6 +143,12 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             }
             continue;
         }
+        if e.id == 210 {
+            if let Some(g) = compile_grid(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
+                p.grids.push(g);
+            }
+            continue;
+        }
         if e.id == 110 {
             if let Some(r) = compile_ribbon(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
                 p.ribbons.push(r);
@@ -211,6 +217,9 @@ fn canonical_textures(p: &mut Program) {
         take(&mut d.tex, &mut out);
     }
     for d in p.ribbons.iter_mut() {
+        take(&mut d.tex, &mut out);
+    }
+    for d in p.grids.iter_mut() {
         take(&mut d.tex, &mut out);
     }
     p.textures = out;
@@ -930,6 +939,183 @@ fn compile_ring(e: &Element, idx: usize, p: &mut Program, label: &str, problems:
         speed2: d0.nth("TexSpeed", 1).map(text::to_float).unwrap_or(0.0),
         keypoints: keypoints_of(e),
     })
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Gitter
+
+const GRID_MAX_POINTS: usize = 4096;
+const GRID_MAX_ANIM_VERTS: usize = 100; // A3DGfxGridAnimation::nVertsLimit
+const GRID_MAX_ANIM_KEYS: usize = 5;
+
+// Gitter 210 wie create_id_210.gd (read_grid, _read_grid_animation) auf dem Rahmen der Ringe (compile_ring)
+#[allow(clippy::too_many_arguments)]
+fn compile_grid(e: &Element, idx: usize, p: &mut Program, label: &str, problems: &mut Vec<String>, notes: &mut Vec<String>,
+    head: &Block) -> Option<Grid> {
+    let d0 = &e.data;
+    let n_before = problems.len();
+    let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
+    if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
+        problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
+    }
+    if d0.get("ShaderFile").map(|v| !v.is_empty()).unwrap_or(false) || !e.ps_consts.is_empty() {
+        problems.push(format!("{}: Pixel-Shader (ShaderFile / PSConst) noch nicht nativ", label));
+    }
+    if !e.loose_ctrls.is_empty() || !e.affectors.is_empty() {
+        problems.push(format!("{}: Affektoren / CtrlMethods ohne Keypoint noch nicht nativ", label));
+    }
+    if e.all_ctrls().iter().any(|c| c.ctype == 110) {
+        problems.push(format!("{}: CtrlType 110 (Pfad) noch nicht nativ", label));
+    }
+    let w = d0.get("wNumber").map(text::to_int).unwrap_or(0).max(0) as usize;
+    let h = d0.get("hNumber").map(text::to_int).unwrap_or(0).max(0) as usize;
+    if w * h > GRID_MAX_POINTS {
+        problems.push(format!("{}: Gitter mit {} Punkten zu groß", label, w * h));
+    }
+    if problems.len() > n_before {
+        return None;
+    }
+    if truthy("IsDummy") {
+        notes.push(format!("{}: IsDummy - nicht gezeichnet", label));
+        return None;
+    }
+    if e.keypoints.is_empty() || w < 2 || h < 2 {
+        notes.push(format!("{}: Gitter ohne Keypoints oder Felder - nicht gezeichnet", label));
+        return None;
+    }
+    if truthy("MatchGrnd") || truthy("AlwaysOnGround") {
+        notes.push(format!("{}: MatchGrnd / AlwaysOnGround wie bei den Knoten nicht umgesetzt", label));
+    }
+    let (start, total0, endless) = element_times(e);
+    let total = if total0 <= start && !endless { start + 3000.0 } else { total0 };
+    let warp = truthy("Warp");
+    let dest = d0.get("DestBlend").unwrap_or("");
+    let blend_add = (dest == "2" || dest == "4") && !warp;
+    let src_one = d0.get("SrcBlend").unwrap_or("5").trim() == "2";
+    let layer = d0.get("RenderLayer").map(|v| text::to_int(v) as i32).unwrap_or(0);
+    let rank = LAYER_RANK.iter().find(|(l, _)| *l == layer).map(|(_, r)| *r).unwrap_or(0);
+    let priority = if warp {
+        PRIORITY_MIN
+    } else {
+        (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX)
+    };
+    let tex = match d0.get("TexFile") {
+        Some(t) if !t.is_empty() => {
+            let t = t.to_string();
+            match p.textures.iter().position(|x| *x == t) {
+                Some(i) => i as i32,
+                None => {
+                    p.textures.push(t);
+                    (p.textures.len() - 1) as i32
+                }
+            }
+        }
+        _ => -1,
+    };
+    let z_on = d0.get("ZEnable").map(text::to_bool).unwrap_or(true) && !head.get("2DRender").map(text::to_bool).unwrap_or(false);
+    // Punkte: rohe Zeilen "x y z" (Schlüssel "") und dwColor AARRGGBB; fehlende = Position 0, weiß
+    let n = w * h;
+    let mut points = Vec::with_capacity(n);
+    for i in 0..n {
+        let v: Vec<f32> = d0.nth("", i).unwrap_or("").split_whitespace().map(text::to_float).collect();
+        let pos = if v.len() >= 3 { [v[0], v[1], v[2]] } else { [0.0; 3] };
+        let s = d0.nth("dwColor", i).unwrap_or("ffffffff").trim().to_lowercase();
+        let argb = u32::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0xffff_ffff);
+        points.push([pos[0], pos[1], pos[2], ((argb >> 16) & 255) as f32, ((argb >> 8) & 255) as f32, (argb & 255) as f32,
+            (argb >> 24) as f32]);
+    }
+    // Grid-Animation (GRID_ANIM_KEY::Load): je Schlüssel Base64 von int Zeit + n * (float x, y, z, A3DCOLOR)
+    let mut key_times = Vec::new();
+    let mut keys = Vec::new();
+    let nk = (d0.get("keyNumber").map(text::to_int).unwrap_or(0).max(0) as usize).min(GRID_MAX_ANIM_KEYS);
+    if nk > 0 && n <= GRID_MAX_ANIM_VERTS && !e.grid_lines.is_empty() {
+        let all: String = e.grid_lines.iter().map(|l| l.as_str()).collect::<String>();
+        let all = all.trim();
+        let key_bytes = 4 + 16 * n;
+        let key_len = key_bytes.div_ceil(3) * 4;
+        let mut ok = true;
+        for k in 0..nk {
+            let raw = all.get(k * key_len..((k + 1) * key_len).min(all.len())).map(base64).unwrap_or_default();
+            if raw.len() < key_bytes {
+                ok = false;
+                break;
+            }
+            let f = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+            key_times.push(i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32);
+            for i in 0..n {
+                let o = 4 + 16 * i;
+                let argb = u32::from_le_bytes([raw[o + 12], raw[o + 13], raw[o + 14], raw[o + 15]]);
+                keys.push([f(o), f(o + 4), f(o + 8), ((argb >> 16) & 255) as f32, ((argb >> 8) & 255) as f32,
+                    (argb & 255) as f32, (argb >> 24) as f32]);
+            }
+        }
+        if !ok {
+            notes.push(format!("{}: Grid-Animation unvollständig - wie bei den Knoten übersprungen", label));
+            key_times.clear();
+            keys.clear();
+        }
+    }
+    Some(Grid {
+        priority,
+        tex,
+        flags: bit(blend_add, EL_BLEND_ADD)
+            | bit(src_one, EL_SRC_ONE)
+            | bit(endless, EL_ENDLESS)
+            | bit(truthy("TileMode"), EL_TILE)
+            | bit(truthy("UReverse"), EL_U_REV)
+            | bit(truthy("VReverse"), EL_V_REV)
+            | bit(truthy("UVExchg"), EL_UV_EXCHG)
+            | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
+            | bit(total0 <= start && !endless, EL_ZERO_SPAN)
+            | bit(!z_on, EL_NO_ZTEST)
+            | bit(warp, EL_WARP),
+        gflags: bit(truthy("RotFromView"), GR_ROT_FROM_VIEW) | bit(truthy("AffByScl"), GR_AFF_BY_SCL),
+        start,
+        total,
+        repeat: d0.get("RepeatCount").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        delay: d0.get("RepeatDelay").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        tex_row: d0.get("TexRow").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        tex_col: d0.get("TexCol").map(|v| text::to_int(v) as f32).unwrap_or(1.0),
+        tex_interval: d0.get("TexInterval").map(|v| text::to_int(v) as f32).unwrap_or(50.0),
+        speed1: d0.nth("TexSpeed", 0).map(text::to_float).unwrap_or(0.0),
+        speed2: d0.nth("TexSpeed", 1).map(text::to_float).unwrap_or(0.0),
+        w: w as u32,
+        h: h as u32,
+        points,
+        key_times,
+        keys,
+        keypoints: keypoints_of(e),
+    })
+}
+
+// Base64 (Standard-Alphabet, = am Ende) -> Bytes; ungültige Zeichen werden übersprungen
+fn base64(s: &str) -> Vec<u8> {
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        if c == b'=' {
+            break;
+        }
+        let Some(v) = val(c) else {
+            continue;
+        };
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xff) as u8);
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Partikel

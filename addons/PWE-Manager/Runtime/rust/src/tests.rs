@@ -311,6 +311,16 @@ fn dump_all() {
             let bytes = pack::single(&c.program);
             let back = pack::read_single(&bytes).unwrap();
             assert_eq!(back, c.program, "{:?}", f);
+            for gd in &back.grids {
+                for step in 0..20 {
+                    let mut k = 0;
+                    crate::grid::grid_quads(gd, step as f32 * 97.0, back.global_loop, [1.0, 2.0, 8.0], 1.0, &mut q, &mut |qd: &Quad| {
+                        k += 1;
+                        assert!(qd.pos.iter().take(4).all(|v| v.iter().all(|x| x.is_finite())), "{:?}", f);
+                    });
+                    assert!(k <= crate::grid::max_quads(gd), "{:?}", f);
+                }
+            }
             for rb in &back.ribbons {
                 let lim = crate::ribbon::max_quads(rb);
                 for step in 0..60 {
@@ -846,6 +856,75 @@ fn ribbons() {
     let mut late = 0;
     crate::ribbon::ribbon_quads(r, 2500.0, 1.0e9, 1.0, None, &mut q, &mut |_q: &Quad| late += 1);
     assert_eq!(late, 0);
+}
+
+// Gitter 210: 2 x 2 Punkte, Keypoint hebt um 1 m, Farbe (Punkt * Keypoint) >> 8, Grid-Animation mit zwei Schlüsseln
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn grids() {
+    let pts = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, -1.0, 0.0]];
+    let key = |t: i32, dz: f32| {
+        let mut b = t.to_le_bytes().to_vec();
+        for p in pts {
+            for v in [p[0], p[1], p[2] + dz] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+            b.extend_from_slice(&0x80ff_ffffu32.to_le_bytes());
+        }
+        b64(&b)
+    };
+    let mut src = String::from("MOXTVersion: 60\nGFXELEMENTCOUNT: 1\nGFXELEMENTID: 210\nName: G\nSrcBlend: 5\nDestBlend: 2\n\
+        RepeatCount: 1\nTexFile: 光效\\面.dds\nTexRow: 1\nTexCol: 1\nwNumber: 2\nhNumber: 2\n");
+    for p in pts {
+        src += &format!("{:.6} {:.6} {:.6}\ndwColor: 80ffffff\n", p[0], p[1], p[2]);
+    }
+    src += &format!("keyNumber: 2\nGridAnimationLines: 1\n{}\nGridAnimationLines: 1\n{}\nAffByScl: 0\n", key(0, 0.0), key(1000, 2.0));
+    src += "StartTime: 0\nKEYPOINTCOUNT: 1\nInterpolateMode: 0\nTimeSpan: 2000\nPosition: 0.000000, 1.000000, 0.000000\n\
+        Color: -1\nScale: 1.000000\nDirection: 0.000000, 0.000000, 0.000000, 1.000000\nRad_2D: 0.000000\nCtrlMethodCount: 0\n";
+    let c = compile(&src);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    let g = &p.grids[0];
+    assert_eq!((g.w, g.h, g.key_times.clone()), (2, 2, vec![0.0, 1000.0]));
+    assert_eq!(&pack::read_single(&pack::single(p)).expect("lesbar"), p);
+    let mut q = Quad::default();
+    let mut quads = Vec::new();
+    crate::grid::grid_quads(g, 500.0, p.global_loop, [0.0, 0.0, 10.0], 1.0, &mut q, &mut |qd: &Quad| {
+        quads.push((qd.pos, qd.ccol, qd.uv))
+    });
+    assert_eq!(quads.len(), 1);
+    let (pos, ccol, uv) = quads[0];
+    // Ecken b, d, c, a: (1, 1, 1), (1, 0, 1), (0, 0, 1), (0, 1, 1) bei halber Animation (z 0 -> 2)
+    let want = [[1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]];
+    for k in 0..4 {
+        for a in 0..3 {
+            assert!((pos[k][a] - want[k][a]).abs() < 1e-5, "{:?}", pos);
+        }
+        // Alpha floor(128 * 255 / 256) / 255
+        assert!((ccol[k][3] - (128.0f32 * 255.0 / 256.0).floor() / 255.0).abs() < 1e-6, "{:?}", ccol[k]);
+    }
+    assert_eq!(uv[3], [0.0, 0.0]);
+    assert_eq!(uv[1], [1.0, 1.0]);
+    // Keypoint-Alpha unter 5: nichts
+    let dark = compile(&src.replace("Color: -1\nScale", "Color: 50331647\nScale"));
+    let mut n = 0;
+    crate::grid::grid_quads(&dark.program.grids[0], 500.0, 3000.0, [0.0; 3], 1.0, &mut q, &mut |_q: &Quad| n += 1);
+    assert_eq!(n, 0);
 }
 
 // Zeit je Partikel ohne Godot (nur mit FWGX_DUMP): Auswerten allein und mit Vierecken, für einige Partikel-GFX

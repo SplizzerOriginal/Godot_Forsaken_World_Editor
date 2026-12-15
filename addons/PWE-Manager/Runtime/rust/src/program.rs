@@ -341,6 +341,44 @@ pub struct Ribbon {
     pub paths: Vec<[f32; 3]>,
 }
 
+// Gitter 210 (A3DGridDecalEx wie create_id_210.gd auf dem Rahmen von create_id_140.gd): w x h Punkte mit Farbe, je Feld zwei
+// Dreiecke; Lage aus dem Keypoint-Zustand (kpeval.rs) wie GetTranMatrix(kp) bzw. zur Kamera gedreht (RotFromView), Farbe
+// (Punktfarbe * Keypoint-Farbe) >> 8, Bildfolge / Kacheln, Grid-Animation (bis 5 Schlüssel, höchstens 100 Punkte).
+pub const GR_ROT_FROM_VIEW: u32 = 1;
+pub const GR_AFF_BY_SCL: u32 = 2; // Keypoint-Scale auch auf die Lage
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grid {
+    pub priority: i32,
+    pub tex: i32,
+    pub flags: u32,  // EL_* (Mischen, SrcBlend ONE, endlos, Kacheln, Spiegeln, Tausch, CanDoFadeOut, Tiefentest, Warp)
+    pub gflags: u32, // GR_*
+    pub start: f32,
+    pub total: f32,
+    pub repeat: f32,
+    pub delay: f32,
+    pub tex_row: f32,
+    pub tex_col: f32,
+    pub tex_interval: f32,
+    pub speed1: f32,
+    pub speed2: f32,
+    pub w: u32,
+    pub h: u32,
+    pub points: Vec<[f32; 7]>,  // x, y, z, Farbe r, g, b, a (0..255)
+    pub key_times: Vec<f32>,    // Grid-Animation: ms ab StartTime
+    pub keys: Vec<[f32; 7]>,    // je Schlüssel w * h Punkte wie points
+    pub keypoints: Vec<KeyPoint>,
+}
+
+impl Grid {
+    pub fn has(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+    pub fn end_ms(&self) -> f32 {
+        el_end_ms(self.flags, self.start, self.total, self.repeat, self.delay)
+    }
+}
+
 impl Ribbon {
     pub fn has(&self, bit: u32) -> bool {
         self.flags & bit != 0
@@ -382,6 +420,7 @@ pub struct Program {
     pub lights: Vec<Light>, // G8a: ohne Material
     pub containers: Vec<Container>, // Container 200: Kind-Instanzen (ohne Material)
     pub ribbons: Vec<Ribbon>,       // Bänder 110: Elemente nach den Ringen (Materialien)
+    pub grids: Vec<Grid>,           // Gitter 210: Elemente nach den Bändern (Materialien)
 }
 
 impl Program {
@@ -398,6 +437,9 @@ impl Program {
             end = end.max(d.end_ms());
         }
         for d in &self.ribbons {
+            end = end.max(d.end_ms());
+        }
+        for d in &self.grids {
             end = end.max(d.end_ms());
         }
         for d in &self.lights {
@@ -432,6 +474,11 @@ impl Program {
             }
         }
         for d in &self.ribbons {
+            if !d.has(EL_ENDLESS) {
+                end = end.max(d.total);
+            }
+        }
+        for d in &self.grids {
             if !d.has(EL_ENDLESS) {
                 end = end.max(d.total);
             }

@@ -19,7 +19,8 @@
 //                      G8a): Kopf L_HEAD, je Keypoint KP_WORDS und seine CtrlMethods (CTRL_WORDS). Ringe 140 (Format 4):
 //                      Kopf R_HEAD, dann die Keypoints wie bei den Lichtern. Container 200 (Format 5): Kopf C_HEAD mit dem
 //                      GfxPath der Unter-GFX als Text (TEXT_GFX), dann die Keypoints. Bänder 110 (Format 7): Kopf B_HEAD,
-//                      dann Controller (CTRL_WORDS), Bahnen (ORBIT_WORDS) und Pfad-Punkte (3 Wörter).
+//                      dann Controller (CTRL_WORDS), Bahnen (ORBIT_WORDS) und Pfad-Punkte (3 Wörter). Gitter 210 (Format
+//                      8): Kopf G_HEAD, Punkte (7 Wörter), Zeiten der Grid-Animation, ihre Punkte, dann die Keypoints.
 // Die Laufzeit liest die Datei einmal ein; open() prüft nur Kopf und Verzeichnisse (keine GFX), eine GFX wird erst beim
 // ersten Abspielen aus ihrem festen Block gelesen (program(), kein Text, keine Suche). Eine andere Formatversion lehnt
 // open() mit klarer Meldung ab (kein Umbau zur Laufzeit); eine andere Prüfsumme des Übersetzers lädt, meldet aber, dass
@@ -30,8 +31,8 @@ use std::collections::HashMap;
 use crate::program::*;
 
 pub const MAGIC: &[u8; 4] = b"FWGX";
-pub const FORMAT: u32 = 7; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
-                           // (G8a), 5 = Container, 6 = DummyEle; nicht mehr gelesen
+pub const FORMAT: u32 = 8; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
+                           // (G8a), 5 = Container, 6 = DummyEle, 7 = Bänder; nicht mehr gelesen
 
 pub const TEXT_PATH: u32 = 0; // Pfad eines Eintrags
 pub const TEXT_TEXTURE: u32 = 1;
@@ -53,6 +54,8 @@ const R_HEAD: usize = 20; // Ring (G8a): Art 140, Länge, Bits, Zeichenrang, Tex
 const B_HEAD: usize = 41; // Band: Art 110, Länge, Bits, Zeichenrang, Textur, Band-Bits, Zeiten 4, SegLife, FadeLength,
                           // OrgPos1 / 2, Bildfolge 3, TexSpeed 2, Keypoint 0 (Farbe 4, Richtung 4, Pos 3, Scale), Versatz 3,
                           // Anzahl Controller / Bahnen / Pfad-Punkte
+const G_HEAD: usize = 18; // Gitter: Art 210, Länge, Bits, Zeichenrang, Textur, Gitter-Bits, Zeiten 4, Bildfolge 3, TexSpeed 2,
+                          // w, h, Anzahl Schlüssel
 const C_HEAD: usize = 11; // Container: Art 200, Länge, Bits, Container-Bits, GfxPath (Text), Zeiten 4, PlaySpeed, Keypoints
 
 // Prüfsumme des Übersetzers: aus dem Quelltext von Leser, Übersetzer und Format beim Bau errechnet - ändert sich mit jeder
@@ -297,8 +300,38 @@ fn write_ribbon(w: &mut W, p: &Program, d: &Ribbon, strings: &mut Strings) {
     w.set_u(start + 4, words as u32);
 }
 
+fn write_grid(w: &mut W, p: &Program, d: &Grid, strings: &mut Strings) {
+    let start = w.0.len();
+    let tex = if d.tex >= 0 {
+        p.textures.get(d.tex as usize).map(|t| strings.add(t, TEXT_TEXTURE) as i32).unwrap_or(-1)
+    } else {
+        -1
+    };
+    w.u(210);
+    w.u(0); // Länge, unten gesetzt
+    w.u(d.flags);
+    w.i(d.priority);
+    w.i(tex);
+    w.u(d.gflags);
+    w.fs(&[d.start, d.total, d.repeat, d.delay, d.tex_row, d.tex_col, d.tex_interval, d.speed1, d.speed2]);
+    w.u(d.w);
+    w.u(d.h);
+    w.u(d.key_times.len() as u32);
+    for v in &d.points {
+        w.fs(v);
+    }
+    w.fs(&d.key_times);
+    for v in &d.keys {
+        w.fs(v);
+    }
+    write_keypoints(w, &d.keypoints);
+    let words = (w.0.len() - start) / 4;
+    w.set_u(start + 4, words as u32);
+}
+
 fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
-    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len() + p.containers.len() + p.ribbons.len()) as u32);
+    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len() + p.containers.len() + p.ribbons.len()
+        + p.grids.len()) as u32);
     w.u(p.head_flags);
     w.fs(&[p.global_loop, p.play_speed, p.default_alpha, p.default_scale, p.length_ms(), 0.0]);
     for d in &p.decals {
@@ -340,6 +373,9 @@ fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
     }
     for d in &p.ribbons {
         write_ribbon(w, p, d, strings);
+    }
+    for d in &p.grids {
+        write_grid(w, p, d, strings);
     }
     for d in &p.lights {
         write_light(w, d);
@@ -598,6 +634,11 @@ impl Pack {
                 p.ribbons.push(d);
                 continue;
             }
+            if kind == 210 {
+                let d = self.read_grid(&mut r, words, &mut p, &mut local)?;
+                p.grids.push(d);
+                continue;
+            }
             if !(100..=102).contains(&kind) || words < EL_HEAD {
                 return Err(format!("Element-Art {} kennt diese Laufzeit nicht", kind));
             }
@@ -824,6 +865,48 @@ impl Pack {
         for _ in 0..np {
             d.paths.push(r.fa()?);
         }
+        Ok(d)
+    }
+
+    fn read_grid(&self, r: &mut R, words: usize, p: &mut Program, local: &mut HashMap<i32, i32>) -> Result<Grid, String> {
+        if words < G_HEAD + 1 {
+            return Err("Gitter-Block zu kurz".to_string());
+        }
+        let mut d = Grid { flags: r.u()?, priority: r.i()?, ..Default::default() };
+        let tex = r.i()?;
+        d.tex = self.texture_of(tex, p, local)?;
+        d.gflags = r.u()?;
+        let v: [f32; 9] = r.fa()?;
+        d.start = v[0];
+        d.total = v[1];
+        d.repeat = v[2];
+        d.delay = v[3];
+        d.tex_row = v[4];
+        d.tex_col = v[5];
+        d.tex_interval = v[6];
+        d.speed1 = v[7];
+        d.speed2 = v[8];
+        d.w = r.u()?;
+        d.h = r.u()?;
+        let nk = r.u()? as usize;
+        let n = d.w as usize * d.h as usize;
+        if n > 4096 || nk > 5 {
+            return Err(format!("Gitter {} x {} mit {} Schlüsseln", d.w, d.h, nk));
+        }
+        let head = G_HEAD + n * 7 + nk + nk * n * 7 + 1;
+        if head > words {
+            return Err("Gitter-Block hat eine falsche Länge".to_string());
+        }
+        for _ in 0..n {
+            d.points.push(r.fa()?);
+        }
+        for _ in 0..nk {
+            d.key_times.push(r.f()?);
+        }
+        for _ in 0..nk * n {
+            d.keys.push(r.fa()?);
+        }
+        d.keypoints = read_keypoints(r, words, head)?;
         Ok(d)
     }
 
