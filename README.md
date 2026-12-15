@@ -119,6 +119,23 @@ an editor plugin that reads the original game data, plus a playable client/serve
   about 1.5 ms per frame more than the old distance LOD (Vulkan 6.2 → 7.8 ms, OpenGL on 4 threads 9.3 → 10.8 ms). The
   bench can now price the parts of the NPCs (`--gruppen=npc_namen,npc_schatten,npc_anim,npc_takt,npc_modelle`): drawing
   the models and Godot's animation player (15–20 µs per visible model) are the big parts.
+- NPC, monster and animated map-model animations now run on the GPU. For each model type the client bakes its actions
+  once into a small bone texture, and a vertex shader skins the meshes itself. A figure no longer costs any CPU time per
+  frame, and Godot's own skinning pass is gone too. The baked poses are Godot's own, so the figures look the same: on a
+  baked frame only about 1 % of the edge pixels differ. Two rows per key frame keep fast swings close; in between, the
+  shader blends the matrices. Effects attached to bones, such as glowing eyes or buff effects, follow the baked bones.
+  Every visible figure still animates every frame, with no distance LOD.
+- One background thread bakes the usual NPC actions (stand, walk, idle, fight, hit, death) as soon as a model type
+  appears. Standing comes first. Until then a new figure shows the first frame of its standing animation, usually for 1–3
+  frames. Before this, the first idle moves of many NPCs at once caused hitches of up to 69 ms. Several threads were no
+  help: Godot's GDScript runs transform math on one shared, locked memory pool, so eight threads were each 30–100× slower
+  than one. Map models used to run their animation player all the time, even off screen; now they cost nothing per frame
+  either. Other players and your own figure still use Godot's animation player.
+- Result in Port Kalaires (sight 6, shadow 4, mean of 4 views): Vulkan 10.3 → 7.3 ms per frame (97 → 137 FPS), OpenGL on 4
+  threads 13.8 → 9.9 ms (72 → 101 FPS); the longest frame stays at 16–20 ms. The bone textures of the 142 model types use
+  52 MB of video memory. Baking takes 0.4 s on the main thread and 1.7–1.9 s in the background, and is done before the
+  world has loaded. The F11 monitor shows the GPU figures, the bench compares with `--gpu_anim=aus`, and
+  `anim_test.gd` now runs every NPC check on both paths (31 checks with a window, including an image comparison).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
