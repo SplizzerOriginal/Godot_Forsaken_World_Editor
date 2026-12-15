@@ -311,6 +311,17 @@ fn dump_all() {
             let bytes = pack::single(&c.program);
             let back = pack::read_single(&bytes).unwrap();
             assert_eq!(back, c.program, "{:?}", f);
+            for rb in &back.ribbons {
+                let lim = crate::ribbon::max_quads(rb);
+                for step in 0..60 {
+                    let mut k = 0;
+                    crate::ribbon::ribbon_quads(rb, step as f32 * 37.0, back.global_loop, 1.0, None, &mut q, &mut |qd: &Quad| {
+                        k += 1;
+                        assert!(qd.pos.iter().take(4).all(|v| v.iter().all(|x| x.is_finite())), "{:?}", f);
+                    });
+                    assert!(k <= lim, "{:?}: {} Vierecke > {}", f, k, lim);
+                }
+            }
             for step in 0..20 {
                 for d in &back.decals {
                     eval::evaluate(d, step as f32 * 97.0, back.global_loop, [1.0, 2.0, 8.0], &mut q);
@@ -816,6 +827,13 @@ fn ribbons() {
     assert!(n > 60 && n <= crate::ribbon::MAX_QUADS, "{}", n); // 2 s aktiv: ~25 Segmente im Stück, je 3 Streifen
     assert!((zmax - 1.601).abs() < 0.01 && (zmin - 0.601).abs() < 0.01, "{} {}", zmin, zmax);
     assert!((amax - 1.0).abs() < 1e-5);
+    assert!(n <= crate::ribbon::max_quads(r), "{} > {}", n, crate::ribbon::max_quads(r));
+    // über die ganze Laufzeit nie mehr Vierecke als max_quads
+    for step in 0..400 {
+        let mut k = 0;
+        crate::ribbon::ribbon_quads(r, step as f32 * 5.3, p.global_loop, 1.0, None, &mut q, &mut |_q: &Quad| k += 1);
+        assert!(k <= crate::ribbon::max_quads(r), "t {} {} > {}", step as f32 * 5.3, k, crate::ribbon::max_quads(r));
+    }
     // zweiter Keypoint: Pfad 110 schiebt um 1 - 3 m nach oben (der Pfad blockiert die Bewegung 100 nicht: anderer Keypoint)
     let mut ymax = f32::MIN;
     crate::ribbon::ribbon_quads(r, 1900.0, p.global_loop, 1.0, None, &mut q, &mut |qd: &Quad| {

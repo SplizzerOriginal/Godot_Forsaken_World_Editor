@@ -978,7 +978,7 @@ impl FwGfxManager {
         let per: Vec<usize> = self.templates[t].prog.decals.iter().map(|d| if d.kind == 102 { 2 } else { 1 })
             .chain(self.templates[t].prog.particles.iter().map(|q| if gpu { 0 } else { q.pool as usize }))
             .chain(self.templates[t].prog.rings.iter().map(|r| if r.sects == 0 { ring::DEFAULT_SECTS } else { r.sects } as usize))
-            .chain(self.templates[t].prog.ribbons.iter().map(|_| crate::ribbon::MAX_QUADS))
+            .chain(self.templates[t].prog.ribbons.iter().map(crate::ribbon::max_quads))
             .collect();
         for (i, q) in per.into_iter().enumerate() {
             if gpu && i >= nd && i < nd + np {

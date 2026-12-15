@@ -40,7 +40,7 @@ pub fn build_mesh(p: &Program) -> (Gd<ArrayMesh>, Vec<Layout>, String) {
     let sizes: Vec<usize> = p.decals.iter().map(|d| if d.kind == 102 { 8 } else { 4 })
         .chain(p.particles.iter().map(|q| (q.pool.max(1) as usize) * 4))
         .chain(p.rings.iter().map(|r| (if r.sects == 0 { crate::ring::DEFAULT_SECTS } else { r.sects }) as usize * 4))
-        .chain(p.ribbons.iter().map(|_| crate::ribbon::MAX_QUADS * 4))
+        .chain(p.ribbons.iter().map(|r| crate::ribbon::max_quads(r) * 4))
         .collect();
     for corners in sizes {
         let mut verts = PackedVector3Array::new();

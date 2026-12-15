@@ -219,6 +219,16 @@ fn curve(r: &Ribbon, t: f32) -> (V3, [f32; 4], f32, M3) {
     (target, color, scale_off, out_rot)
 }
 
+// Höchstens so viele Vierecke zeichnet das Band je Bild: Segmente im Fenster SegLife (geschnitten an Kopf und Schwanz) mal
+// Streifen - Platz in den Bündeln je Instanz
+pub fn max_quads(r: &Ribbon) -> usize {
+    let dur = ((r.total - r.start) * 0.001).max(0.001);
+    let col_w = dur / (COLS - 1) as f32;
+    let seg = (r.seg_life / 1000.0).max(0.001).min(dur);
+    let segs = ((seg / col_w).ceil() as usize + 2).min(COLS - 1) + 1;
+    (segs * ROWS).min(MAX_QUADS)
+}
+
 // Element-Zeit (v_current_time) der Bänder: wie die Decals (eval.rs elem_time)
 pub fn ribbon_time(r: &Ribbon, active: f32, global_loop: f32) -> f32 {
     elem_time(r.start, r.total, r.repeat, r.delay, active, global_loop)
