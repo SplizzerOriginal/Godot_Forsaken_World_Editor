@@ -89,6 +89,7 @@ var resolved_shots = 0 # Treffer, die an einen solchen Abschuss gebunden wurden 
 var fx: Node3D = null # FwGfxManager dieser Welt (setup), null = alles als Knoten-Szene
 var _native = {} # GfxPath -> true (über fx) / false (Knoten-Szene)
 var native_played = 0 # über fx abgespielte GFX (Test)
+var last_hit_native = -1 # Griff des letzten nativen Treffer-GFX (Test)
 var attached_bone = "" # Knochen, an den attach zuletzt gehängt hat ("" = an Modell / Figur; Test)
 var nativized = 0 # in Bäumen gegen Platzhalter getauschte GFX (Karten-GFX, CoGfx der eigenen Figur; Test)
 var nativized_scenes = 0 # Modell- / Waffen-Szenen mit Platzhaltern neu gepackt (Test)
@@ -859,6 +860,7 @@ func _hit_native(hit: Dictionary, file: String, attacker, target) -> void:
 	if float(fx.end_ms(file)) == INF:
 		fx.set_life(h, HIT_MAX_LIFE, 0.0)
 	native_played += 1
+	last_hit_native = h
 
 func _impact(key: int, impact: Callable) -> void:
 	if impact.is_valid():

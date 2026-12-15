@@ -2112,6 +2112,12 @@ func _gfx_refresh(w) -> void:
 				swap_info = "%s schon beim Laden getauscht (aktueller Stand, Tageszeit %s)" % [n.name, str(n.get_meta("valid_time"))]
 				swap_ok = true
 				break
+	if swap_info == "kein Karten-Effekt":
+		# G8a / G7: alle Karten-Effekte laufen nativ (Platzhalter fw_gfx_slot.gd) - kein alter Knoten-Import mehr zu tauschen
+		var slots = _native_slots(w.map_root, true)
+		if slots > 0:
+			swap_info = "alle Karten-Effekte nativ (%d Platzhalter)" % slots
+			swap_ok = true
 	if not model_ok and info == "kein Modell mit CoGfx" and not have_orig:
 		# ohne Original-Daten (P2f6) gibt es keine .ecm, aus der ein veraltetes Modell neu gebaut würde - und keine alten Importe
 		info = "ohne Original-Daten nicht prüfbar"
@@ -2138,9 +2144,20 @@ func _shader_pool(w) -> void:
 			split += 1
 		by_code[c] = m.shader
 	var gl = RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	_check("Shader-Vorrat (P1): %d GFX-Materialien der Map, %d mit Shader-Datei, %d Texte, doppelte Objekte %d, Vorrat %d; vorgewärmt %d (GL %s)" % [
-		total, files, by_code.size(), split, w._gfx_parser.shader_pool_size(), w.prewarmed, gl],
-		total > 0 and split == 0 and (files == total or w.refreshed_gfx > 0) and ((w.prewarmed > 0) == gl))
+	# G8a / G7: laufen alle Karten-Effekte nativ, gibt es keine Knoten-Materialien der Map mehr
+	var slots = _native_slots(w.map_root, false)
+	_check("Shader-Vorrat (P1): %d GFX-Materialien der Map, %d mit Shader-Datei, %d Texte, doppelte Objekte %d, Vorrat %d; vorgewärmt %d (GL %s); native Platzhalter %d" % [
+		total, files, by_code.size(), split, w._gfx_parser.shader_pool_size(), w.prewarmed, gl, slots],
+		(total > 0 or slots > 0) and split == 0 and (files == total or w.refreshed_gfx > 0) and (total == 0 or (w.prewarmed > 0) == gl))
+
+# Platzhalter nativer GFX (fw_gfx_slot.gd) unter root; timed: nur Karten-Effekte mit Tageszeit (valid_time)
+static func _native_slots(root: Node, timed: bool) -> int:
+	var n = 0
+	for c in root.find_children("*", "Node3D", true, false):
+		var sc = c.get_script()
+		if sc != null and str(sc.resource_path).ends_with("fw_gfx_slot.gd") and (not timed or c.has_meta("valid_time")):
+			n += 1
+	return n
 
 static func R_is_gfx_material(gi: Node) -> bool:
 	var el = gi.get_parent()
@@ -3318,8 +3335,10 @@ func _prayer(w) -> void:
 	var c: Dictionary = w.info["char"]
 	var g16: Array = w.buff_data.gfx(int(c["race"]), int(c["class"]), 16) if w.buff_data != null else []
 	var g16_late = _late_loads(w, [str(g16[0])] if not g16.is_empty() else [])
+	# (Knoten-Szene geladen oder nativ vorbereitet - 免疫控制技.gfx läuft seit G7 nativ)
 	_check("Gebet ohne Nachladen: GFX des Statuseffekts %s vorab geladen (nachgeladen %s)" % [str(g16[0]).get_file() if not g16.is_empty() else "-",
-		str(g16_late)], not g16.is_empty() and w.attack_fx._gfx.has(str(g16[0])) and g16_late.is_empty())
+		str(g16_late)], not g16.is_empty() and (w.attack_fx._gfx.has(str(g16[0])) or w.attack_fx._native.get(str(g16[0]), false))
+		and g16_late.is_empty())
 	await _shot("24_prayer")
 
 # Z5: Geschenk-Knopf öffnet Shylias Markt auf "Erhalten"; Reiter mit den Texten des Spiels; "Gratis EXP": Orangener Cocktail
@@ -3988,12 +4007,14 @@ func _native_fx(w) -> void:
 	var fading = mgr.is_fading(h)
 	await create_timer(0.6).timeout
 	_check("... Ende der Aktion blendet aus (%s) und gibt frei (%s)" % [str(fading), str(not mgr.alive(h))], fading and not mgr.alive(h))
-	var live0 = mgr.live_count()
+	# am eigenen Griff geprüft: mit G7 laufen viele NPC-GFX nativ, die Gesamtzahl ändert sich nebenher
+	var hit0 = fx.native_played
 	fx._hit({"hit": {"gfx": NATIVE_GFX, "pos": {}, "scale": 1.0}}, null, p, -1, Callable())
-	var live1 = mgr.live_count()
+	var hh: int = fx.last_hit_native
+	var hit_alive = mgr.alive(hh)
 	await create_timer(float(mgr.end_ms(NATIVE_GFX)) / 1000.0 + 0.3).timeout
-	_check("Natives Treffer-GFX: läuft (%d -> %d) und ist nach einmal Abspielen weg (%d)" % [live0, live1, mgr.live_count()],
-		live1 == live0 + 1 and mgr.live_count() == live0)
+	_check("Natives Treffer-GFX: Griff %d läuft %s und ist nach einmal Abspielen weg %s" % [hh, str(hit_alive), str(not mgr.alive(hh))],
+		fx.native_played == hit0 + 1 and hh >= 0 and hit_alive and not mgr.alive(hh))
 	# C1c: Dauer-GFX (Statuseffekt) nativ am Haken: Griff, keine Knoten, folgt dem Knochen, mit dem Modell unsichtbar, detach
 	nodes0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	var a = fx.attach(p, p.model, NATIVE_GFX, NATIVE_HOOK)

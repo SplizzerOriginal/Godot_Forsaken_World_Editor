@@ -31,6 +31,9 @@ extends SceneTree
 # und Scale-Rauschen) gleichen dem Knoten-Licht (gfx_light_130.gd) zu 200 Zeiten in an / aus, Farbe, Energie und Ort; der
 # Manager legt je Instanz ein RenderingServer-Licht an, nimmt es beim Ende in seinen Vorrat zurück und schaltet es mit einem
 # unsichtbaren gebundenen Knoten aus.
+# G7 (ungebundene Partikel): die roten Augen (眼光红_上升, Partikel 123 mit IsBind 0) laufen nativ; an einem Knoten, der sich
+# 2 s mit 2 m/s bewegt, bleiben ihre Partikel in der Welt zurück (Lage-Geschichte des Managers), an einem stehenden nicht;
+# GFX ohne ungebundene Partikel führen keine Geschichte.
 # Aufrufe über ClassDB: fehlt die Erweiterung, meldet der Test das, statt am Klassennamen zu scheitern.
 # Ende: "NATIV-TEST OK" (Exit 0) oder "NATIV-TEST FEHLER" (Exit 1).
 # ====================================================
@@ -53,6 +56,7 @@ const RESERVE_N = 40 # Instanzen, für die reserve() im Manager-Test Platz schaf
 const LIGHT_GFX = "场景/火/蜡烛火苗.gfx" # G8a: Kerzenflamme der Städte, Licht mit 107 / 109
 const WARP_GFX = "场景/火/篝火.gfx" # G8a: Lagerfeuer, Partikel 121 mit Warp
 const SHAKE_GFX = "场景/点光源/窗户框子光.gfx" # G8a: Fensterlicht, ShakeCam mit EndTime 0
+const UNBOUND_GFX = "怪物/通用/眼光红_上升.gfx" # G7: rote Augen der Monster, 2 x Partikel 123 mit IsBind 0, TTL 2 s
 
 var checks = 0
 var failures = 0
@@ -85,6 +89,7 @@ func _run() -> void:
 		_check_export_packs()
 		_check_manager()
 		_check_g8a()
+		_check_g7()
 	Sources.release()
 	Parser.release_decoder()
 	FwGfx.release()
@@ -461,6 +466,49 @@ func _check_g8a() -> void:
 		prepared, str(cnt), at_ok, str(after), reused, str(hidden), str(shown)], prepared and cnt == PackedInt64Array([1, 1])
 		and at_ok and after == PackedInt64Array([0, 0]) and reused and hidden == PackedInt64Array([0, 1])
 		and shown == PackedInt64Array([1, 1]))
+
+# G7: ungebundene Partikel bleiben zurück, wenn sich die GFX bewegt
+func _check_g7() -> void:
+	var c = FwGfx.compile_path(UNBOUND_GFX)
+	if not c["ok"]:
+		_check("ungebundene Partikel %s übersetzbar %s" % [UNBOUND_GFX, str(c["problems"])], false)
+		return
+	var texts = {UNBOUND_GFX: "\n".join(Parser._decoder().read_lines(Sources.gfx_file(UNBOUND_GFX))),
+		COMPARE.GFX_LIST[COMPARE.BENCH_GFX]: "\n".join(Parser._decoder().read_lines(Sources.gfx_file(COMPARE.GFX_LIST[COMPARE.BENCH_GFX])))}
+	var m: Node3D = ClassDB.instantiate(FwGfx.MANAGER)
+	m.add_pack(FwGfx.open_pack(ClassDB.class_call_static(CLASS, "build_pack", texts)["data"]))
+	root.add_child(m)
+	m.set_process(false)
+	var moving = Node3D.new()
+	var still = Node3D.new()
+	still.position = Vector3(0, 0, 20)
+	root.add_child(moving)
+	root.add_child(still)
+	var hm = m.play_on_node(UNBOUND_GFX, moving, Transform3D.IDENTITY)
+	var hs = m.play_on_node(UNBOUND_GFX, still, Transform3D.IDENTITY)
+	var hb = m.play(COMPARE.GFX_LIST[COMPARE.BENCH_GFX], Transform3D.IDENTITY)
+	for k in 100:
+		moving.position.x += 2.0 * 0.02
+		m.advance(0.02)
+	var pm: PackedVector3Array = m.instance_points(hm)
+	var ps: PackedVector3Array = m.instance_points(hs)
+	var behind = INF
+	var ahead = -INF
+	for p in pm:
+		behind = minf(behind, p.x - moving.position.x)
+		ahead = maxf(ahead, p.x - moving.position.x)
+	var spread_still = 0.0
+	for p in ps:
+		spread_still = maxf(spread_still, absf(p.x - still.position.x))
+	var samples = m.trail_samples(hm)
+	var none = m.trail_samples(hb)
+	m.release()
+	m.free()
+	moving.free()
+	still.free()
+	_check("Ungebundene Partikel (G7) %s: bewegt %d Partikel von %.2f bis %.2f m zur GFX (bleiben zurück), stehend %d Partikel bis %.2f m, Geschichte %d Proben, ohne ungebundene %d" % [
+		UNBOUND_GFX, pm.size(), behind, ahead, ps.size(), spread_still, samples, none],
+		pm.size() > 5 and ps.size() > 5 and behind < -1.5 and ahead > -0.5 and spread_still < 0.6 and samples > 10 and none == 0)
 
 # Lage eines Knotens im Raum von top
 func _rel(n: Node3D, top: Node3D) -> Transform3D:
