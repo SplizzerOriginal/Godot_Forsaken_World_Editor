@@ -736,6 +736,100 @@ CtrlMethodCount: 0
     assert_eq!(crate::compile::close_programs(&[("a.gfx", p)], &mut keep).len(), 1);
 }
 
+// Band 110: bewegt sich mit 100 (2 m/s entlang +Z), SegLife 500 ms; Pfad 110 im zweiten Keypoint
+const RIBBON: &str = "MOXTVersion: 60
+DedaultScale: 1.000000
+PlaySpeed: 1.000000
+DefaultAlpha: 1.000000
+GFXELEMENTCOUNT: 1
+GFXELEMENTID: 110
+Name: Band
+SrcBlend: 5
+DestBlend: 2
+RepeatCount: 1
+RepeatDelay: 0
+TexFile: 光效\\条.dds
+BindEle: 
+TexRow: 1
+TexCol: 1
+TexInterval: 50
+Warp: 0
+OrgPos1: 0.000000, 0.500000, 0.000000
+OrgPos2: 0.000000, -0.500000, 0.000000
+SegLife: 500
+Bind: 0
+StartTime: 0
+KEYPOINTCOUNT: 2
+InterpolateMode: 0
+TimeSpan: 1000
+Position: 0.000000, 0.000000, 0.000000
+Color: -1
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 1
+CtrlType: 100
+StartTime: 0.000000
+EndTime: -1.000000
+Dir: 0.000000, 0.000000, 1.000000
+Vel: 2.000000
+Acc: 0.000000
+InterpolateMode: 0
+TimeSpan: 1000
+Position: 0.000000, 0.000000, 0.000000
+Color: -1
+Scale: 1.000000
+Direction: 0.000000, 0.000000, 0.000000, 1.000000
+Rad_2D: 0.000000
+CtrlMethodCount: 1
+CtrlType: 110
+StartTime: 0.000000
+EndTime: -1.000000
+CalcDir: 0
+Count: 2
+Pos: 0.000000, 1.000000, 0.000000
+Pos: 0.000000, 3.000000, 0.000000
+";
+
+#[test]
+fn ribbons() {
+    let c = compile(RIBBON);
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+    let p = &c.program;
+    assert_eq!(p.ribbons.len(), 1);
+    let r = &p.ribbons[0];
+    assert!(r.rflags & RB_WORLD != 0 && r.has(EL_BLEND_ADD) && r.seg_life == 500.0 && r.total == 2000.0);
+    assert_eq!(r.paths, vec![[0.0, 1.0, 0.0], [0.0, 3.0, 0.0]]);
+    assert_eq!(r.ctrls.iter().map(|e| e.ty).collect::<Vec<_>>(), vec![100, 110]);
+    assert_eq!(&pack::read_single(&pack::single(p)).expect("lesbar"), p);
+    // nach 800 ms: Stück 300 - 800 ms, Kopf bei z = 1,6 (+ Versatz), hinten bei z = 0,6; Ränder weich (Alpha 0)
+    let mut q = Quad::default();
+    let (mut zmin, mut zmax, mut n, mut amax) = (f32::MAX, f32::MIN, 0, 0.0f32);
+    crate::ribbon::ribbon_quads(r, 800.0, p.global_loop, 1.0, None, &mut q, &mut |qd: &Quad| {
+        n += 1;
+        for k in 0..4 {
+            zmin = zmin.min(qd.pos[k][2]);
+            zmax = zmax.max(qd.pos[k][2]);
+            amax = amax.max(qd.ccol[k][3]);
+        }
+    });
+    assert!(n > 60 && n <= crate::ribbon::MAX_QUADS, "{}", n); // 2 s aktiv: ~25 Segmente im Stück, je 3 Streifen
+    assert!((zmax - 1.601).abs() < 0.01 && (zmin - 0.601).abs() < 0.01, "{} {}", zmin, zmax);
+    assert!((amax - 1.0).abs() < 1e-5);
+    // zweiter Keypoint: Pfad 110 schiebt um 1 - 3 m nach oben (der Pfad blockiert die Bewegung 100 nicht: anderer Keypoint)
+    let mut ymax = f32::MIN;
+    crate::ribbon::ribbon_quads(r, 1900.0, p.global_loop, 1.0, None, &mut q, &mut |qd: &Quad| {
+        for k in 0..4 {
+            ymax = ymax.max(qd.pos[k][1]);
+        }
+    });
+    assert!(ymax > 2.5, "{}", ymax);
+    // nach dem Ende nichts
+    let mut late = 0;
+    crate::ribbon::ribbon_quads(r, 2500.0, 1.0e9, 1.0, None, &mut q, &mut |_q: &Quad| late += 1);
+    assert_eq!(late, 0);
+}
+
 // Zeit je Partikel ohne Godot (nur mit FWGX_DUMP): Auswerten allein und mit Vierecken, für einige Partikel-GFX
 #[test]
 fn particle_cost() {

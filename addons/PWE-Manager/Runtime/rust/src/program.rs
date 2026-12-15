@@ -306,6 +306,50 @@ pub struct Container {
     pub keypoints: Vec<KeyPoint>,
 }
 
+// Band 110 (A3DTrail wie create_id_110.gd / gfx_universal_decal.gd TRAIL_*): eine Fläche über die aktive Zeit des Elements,
+// je Querschnitt (Geburtszeit) die Lage aus Keypoint 0 und den CtrlMethods (wie die Decals, dazu Pfad 110), Breite zwischen
+// OrgPos1 und OrgPos2; gezeigt wird das Stück der letzten SegLife ms (weich ein- und ausgeblendet über FadeLength). Bind 0:
+// jeder Querschnitt dort, wo die GFX zu seiner Geburt war (Lage-Geschichte des Managers).
+pub const RB_WORLD: u32 = 1; // Bind 0
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ribbon {
+    pub priority: i32,
+    pub tex: i32,
+    pub flags: u32,  // EL_* (Mischen, SrcBlend ONE, endlos, Kacheln, Spiegeln, Tausch, CanDoFadeOut, Tiefentest, Warp)
+    pub rflags: u32, // RB_*
+    pub start: f32,  // ms (StartTime = LocalStartTime)
+    pub total: f32,  // ms (LocalTotalTime)
+    pub repeat: f32,
+    pub delay: f32,
+    pub seg_life: f32, // ms
+    pub fade_len: f32, // Anteil von SegLife
+    pub org1: [f32; 3],
+    pub org2: [f32; 3],
+    pub tex_row: f32,
+    pub tex_col: f32,
+    pub tex_interval: f32,
+    pub speed1: f32,
+    pub speed2: f32,
+    pub kp0_color: [f32; 4],
+    pub kp0_dir: [f32; 4],
+    pub kp0_pos: [f32; 3],
+    pub kp0_scale: f32,
+    pub shift: [f32; 3], // Versatz der Fläche (Elementnummer * 1 mm entlang der Richtung von Keypoint 0)
+    pub ctrls: Vec<CtrlEntry>, // 110: b = [erster Punkt in paths, Anzahl, CalcDir, 0]
+    pub orbits: Vec<OrbitEntry>,
+    pub paths: Vec<[f32; 3]>,
+}
+
+impl Ribbon {
+    pub fn has(&self, bit: u32) -> bool {
+        self.flags & bit != 0
+    }
+    pub fn end_ms(&self) -> f32 {
+        el_end_ms(self.flags, self.start, self.total, self.repeat, self.delay)
+    }
+}
+
 impl Container {
     pub fn has(&self, bit: u32) -> bool {
         self.flags & bit != 0
@@ -337,6 +381,7 @@ pub struct Program {
     pub rings: Vec<Ring>,   // G8a: Elemente nach Decals und Partikeln (Materialien), dann die Lichter
     pub lights: Vec<Light>, // G8a: ohne Material
     pub containers: Vec<Container>, // Container 200: Kind-Instanzen (ohne Material)
+    pub ribbons: Vec<Ribbon>,       // Bänder 110: Elemente nach den Ringen (Materialien)
 }
 
 impl Program {
@@ -350,6 +395,9 @@ impl Program {
             end = end.max(d.end_ms());
         }
         for d in &self.rings {
+            end = end.max(d.end_ms());
+        }
+        for d in &self.ribbons {
             end = end.max(d.end_ms());
         }
         for d in &self.lights {
@@ -379,6 +427,11 @@ impl Program {
             }
         }
         for d in &self.rings {
+            if !d.has(EL_ENDLESS) {
+                end = end.max(d.total);
+            }
+        }
+        for d in &self.ribbons {
             if !d.has(EL_ENDLESS) {
                 end = end.max(d.total);
             }

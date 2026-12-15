@@ -18,7 +18,8 @@
 //                      (P_BODY, Format 6 mit Dummy-Container), dann Controller des Emitters, Bahnen und Affectors (CTRL_WORDS). Lichter 130 (Format 4,
 //                      G8a): Kopf L_HEAD, je Keypoint KP_WORDS und seine CtrlMethods (CTRL_WORDS). Ringe 140 (Format 4):
 //                      Kopf R_HEAD, dann die Keypoints wie bei den Lichtern. Container 200 (Format 5): Kopf C_HEAD mit dem
-//                      GfxPath der Unter-GFX als Text (TEXT_GFX), dann die Keypoints.
+//                      GfxPath der Unter-GFX als Text (TEXT_GFX), dann die Keypoints. Bänder 110 (Format 7): Kopf B_HEAD,
+//                      dann Controller (CTRL_WORDS), Bahnen (ORBIT_WORDS) und Pfad-Punkte (3 Wörter).
 // Die Laufzeit liest die Datei einmal ein; open() prüft nur Kopf und Verzeichnisse (keine GFX), eine GFX wird erst beim
 // ersten Abspielen aus ihrem festen Block gelesen (program(), kein Text, keine Suche). Eine andere Formatversion lehnt
 // open() mit klarer Meldung ab (kein Umbau zur Laufzeit); eine andere Prüfsumme des Übersetzers lädt, meldet aber, dass
@@ -29,8 +30,8 @@ use std::collections::HashMap;
 use crate::program::*;
 
 pub const MAGIC: &[u8; 4] = b"FWGX";
-pub const FORMAT: u32 = 6; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
-                           // (G8a), 5 = Container; nicht mehr gelesen
+pub const FORMAT: u32 = 7; // 1 = einzelne GFX (N2), 2 = nur Decals (X1), 3 = mit Partikeln (C2a), 4 = Lichter / Ringe
+                           // (G8a), 5 = Container, 6 = DummyEle; nicht mehr gelesen
 
 pub const TEXT_PATH: u32 = 0; // Pfad eines Eintrags
 pub const TEXT_TEXTURE: u32 = 1;
@@ -49,6 +50,9 @@ const L_HEAD: usize = 15; // Licht (G8a): Art 130, Länge, Bits, Lichtart, Zeite
 const KP_WORDS: usize = 16; // Keypoint: TimeSpan, Interp, Pos 3, Richtung 4, Farbe 4, Scale, Rad_2D, Anzahl CtrlMethods
 const R_HEAD: usize = 20; // Ring (G8a): Art 140, Länge, Bits, Zeichenrang, Textur, Form-Bits, Zeiten 4, Radius, Height, Pitch,
                           // Sects, Bildfolge 3, TexSpeed 2, Keypoints
+const B_HEAD: usize = 41; // Band: Art 110, Länge, Bits, Zeichenrang, Textur, Band-Bits, Zeiten 4, SegLife, FadeLength,
+                          // OrgPos1 / 2, Bildfolge 3, TexSpeed 2, Keypoint 0 (Farbe 4, Richtung 4, Pos 3, Scale), Versatz 3,
+                          // Anzahl Controller / Bahnen / Pfad-Punkte
 const C_HEAD: usize = 11; // Container: Art 200, Länge, Bits, Container-Bits, GfxPath (Text), Zeiten 4, PlaySpeed, Keypoints
 
 // Prüfsumme des Übersetzers: aus dem Quelltext von Leser, Übersetzer und Format beim Bau errechnet - ändert sich mit jeder
@@ -255,8 +259,46 @@ fn write_container(w: &mut W, d: &Container, strings: &mut Strings) {
     w.set_u(start + 4, words as u32);
 }
 
+fn write_ribbon(w: &mut W, p: &Program, d: &Ribbon, strings: &mut Strings) {
+    let start = w.0.len();
+    let tex = if d.tex >= 0 {
+        p.textures.get(d.tex as usize).map(|t| strings.add(t, TEXT_TEXTURE) as i32).unwrap_or(-1)
+    } else {
+        -1
+    };
+    w.u(110);
+    w.u(0); // Länge, unten gesetzt
+    w.u(d.flags);
+    w.i(d.priority);
+    w.i(tex);
+    w.u(d.rflags);
+    w.fs(&[d.start, d.total, d.repeat, d.delay, d.seg_life, d.fade_len]);
+    w.fs(&d.org1);
+    w.fs(&d.org2);
+    w.fs(&[d.tex_row, d.tex_col, d.tex_interval, d.speed1, d.speed2]);
+    w.fs(&d.kp0_color);
+    w.fs(&d.kp0_dir);
+    w.fs(&d.kp0_pos);
+    w.f(d.kp0_scale);
+    w.fs(&d.shift);
+    w.u(d.ctrls.len() as u32);
+    w.u(d.orbits.len() as u32);
+    w.u(d.paths.len() as u32);
+    for c in &d.ctrls {
+        write_ctrl(w, c);
+    }
+    for o in &d.orbits {
+        write_orbit(w, o);
+    }
+    for v in &d.paths {
+        w.fs(v);
+    }
+    let words = (w.0.len() - start) / 4;
+    w.set_u(start + 4, words as u32);
+}
+
 fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
-    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len() + p.containers.len()) as u32);
+    w.u((p.decals.len() + p.particles.len() + p.rings.len() + p.lights.len() + p.containers.len() + p.ribbons.len()) as u32);
     w.u(p.head_flags);
     w.fs(&[p.global_loop, p.play_speed, p.default_alpha, p.default_scale, p.length_ms(), 0.0]);
     for d in &p.decals {
@@ -295,6 +337,9 @@ fn write_gfx(w: &mut W, p: &Program, strings: &mut Strings) {
     }
     for d in &p.rings {
         write_ring(w, p, d, strings);
+    }
+    for d in &p.ribbons {
+        write_ribbon(w, p, d, strings);
     }
     for d in &p.lights {
         write_light(w, d);
@@ -548,6 +593,11 @@ impl Pack {
                 p.containers.push(d);
                 continue;
             }
+            if kind == 110 {
+                let d = self.read_ribbon(&mut r, words, &mut p, &mut local)?;
+                p.ribbons.push(d);
+                continue;
+            }
             if !(100..=102).contains(&kind) || words < EL_HEAD {
                 return Err(format!("Element-Art {} kennt diese Laufzeit nicht", kind));
             }
@@ -728,6 +778,52 @@ impl Pack {
         d.speed1 = t[3];
         d.speed2 = t[4];
         d.keypoints = read_keypoints(r, words, R_HEAD)?;
+        Ok(d)
+    }
+
+    fn read_ribbon(&self, r: &mut R, words: usize, p: &mut Program, local: &mut HashMap<i32, i32>) -> Result<Ribbon, String> {
+        if words < B_HEAD {
+            return Err("Band-Block zu kurz".to_string());
+        }
+        let mut d = Ribbon { flags: r.u()?, priority: r.i()?, ..Default::default() };
+        let tex = r.i()?;
+        d.tex = self.texture_of(tex, p, local)?;
+        d.rflags = r.u()?;
+        let v: [f32; 6] = r.fa()?;
+        d.start = v[0];
+        d.total = v[1];
+        d.repeat = v[2];
+        d.delay = v[3];
+        d.seg_life = v[4];
+        d.fade_len = v[5];
+        d.org1 = r.fa()?;
+        d.org2 = r.fa()?;
+        let t: [f32; 5] = r.fa()?;
+        d.tex_row = t[0];
+        d.tex_col = t[1];
+        d.tex_interval = t[2];
+        d.speed1 = t[3];
+        d.speed2 = t[4];
+        d.kp0_color = r.fa()?;
+        d.kp0_dir = r.fa()?;
+        d.kp0_pos = r.fa()?;
+        d.kp0_scale = r.f()?;
+        d.shift = r.fa()?;
+        let nc = r.u()? as usize;
+        let no = r.u()? as usize;
+        let np = r.u()? as usize;
+        if B_HEAD + nc * CTRL_WORDS + no * ORBIT_WORDS + np * 3 != words {
+            return Err("Band-Block hat eine falsche Länge".to_string());
+        }
+        for _ in 0..nc {
+            d.ctrls.push(read_ctrl(r)?);
+        }
+        for _ in 0..no {
+            d.orbits.push(read_orbit(r)?);
+        }
+        for _ in 0..np {
+            d.paths.push(r.fa()?);
+        }
         Ok(d)
     }
 

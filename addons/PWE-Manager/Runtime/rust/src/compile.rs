@@ -143,6 +143,12 @@ pub fn compile_parsed(gfx: &GfxText) -> Compiled {
             }
             continue;
         }
+        if e.id == 110 {
+            if let Some(r) = compile_ribbon(e, idx, &mut p, &label, &mut problems, &mut notes, &gfx.header) {
+                p.ribbons.push(r);
+            }
+            continue;
+        }
         if e.id == 200 {
             let n = name.trim().to_string();
             let used = gfx.elements.iter().any(|x| PARTICLE_KINDS.contains(&x.id) && dummy_of(x).as_deref() == Some(n.as_str()));
@@ -202,6 +208,9 @@ fn canonical_textures(p: &mut Program) {
         take(&mut d.tex, &mut out);
     }
     for d in p.rings.iter_mut() {
+        take(&mut d.tex, &mut out);
+    }
+    for d in p.ribbons.iter_mut() {
         take(&mut d.tex, &mut out);
     }
     p.textures = out;
@@ -351,6 +360,19 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
         d.shift = [face[0] / fl * n, face[1] / fl * n, face[2] / fl * n];
     }
 
+    let (ctrls_e, orbits_e, _) = keypoint_ctrls(e, &ctrls);
+    d.ctrls = ctrls_e;
+    d.orbits = orbits_e;
+    Some(d)
+}
+
+
+// CtrlMethods der Keypoints wie create_id_100.gd / create_id_110.gd (_uinfo + gfx_universal_decal.gd _pack): Beginn und Dauer
+// ihres Keypoints (Zählung über CtrlMethodCount; übrige: Beginn 0, offen), Bahnen 102 / 103 getrennt, 110 mit Pfad-Punkten
+fn keypoint_ctrls(e: &Element, ctrls: &[&Ctrl]) -> (Vec<CtrlEntry>, Vec<OrbitEntry>, Vec<[f32; 3]>) {
+    let mut out: Vec<CtrlEntry> = Vec::new();
+    let mut orbits: Vec<OrbitEntry> = Vec::new();
+    let mut paths: Vec<[f32; 3]> = Vec::new();
     // Beginn / Dauer des Keypoints je CtrlMethod (Zählung über CtrlMethodCount wie create_id_100.gd)
     let mut kp_of: Vec<(f32, f32)> = Vec::new();
     let mut cur = 0.0f32;
@@ -373,7 +395,7 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
         let b = &c.data;
         let g = |k: &str| f(b, k, 0.0);
         if c.ctype == 102 || c.ctype == 103 {
-            d.orbits.push(OrbitEntry {
+            orbits.push(OrbitEntry {
                 ty: c.ctype as u32,
                 start: g("StartTime"),
                 end: g("EndTime"),
@@ -407,6 +429,14 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
         let color = |k: &str| b.get(k).map(text::argb_int).unwrap_or([0.0, 0.0, 0.0, 1.0]);
         match c.ctype {
             100 => en.a = v3("Dir"),
+            110 => {
+                // Pfad (Band 110): Punkte Pos, Pos_2 ... nach paths (gfx_universal_decal.gd _pack)
+                let count = b.get("Count").map(|v| text::to_int(v).max(0) as usize).unwrap_or(0);
+                en.b = [paths.len() as f32, count as f32, if g("CalcDir") > 0.0 { 1.0 } else { 0.0 }, 0.0];
+                for j in 0..count {
+                    paths.push(b.nth("Pos", j).map(text::to_vec::<3>).unwrap_or([0.0; 3]));
+                }
+            }
             104 => en.a = v3("Pos"),
             105 => {
                 // ColorDelta "A, R, G, B" -> Color(r, g, b, a) (gfx_ctrl_105.gd), der Shader liest vec4(r, g, a, b)
@@ -443,11 +473,147 @@ fn compile_decal(e: &Element, idx: usize, p: &mut Program, label: &str, problems
             }
             _ => {}
         }
-        d.ctrls.push(en);
+        out.push(en);
     }
-    Some(d)
+    (out, orbits, paths)
 }
 
+// ---------------------------------------------------------------------------------------------------------------- Band
+
+// Band 110 wie create_id_110.gd mit dem Universal-Shader (gfx_universal_decal.gd build_trail / _pack): Mischen, Zeichenrang,
+// Warp, Tiefentest, Zeiten, SegLife, OrgPos1 / OrgPos2, Bildfolge / Kacheln, Keypoint 0 und die CtrlMethods (dazu Pfad 110),
+// Bind 0 (Weltlage über die Lage-Geschichte), Versatz um die Elementnummer
+#[allow(clippy::too_many_arguments)]
+fn compile_ribbon(e: &Element, idx: usize, p: &mut Program, label: &str, problems: &mut Vec<String>, notes: &mut Vec<String>,
+    head: &Block) -> Option<Ribbon> {
+    let d0 = &e.data;
+    let n_before = problems.len();
+    let truthy = |k: &str| d0.get(k).map(text::to_bool).unwrap_or(false);
+    if d0.get("BindEle").map(|v| !v.is_empty()).unwrap_or(false) {
+        problems.push(format!("{}: BindEle (Zeit eines anderen Elements) noch nicht nativ", label));
+    }
+    if d0.get("ShaderFile").map(|v| !v.is_empty()).unwrap_or(false) || !e.ps_consts.is_empty() {
+        problems.push(format!("{}: Pixel-Shader (ShaderFile / PSConst) noch nicht nativ", label));
+    }
+    if d0.get("DummyEle").map(|v| !v.trim().is_empty() && v.trim() != "0").unwrap_or(false) {
+        problems.push(format!("{}: DummyEle am Band noch nicht nativ", label));
+    }
+    if !e.loose_ctrls.is_empty() {
+        problems.push(format!("{}: CtrlMethods ohne Keypoint noch nicht nativ", label));
+    }
+    if truthy("Warp") {
+        // Der Knoten-Shader zeichnet ein Warp-Band über die ganze aktive Fläche deckend (Verschiebung 0 außerhalb des
+        // gezeigten Stücks) und überdeckt so andere durchsichtige Flächen - nativ noch nicht nachgebildet
+        problems.push(format!("{}: Warp am Band noch nicht nativ", label));
+    }
+    if truthy("IsDummy") {
+        notes.push(format!("{}: IsDummy - nicht gezeichnet", label));
+        return None;
+    }
+    if problems.len() > n_before {
+        return None;
+    }
+    if !e.affectors.is_empty() {
+        notes.push(format!("{}: Affektoren am Band - wie bei den Knoten nicht ausgewertet", label));
+    }
+    let ctrls: Vec<&Ctrl> = e.all_ctrls();
+    for c in &ctrls {
+        if !CTRL_TYPES.contains(&c.ctype) && c.ctype != 102 && c.ctype != 103 {
+            notes.push(format!("{}: CtrlType {} wird wie bei den Knoten nicht ausgewertet", label, c.ctype));
+        }
+    }
+    let (start, total0, endless) = element_times(e);
+    let zero = total0 <= start && !endless;
+    let total = if zero { start + 3000.0 } else { total0 };
+    let warp = truthy("Warp");
+    let dest = d0.get("DestBlend").unwrap_or("");
+    let blend_add = (dest == "2" || dest == "4") && !warp;
+    let src_one = d0.get("SrcBlend").unwrap_or("5").trim() == "2";
+    let two_d = head.get("2DRender").map(text::to_bool).unwrap_or(false);
+    let layer = d0.get("RenderLayer").map(|v| text::to_int(v) as i32).unwrap_or(0);
+    let rank = LAYER_RANK.iter().find(|(l, _)| *l == layer).map(|(_, r)| *r).unwrap_or(0);
+    let priority = if warp {
+        PRIORITY_MIN
+    } else {
+        (rank * ORDER_STEP + (idx as i32).clamp(0, ORDER_STEP - 1)).clamp(PRIORITY_MIN + 1, PRIORITY_MAX)
+    };
+    let tex = match d0.get("TexFile") {
+        Some(t) if !t.is_empty() => {
+            let t = t.to_string();
+            match p.textures.iter().position(|x| *x == t) {
+                Some(i) => i as i32,
+                None => {
+                    p.textures.push(t);
+                    (p.textures.len() - 1) as i32
+                }
+            }
+        }
+        _ => -1,
+    };
+    let mut r = Ribbon {
+        priority,
+        tex,
+        flags: bit(blend_add, EL_BLEND_ADD)
+            | bit(src_one, EL_SRC_ONE)
+            | bit(endless, EL_ENDLESS)
+            | bit(truthy("TileMode"), EL_TILE)
+            | bit(truthy("UReverse"), EL_U_REV)
+            | bit(truthy("VReverse"), EL_V_REV)
+            | bit(truthy("UVExchg"), EL_UV_EXCHG)
+            | bit(d0.has("CanDoFadeOut") && !truthy("CanDoFadeOut"), EL_NO_FADE)
+            | bit(zero, EL_ZERO_SPAN)
+            | bit(two_d, EL_NO_ZTEST)
+            | bit(warp, EL_WARP),
+        rflags: bit(d0.get("Bind").map(|v| v.trim() == "0").unwrap_or(false), RB_WORLD),
+        start,
+        total,
+        // fehlende Hauptparameter: GLSL-Standard 0 (Universal-Shader ohne Ersatzwert)
+        repeat: d0.get("RepeatCount").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        delay: d0.get("RepeatDelay").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        seg_life: d0.get("SegLife").map(|v| text::to_int(v) as f32).unwrap_or(1000.0),
+        fade_len: f(d0, "FadeLength", 0.15),
+        org1: d0.get("OrgPos1").map(text::to_vec::<3>).unwrap_or([0.0; 3]),
+        org2: d0.get("OrgPos2").map(text::to_vec::<3>).unwrap_or([0.0; 3]),
+        tex_row: d0.get("TexRow").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        tex_col: d0.get("TexCol").map(|v| text::to_int(v) as f32).unwrap_or(0.0),
+        tex_interval: d0.get("TexInterval").map(|v| text::to_int(v) as f32).unwrap_or(50.0),
+        speed1: d0.nth("TexSpeed", 0).map(text::to_float).unwrap_or(0.0),
+        speed2: d0.nth("TexSpeed", 1).map(text::to_float).unwrap_or(0.0),
+        kp0_color: [1.0; 4],
+        kp0_dir: [0.0, 0.0, 0.0, 1.0],
+        kp0_pos: [0.0; 3],
+        kp0_scale: 1.0,
+        ..Default::default()
+    };
+    let mut face = [0.0f32, 0.0, 1.0];
+    if let Some(kp0) = e.keypoints.first() {
+        let k = &kp0.data;
+        if let Some(v) = k.get("Color") {
+            r.kp0_color = text::argb_int(v);
+        }
+        if let Some(v) = k.get("Direction") {
+            r.kp0_dir = text::to_vec::<4>(v);
+            face = crate::eval::qrot_pub(r.kp0_dir, [0.0, 0.0, 1.0]);
+        }
+        if let Some(v) = k.get("Position") {
+            r.kp0_pos = text::to_vec::<3>(v);
+        }
+        if let Some(v) = k.get("Scale") {
+            r.kp0_scale = text::to_float(v);
+        }
+    }
+    // Versatz wie create_id_110.gd am Ende: Elementnummer * 0,001 entlang der Richtung von Keypoint 0
+    let fl = (face[0] * face[0] + face[1] * face[1] + face[2] * face[2]).sqrt();
+    let n = (idx + 1) as f32 * 0.001;
+    if fl > 0.0 {
+        r.shift = [face[0] / fl * n, face[1] / fl * n, face[2] / fl * n];
+    }
+    let (c, o, paths) = keypoint_ctrls(e, &ctrls);
+    r.ctrls = c;
+    r.orbits = o;
+    r.paths = paths;
+    Some(r)
+}
 
 // ---------------------------------------------------------------------------------------------------------------- Licht
 
