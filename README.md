@@ -159,6 +159,16 @@ an editor plugin that reads the original game data, plus a playable client/serve
   166). Every map effect of map s9 runs native, and Port Kalaires keeps 51 instead of 135 node effects.
   Frame times stay about the same (Vulkan 7.2 ms, OpenGL on 4 threads 9.4 ms): the native runtime computes these particles
   on the CPU, while the node effects did it on the GPU. Moving the particles into a shader is the next big step.
+- Native particles now run on the GPU. Every particle element's values sit once in a data texture, and per frame the CPU
+  only writes one row per visible emitter (time, position, current emitter state, plus the position history of unbound
+  particles). One MultiMesh per material draws all particles of all visible emitters, and a vertex shader computes every
+  particle exactly like the CPU code, which stays as the reference and as the editor player's path. The CPU cost no longer
+  depends on the number of particles: 100 campfires cost the manager 0.09 ms instead of 2.1 ms. Effects that stand still
+  send no position history.
+- Result in Port Kalaires (sight 6, shadow 4, mean of 4 views): Vulkan 7.2 → 6.1 ms per frame, OpenGL on 4 threads
+  9.4 → 8.7 ms. Since the GPU figure animation (W5) that is 7.3 → 6.1 ms and 9.9 → 8.7 ms. On screen the GPU particles
+  match the CPU particles within 0.34/255 on average (0.75 for heat-haze particles). The manager can still compute them on
+  the CPU (`gpu_particles = false`).
 - GFX player dock: **Nativ daneben** shows every effect a second time through the native runtime, right next to it and
   in sync, and names the effects it cannot play yet (so far only decals).
 - One lossless model of every `.gfx` file for the editor and the compiler: all lines and blocks in their original order,
