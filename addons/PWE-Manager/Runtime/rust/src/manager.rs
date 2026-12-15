@@ -223,7 +223,7 @@ impl FwGfxManager {
         let mut out = VarArray::new();
         if let Some(t) = self.template(&path.to_string()) {
             let p = &self.templates[t].prog;
-            for i in 0..p.decals.len() + p.particles.len() + p.rings.len() {
+            for i in 0..p.decals.len() + p.particles.len() + p.rings.len() + p.ribbons.len() {
                 out.push(&element_info(p, i).to_variant());
             }
         }
@@ -743,6 +743,16 @@ impl FwGfxManager {
                     out.push(Vector3::new(c[0], c[1], c[2]));
                 });
         }
+        // Bänder 110: Ecken in der Welt (mit der Lage-Geschichte)
+        let mut q = Quad::default();
+        for rb in &tpl.prog.ribbons {
+            crate::ribbon::ribbon_quads(rb, inst.time_ms as f32, global_loop, 1.0, if has_trail { Some(&self.trail) } else { None },
+                &mut q, &mut |qd: &Quad| {
+                    for k in 0..4 {
+                        out.push(inst.world * Vector3::new(qd.pos[k][0], qd.pos[k][1], qd.pos[k][2]));
+                    }
+                });
+        }
         out
     }
 
@@ -887,7 +897,10 @@ impl FwGfxManager {
             .map(|(j, q)| (j, q.dummy as usize)).collect();
         let end_ms = prog.end_ms();
         let learn_need = (prog.length_ms() as f64).max(CULL_LEARN_MIN_MS);
-        let ttl = prog.particles.iter().filter(|q| !q.pa(crate::program::PA_BIND)).map(|q| q.ttl).fold(0.0f32, f32::max);
+        // Lage-Geschichte: so lang wie die längste Lebensdauer ungebundener Partikel bzw. SegLife der Bänder mit Bind 0
+        let ttl = prog.particles.iter().filter(|q| !q.pa(crate::program::PA_BIND)).map(|q| q.ttl)
+            .chain(prog.ribbons.iter().filter(|r| r.rflags & crate::program::RB_WORLD != 0).map(|r| r.seg_life / 1000.0))
+            .fold(0.0f32, f32::max);
         let trail_step_ms = if ttl > 0.0 {
             (ttl as f64 * 1000.0 / (TRAIL_N - 1) as f64).clamp(TRAIL_STEP_MIN_MS, TRAIL_STEP_MAX_MS)
         } else {
@@ -926,7 +939,8 @@ impl FwGfxManager {
     // außerhalb des Baums
     fn ensure_batches(&mut self, t: usize) -> bool {
         let prog = &self.templates[t].prog;
-        if !self.templates[t].elem_batch.is_empty() || (prog.decals.is_empty() && prog.particles.is_empty() && prog.rings.is_empty()) {
+        if !self.templates[t].elem_batch.is_empty()
+            || (prog.decals.is_empty() && prog.particles.is_empty() && prog.rings.is_empty() && prog.ribbons.is_empty()) {
             return !self.templates[t].elem_batch.is_empty();
         }
         let Some(scenario) = self.scenario() else {
@@ -964,6 +978,7 @@ impl FwGfxManager {
         let per: Vec<usize> = self.templates[t].prog.decals.iter().map(|d| if d.kind == 102 { 2 } else { 1 })
             .chain(self.templates[t].prog.particles.iter().map(|q| if gpu { 0 } else { q.pool as usize }))
             .chain(self.templates[t].prog.rings.iter().map(|r| if r.sects == 0 { ring::DEFAULT_SECTS } else { r.sects } as usize))
+            .chain(self.templates[t].prog.ribbons.iter().map(|_| crate::ribbon::MAX_QUADS))
             .collect();
         for (i, q) in per.into_iter().enumerate() {
             if gpu && i >= nd && i < nd + np {
@@ -1566,6 +1581,23 @@ fn fill(tpl: &Template, batches: &mut [Batch], quad: &mut Quad, time_ms: f64, on
         }
         let batch = &mut batches[*b];
         ring::ring_quads(r, time_ms as f32, global_loop, gfx_alpha, quad, &mut |q: &Quad| {
+            for k in 0..4 {
+                ext = ext.max(local(&q.pos[k]));
+            }
+            batch.push(q, &world);
+        });
+    }
+    // Bänder 110: Vierecke im Raum der GFX (Bind 0 mit der Lage-Geschichte)
+    let nb = nr + tpl.prog.rings.len();
+    for (j, rb) in tpl.prog.ribbons.iter().enumerate() {
+        let Some(Some(b)) = tpl.elem_batch.get(nb + j) else {
+            continue;
+        };
+        if fading && rb.has(EL_NO_FADE) {
+            continue;
+        }
+        let batch = &mut batches[*b];
+        crate::ribbon::ribbon_quads(rb, time_ms as f32, global_loop, gfx_alpha, trail, quad, &mut |q: &Quad| {
             for k in 0..4 {
                 ext = ext.max(local(&q.pos[k]));
             }

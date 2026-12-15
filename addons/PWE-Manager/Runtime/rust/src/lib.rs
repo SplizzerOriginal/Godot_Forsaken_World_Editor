@@ -33,6 +33,7 @@ pub mod peval;
 pub mod pack;
 pub mod player;
 pub mod program;
+pub mod ribbon;
 pub mod ring;
 pub mod text;
 

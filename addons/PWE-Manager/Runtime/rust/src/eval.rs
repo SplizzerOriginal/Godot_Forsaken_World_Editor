@@ -144,6 +144,8 @@ pub struct Quad {
     pub uv: [[f32; 2]; 4],
     pub color: [f32; 4],
     pub corners: usize, // 4 oder 8
+    pub per_corner: bool,       // Bänder 110: Farbe je Ecke (ccol) statt color
+    pub ccol: [[f32; 4]; 4],
 }
 
 const CORNER_UV: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
@@ -406,6 +408,7 @@ pub fn evaluate(d: &Decal, active: f32, global_loop: f32, cam: V3, out: &mut Qua
 
 impl Default for Quad {
     fn default() -> Self {
-        Quad { visible: false, pos: [[0.0; 3]; 8], uv: [[0.0; 2]; 4], color: [1.0; 4], corners: 4 }
+        Quad { visible: false, pos: [[0.0; 3]; 8], uv: [[0.0; 2]; 4], color: [1.0; 4], corners: 4, per_corner: false,
+            ccol: [[1.0; 4]; 4] }
     }
 }

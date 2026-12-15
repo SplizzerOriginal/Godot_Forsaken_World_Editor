@@ -40,6 +40,7 @@ pub fn build_mesh(p: &Program) -> (Gd<ArrayMesh>, Vec<Layout>, String) {
     let sizes: Vec<usize> = p.decals.iter().map(|d| if d.kind == 102 { 8 } else { 4 })
         .chain(p.particles.iter().map(|q| (q.pool.max(1) as usize) * 4))
         .chain(p.rings.iter().map(|r| (if r.sects == 0 { crate::ring::DEFAULT_SECTS } else { r.sects }) as usize * 4))
+        .chain(p.ribbons.iter().map(|_| crate::ribbon::MAX_QUADS * 4))
         .collect();
     for corners in sizes {
         let mut verts = PackedVector3Array::new();
@@ -270,6 +271,53 @@ impl Writer {
             rs.mesh_surface_update_attribute_region(rid, (nr + j) as i32, 0, &PackedByteArray::from(self.abuf.as_slice()));
             layouts[nr + j].shown = n > 0;
         }
+        // Bänder 110: Vierecke im Raum der GFX, Farbe je Ecke (ohne Lage-Geschichte)
+        let nb = nr + p.rings.len();
+        for (j, rb) in p.ribbons.iter().enumerate() {
+            let l = layouts[nb + j].clone();
+            if !l.ok {
+                continue;
+            }
+            let cap = l.corners / 4;
+            self.vbuf.clear();
+            self.vbuf.resize(l.v_stride * l.corners, 0);
+            self.abuf.clear();
+            self.abuf.resize(l.a_stride * l.corners, 0);
+            let mut n = 0usize;
+            if !hidden && !(f.fading && rb.has(EL_NO_FADE)) {
+                let (vbuf, abuf) = (&mut self.vbuf, &mut self.abuf);
+                let mut q = Quad::default();
+                crate::ribbon::ribbon_quads(rb, f.active, f.global_loop, f.gfx_alpha, None, &mut q, &mut |qd: &Quad| {
+                    if n >= cap {
+                        return;
+                    }
+                    for k in 0..4 {
+                        let (rgba, bright) = corner_rgba(if qd.per_corner { qd.ccol[k] } else { qd.color });
+                        let v = qd.pos[k];
+                        for a in 0..3 {
+                            lo[a] = lo[a].min(v[a]);
+                            hi[a] = hi[a].max(v[a]);
+                        }
+                        let vo = (n * 4 + k) * l.v_stride + l.v_off;
+                        for a in 0..3 {
+                            vbuf[vo + a * 4..vo + a * 4 + 4].copy_from_slice(&v[a].to_le_bytes());
+                        }
+                        let ao = (n * 4 + k) * l.a_stride;
+                        abuf[ao + l.color_off..ao + l.color_off + 4].copy_from_slice(&rgba);
+                        abuf[ao + l.uv_off..ao + l.uv_off + 4].copy_from_slice(&qd.uv[k][0].to_le_bytes());
+                        abuf[ao + l.uv_off + 4..ao + l.uv_off + 8].copy_from_slice(&qd.uv[k][1].to_le_bytes());
+                        abuf[ao + l.uv2_off..ao + l.uv2_off + 4].copy_from_slice(&bright.to_le_bytes());
+                    }
+                    n += 1;
+                });
+            }
+            if n == 0 && !l.shown {
+                continue;
+            }
+            rs.mesh_surface_update_vertex_region(rid, (nb + j) as i32, 0, &PackedByteArray::from(self.vbuf.as_slice()));
+            rs.mesh_surface_update_attribute_region(rid, (nb + j) as i32, 0, &PackedByteArray::from(self.abuf.as_slice()));
+            layouts[nb + j].shown = n > 0;
+        }
         if lo[0] <= hi[0] {
             Aabb::new(Vector3::new(lo[0], lo[1], lo[2]), Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])).grow(0.01)
         } else {
@@ -404,11 +452,10 @@ impl Batch {
             return false;
         }
         let l = &self.lay;
-        let c = q.color;
-        let bright = c[0].max(c[1]).max(c[2]).max(1.0);
-        let rgba = [c[0] / bright, c[1] / bright, c[2] / bright, c[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let (rgba, bright) = corner_rgba(q.color);
         let first = self.count * 4;
         for k in 0..q.corners {
+            let (rgba, bright) = if q.per_corner { corner_rgba(q.ccol[k % 4]) } else { (rgba, bright) };
             let p = q.pos[k];
             let w = *xf * Vector3::new(p[0], p[1], p[2]);
             let v = [w.x, w.y, w.z];
@@ -462,4 +509,10 @@ impl Batch {
     pub fn free(&mut self) {
         RenderingServer::singleton().free_rid(self.inst);
     }
+}
+
+// Farbe als RGBA8 und Helligkeit über 1 (UV2.x; der Shader multipliziert wieder)
+pub fn corner_rgba(c: [f32; 4]) -> ([u8; 4], f32) {
+    let bright = c[0].max(c[1]).max(c[2]).max(1.0);
+    ([c[0] / bright, c[1] / bright, c[2] / bright, c[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8), bright)
 }
