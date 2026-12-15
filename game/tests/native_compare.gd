@@ -68,9 +68,17 @@ const GFX_LIST = [
 	"人物/飞行/诗人_风之狂想曲轨迹子效果.gfx", # Breite 106, Drehung 101
 	"人物/技能/火枪手/火枪-虚弱打击蓄力地面zi.gfx", # Bewegung 100 / 104, Bahn 102, Bind 1
 	"人物/通用/射击子效果.gfx", # sehr schnelle Bahn 102 (125 rad/s)
+	# Gitter 210
+	"人物/武器效果/普通_人类女战士巨剑06_03b.gfx", # Punktfarben, Bildfolge
+	"怪物/怪物身上效果/黑灵翅膀流光.gfx", # Warp-Gitter (Flügel-Schimmer)
+	"怪物/技能/白色流动.gfx", # Kacheln, Tausch, 108
+	"人物/时装/烟雾.gfx", # Bahn 102, Bildfolge
+	"人物/击中/神版断罪者_贪婪折磨_击中花子效果.gfx", # AffByScl, Warp, Bahn 102
+	"场景/法师塔特效文件/法师塔二层地面法阵效果.gfx", # RotFromView, dazu Decals und Ring
 ]
 # Waffen-Spuren ohne eigene Bewegung (z.B. 狼人刺客_轨迹) zeigen erst mit bewegter Waffe etwas (Lage-Geschichte) - hier nicht
-const WARP_GFX = ["场景/神魔场景特效/苏科莱斯海港路灯.gfx", "场景/火/篝火.gfx", "场景/烟雾/烟.gfx"]
+const WARP_GFX = ["场景/神魔场景特效/苏科莱斯海港路灯.gfx", "场景/火/篝火.gfx", "场景/烟雾/烟.gfx",
+	"怪物/怪物身上效果/黑灵翅膀流光.gfx", "人物/击中/神版断罪者_贪婪折磨_击中花子效果.gfx"]
 # Container 200: Unter-GFX als Kind-Instanzen - nur über den Manager (der Abspieler zeigt keine Container), Nummern nach GFX_LIST
 const CONTAINER_LIST = [
 	"人物/通用/精灵双人舞光束组_血魔.gfx", # Tanz-Lichtstrahlen: Container mit Keypoint-Bewegung, Ringe, Partikel
