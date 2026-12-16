@@ -11,7 +11,7 @@ an editor plugin that reads the original game data, plus a playable client/serve
 *Click a date to expand.*
 
 <details>
-<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory, automatic OpenGL on old graphics, native Rust runtime with the first effect type (decals)</summary>
+<summary><b>2026-12-07</b> – all skill effects of every class kept in video memory, automatic OpenGL on old graphics, native Rust effect runtime for almost every effect type (decals, particles on the GPU, lights, rings, containers, copies on particles, ribbons, grids), render thread, animations like the original, figure animation on the GPU, loading diagnosis for old laptops</summary>
 
 **Performance**
 - Every skill effect of every class, race and gender (about 1,700 effects: casting, projectile, hit and status effects)
